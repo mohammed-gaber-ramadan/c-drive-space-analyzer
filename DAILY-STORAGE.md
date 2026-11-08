@@ -1,0 +1,29 @@
+# Daily storage features - 1.5.0
+
+## Today
+
+The opening screen reads C: free space live. Other recommendations come from the last saved watched-folder check, with time and coverage shown. A fresh installation asks for a baseline. The last two checks provide free-space change, which can reflect unrelated application activity. The live low-space warning takes priority over saved alerts. Evidence shows exact paths before any action.
+
+Quick checks cover selected hotspots, not the whole drive. Use Full storage analysis for partition investigation and to prepare the existing Safe Cleanup list. Neither quick checks nor app measurements automatically select items for removal.
+
+## Application storage details
+
+Refresh Installed Programs, select an app and choose Storage details. Measurements cover its registered installation, exact app-name or publisher/app-name profile directories, recognizable OneDrive/Google Drive/Code/Cursor/Codex profiles, and registered Store package-family profiles. Broad installation roots and synchronized user-document roots are not guessed as app data. Inferred/shared associations are labeled.
+
+Parent/child roots are counted once. Each file belongs to one category: recognizable Logs, recognizable Caches, or the location's Installation/Application data category. Rows show their measured root path. Logical file lengths can differ from physical allocation due to compression, sparse files, hard links or cloud storage. Do not sum different applications' totals as exclusive usage: they may share locations. Sizes do not establish recoverable space.
+
+Requests have a 100,000-entry / approximately 60-second budget. Access errors, reparse skips and limits produce partial coverage. A stalled filesystem call can take longer. No recognizable location means unknown storage, not zero. Reports contain Application-Storage.csv, Application-Storage.html and Result.json. Measurement never expands cleanup eligibility.
+
+## Quiet monitoring
+
+Monitoring defaults off. History/Quiet-Settings.json holds settings separately from full-scan Settings.json. The UI accepts whole-number GB thresholds and intervals of 1-24 hours. Defaults: free space below 10 GB, logs at least 1 GB, caches at least 2 GB, growth at least 1 GB since the previous check. Six selectable current-user watches cover OneDrive/Google Drive logs, Temp, pip, npm and Code caches. There is no arbitrary background project scan.
+
+Enable creates one Windows task named CDSA-Quiet- plus an installation-path hash, starting about five minutes later. It uses the current user's interactive, limited-permission identity and only runs while signed in. Task ownership is verified against the exact script path. Registration is verified before Enabled is saved. Native Task Scheduler service lookup/deletion avoids incomplete CIM task queries observed on some installations. Disable stops and removes only the owned task. Organizational policies may block registration; errors are shown with monitoring left off.
+
+Checks read metadata, never contents, and write only their own state. They skip reparse roots/ancestors/entries, including cloud placeholders. Budgets are 60 seconds overall, 10 seconds and 50,000 entries per watched folder. A mutex prevents overlapping scheduled instances. The process exits when finished; there is no resident service. Manual checks work while monitoring is off or snoozed and never show notification balloons.
+
+Only complete measurements generate folder size/growth alerts. Notifications are limited to newly active conditions or severity escalation. Same-severity repeats are suppressed; resolved conditions can alert again if they recur. Size severity escalates at 10 GB and growth at 5 GB. Windows notification policy or Do Not Disturb may hide balloons; saved alerts remain on Today. Delivery is not guaranteed across notification configurations.
+
+Snooze skips scheduled checks for 24 hours. Save and enable clears snooze. Disable before moving, upgrading or removing the app folder; the old task otherwise still references that location. Enable from the new copy afterward. Failed checks write History/Last-Monitor-Error.txt. Quiet-State.json retains two snapshots, active alerts and the last 60 summaries, plus one previous file. Reports/history contain local paths and should remain private.
+
+There is no automatic cleanup, silent uninstall, full-drive background index, universal leftover attribution or historical usage reconstruction. Existing confirmation and revalidation rules still protect destructive actions.

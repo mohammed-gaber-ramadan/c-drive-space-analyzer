@@ -1,0 +1,7 @@
+{
+  "Version": "1.5.0",
+  "TemporaryMinimumAgeDays": 14,
+  "InactiveReviewDays": 90,
+  "MaximumFilesPerArea": 100000,
+  "MaximumFindings": 2000
+}

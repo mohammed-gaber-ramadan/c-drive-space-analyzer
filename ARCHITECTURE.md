@@ -1,0 +1,35 @@
+# C Drive Space Analyzer 1.5.0 - architecture
+
+Windows PowerShell 5.1 and WPF; no downloaded runtime or third-party packages.
+
+| Component | Responsibility |
+|---|---|
+| Run C Drive Space Analyzer.cmd | One-click STA launcher |
+| C-Drive-Space-Analyzer-UI.ps1 | Existing dashboard, storage worker, results, multi-item cleanup |
+| C-Drive-Space-Analyzer.ps1 | Storage analysis, large folders/files, history, HTML/TXT/CSV exports |
+| Modules/CleanupPolicy.psm1 | Exact current-user cleanup roots and reparse-ancestor checks |
+| Modules/ProgramMaintenance.psm1 | Canonical inventory with registration aliases, uninstall intent capture/launch, temp/shortcut discovery and recycling |
+| Modules/ProgramReview.psm1 | Natural/numeric sort, literal search, sampled usage/recommendations, app-specific residue discovery, reviewed folder recycling and registry backup/removal/restore |
+| Maintenance-Worker.ps1 | Separate inventory/recycling process, status JSON, snapshots and reports |
+| ProgramMaintenance-UI.ps1 | Programs/Leftovers interaction, review dialogs and operation lifecycle |
+| Modules/StorageCompanion.psm1 | Bounded app measurements, Today evidence, snapshots, monitoring settings and owned task lifecycle |
+| Companion-Worker.ps1 | Read-only application/quick-check jobs, status and exports |
+| Companion-UI.ps1 | Today, app storage and monitoring interaction, shared locking and cancellation |
+| Quiet-Monitor.ps1 | Optional short-lived scheduled process, overlap mutex and new-alert notifications |
+| Views/*.xaml | New page layouts |
+| Tests/*.ps1 | Disposable-fixture regression and worker integration tests |
+| Version.json | Release version used by About and storage snapshots |
+
+Storage analysis, Programs/Leftovers discovery and companion checks run in separate background processes with a shared operation lock. Read-only scans can be cancelled. Vendor uninstallers finish/cancel in their own UI; the application never kills them midway. Short-lived processes retain handles so exit codes remain accessible under PowerShell 5.1. Optional scheduled monitoring is separately bounded, read-only and never invokes mutation workers. See DAILY-STORAGE.md for its limits and lifecycle.
+
+Desktop inventory reads HKLM/HKCU uninstall registrations in 32/64-bit views; Store inventory reads current-user package registrations when available. No Win32_Product, registry editing, service removal, startup-task removal or silent uninstall is used. Incomplete inventory scopes are reported and are not used to infer new uninstall events.
+
+Maintenance traversal is bounded to 100,000 files and 20,000 folders per temporary/shortcut area plus 2,000 findings by default. Inaccessible and reparse directories are skipped. Possible leftover AppData folders require an exact normalized name of an observed disappeared registration or an explicit former-name query. Recorded exclusive app folders can be recycled after individual selection and full tree metadata revalidation. Exact app-specific HKCU keys can be backed up, removed and restored. Machine/shared keys remain inspection-only. Residue discovery is bounded to 100 removed apps/500 findings; each folder tree and registry subtree has its own limits.
+
+Uninstall intent is audited before launch. MSI plans use an exact product GUID with /x and /norestart. Unsupported commands and Store apps route to Windows Installed Apps. Vendor EXEs launch directly with separate arguments; no command interpreter evaluates registry strings. Process exit is followed by inventory refresh, rather than treated as proof of complete removal.
+
+Recycling individually reviewed files preserves recovery through Recycle Bin and does not immediately reclaim disk space. Existing Safe Cleanup continues immediate recovery through explicit handlers. Maintenance audit logging rotates at 5 MB with one previous file. Catalog replacement keeps one previous copy. Release packages exclude all personal History/Reports contents.
+
+Program sorting is handled explicitly per column, using bytes for size and natural version keys. Matching registry copies across views are merged only when identity, version, publisher, scope, path and command match; all aliases are retained. Distinct scopes/installations/versions stay separate.
+
+Usage observations record process paths seen during scans in Program-Usage.json. Absence of an observation is not proof of inactivity. Side-by-side runtimes get dependency/keep advice. Optional WinGet list querying runs only after confirmation, times out after 90 seconds, and never accepts source agreements or changes programs. Keep decisions are enforced in the UI and worker.

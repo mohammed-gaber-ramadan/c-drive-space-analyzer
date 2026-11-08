@@ -1,0 +1,33 @@
+name: Windows verification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse every PowerShell file
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-ChildItem -Recurse -File -Include *.ps1,*.psm1 | ForEach-Object {
+            $tokens = $null; $errors = $null
+            [void][Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors) { throw ($errors | Out-String) }
+          }
+      - name: Storage and maintenance regressions
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\Tests\Test-Maintenance.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-maintenance"
+          & .\Tests\Test-ProgramReview.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-review"
+          & .\Tests\Test-Worker.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-worker"
+          & .\Tests\Test-StorageCompanion.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-companion"
+          & .\Tests\Test-CompanionWorker.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-companion-worker"
+      - name: Build portable package
+        shell: powershell
+        run: .\Build-Release.ps1 -StagingDirectory "$env:RUNNER_TEMP\cdsa-stage" -PackageDirectory dist

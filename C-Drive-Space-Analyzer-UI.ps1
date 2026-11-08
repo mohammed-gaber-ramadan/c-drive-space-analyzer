@@ -1,0 +1,172 @@
+#requires -Version 5.1
+param([switch]$SelfTest,[string]$SelfTestTarget,[switch]$MaintenanceSelfTest,[switch]$MaintenanceCancelSelfTest,[switch]$CompanionSelfTest)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Xaml
+
+$enginePath=Join-Path $PSScriptRoot 'C-Drive-Space-Analyzer.ps1'
+. $enginePath -LibraryMode
+
+[xml]$xaml=@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="C Drive Space Analyzer" Width="1380" Height="850" MinWidth="1080" MinHeight="700" WindowStartupLocation="CenterScreen" WindowState="Maximized"
+ Background="#F3F6FA" FontFamily="Segoe UI" Foreground="#172033">
+ <Window.Resources>
+  <SolidColorBrush x:Key="Primary" Color="#1769E0"/><SolidColorBrush x:Key="Navy" Color="#12213A"/>
+  <Style TargetType="Button" x:Key="PrimaryButton"><Setter Property="Background" Value="{StaticResource Primary}"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="18,10"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></ControlTemplate></Setter.Value></Setter><Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/><Setter Property="Cursor" Value="Arrow"/></Trigger></Style.Triggers></Style>
+  <Style TargetType="Button" x:Key="SecondaryButton" BasedOn="{StaticResource PrimaryButton}"><Setter Property="Background" Value="#E7EFFB"/><Setter Property="Foreground" Value="#1455B3"/></Style>
+  <Style TargetType="Button" x:Key="NavButton"><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#C9D6E8"/><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="18,13"/><Setter Property="Margin" Value="10,3"/><Setter Property="FontSize" Value="14"/><Setter Property="Cursor" Value="Hand"/></Style>
+  <Style TargetType="Border" x:Key="Card"><Setter Property="Background" Value="White"/><Setter Property="CornerRadius" Value="12"/><Setter Property="Padding" Value="20"/><Setter Property="Margin" Value="0,0,16,16"/><Setter Property="Effect"><Setter.Value><DropShadowEffect BlurRadius="12" ShadowDepth="1" Opacity="0.09"/></Setter.Value></Setter></Style>
+  <Style TargetType="DataGrid"><Setter Property="Background" Value="White"/><Setter Property="BorderThickness" Value="0"/><Setter Property="GridLinesVisibility" Value="Horizontal"/><Setter Property="HorizontalGridLinesBrush" Value="#E9EEF5"/><Setter Property="RowHeight" Value="38"/><Setter Property="HeadersVisibility" Value="Column"/><Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="IsReadOnly" Value="True"/><Setter Property="SelectionMode" Value="Single"/><Setter Property="SelectionUnit" Value="FullRow"/></Style>
+  <Style TargetType="DataGridColumnHeader"><Setter Property="Background" Value="#EEF3F9"/><Setter Property="Foreground" Value="#526277"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Padding" Value="10"/><Setter Property="BorderThickness" Value="0"/></Style>
+  <Style TargetType="TextBox"><Setter Property="Padding" Value="10,8"/><Setter Property="BorderBrush" Value="#CDD7E5"/><Setter Property="BorderThickness" Value="1"/></Style>
+ </Window.Resources>
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="230"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <Border Grid.Column="0" Background="{StaticResource Navy}"><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <StackPanel Margin="20,25,15,20"><TextBlock Text="C DRIVE" FontSize="22" FontWeight="Bold" Foreground="White"/><TextBlock Text="SPACE ANALYZER" FontSize="12" Foreground="#78A9EC" FontWeight="SemiBold"/></StackPanel>
+<StackPanel Grid.Row="1"><Button Name="NavToday" Content="Today" Style="{StaticResource NavButton}"/><Button Name="NavOverview" Content="Full storage analysis" Style="{StaticResource NavButton}"/><Button Name="NavFindings" Content="Findings" Style="{StaticResource NavButton}"/><Button Name="NavCleanup" Content="Safe Cleanup" Style="{StaticResource NavButton}"/><Button Name="NavPrograms" Content="Installed Programs" Style="{StaticResource NavButton}"/><Button Name="NavLeftovers" Content="Temp Files and Leftovers" Style="{StaticResource NavButton}"/><Button Name="NavMonitoring" Content="Quiet monitoring" Style="{StaticResource NavButton}"/><Button Name="NavReports" Content="Reports &amp; History" Style="{StaticResource NavButton}"/><Button Name="NavAbout" Content="About" Style="{StaticResource NavButton}"/></StackPanel>
+   <StackPanel Grid.Row="2" Margin="20"><TextBlock Text="LOCAL &amp; PRIVATE" Foreground="#65D49B" FontWeight="SemiBold"/><TextBlock Text="No data leaves this PC" Foreground="#96A8C0" FontSize="11" Margin="0,4,0,0"/></StackPanel>
+  </Grid></Border>
+  <Grid Grid.Column="1"><Grid.RowDefinitions><RowDefinition Height="72"/><RowDefinition Height="*"/><RowDefinition Height="42"/></Grid.RowDefinitions>
+   <Border Background="White" BorderBrush="#E4EAF2" BorderThickness="0,0,0,1"><Grid Margin="26,0"><TextBlock Name="PageTitle" Text="Overview" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"><Button Name="OpenReportsTop" Content="Open reports" Style="{StaticResource SecondaryButton}" Margin="0,0,10,0"/><Button Name="StartScanTop" Content="Start new scan" Style="{StaticResource PrimaryButton}"/></StackPanel></Grid></Border>
+   <TabControl Name="MainTabs" Grid.Row="1" Background="Transparent" BorderThickness="0"><TabControl.Resources><Style TargetType="TabItem"><Setter Property="Visibility" Value="Collapsed"/></Style></TabControl.Resources>
+    <TabItem><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="26">
+     <TextBlock Text="C: drive status" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,14"/>
+     <UniformGrid Columns="4"><Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="CAPACITY" Foreground="#6C7B90"/><TextBlock Name="CapacityText" Text="-" FontSize="25" FontWeight="Bold" Margin="0,8,0,0"/></StackPanel></Border><Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="USED" Foreground="#6C7B90"/><TextBlock Name="UsedText" Text="-" FontSize="25" FontWeight="Bold" Margin="0,8,0,0"/></StackPanel></Border><Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="FREE" Foreground="#6C7B90"/><TextBlock Name="FreeText" Text="-" FontSize="25" FontWeight="Bold" Margin="0,8,0,0"/></StackPanel></Border><Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="DRIVE HEALTH" Foreground="#6C7B90"/><TextBlock Name="HealthText" Text="-" FontSize="25" FontWeight="Bold" Margin="0,8,0,0"/></StackPanel></Border></UniformGrid>
+     <Border Style="{StaticResource Card}" Margin="0,4,0,16"><StackPanel><TextBlock Text="Run a storage diagnosis" FontSize="19" FontWeight="SemiBold"/><TextBlock Text="Analyze what fills C:, identify abnormal growth, and surface safe cleanup opportunities." Foreground="#627188" Margin="0,6,0,18"/>
+      <WrapPanel><CheckBox Name="ExhaustiveCheck" Content="Exhaustive full C: folder tree" Margin="0,0,28,12" VerticalAlignment="Center"/><TextBlock Text="Drill-down depth" VerticalAlignment="Center" Margin="0,0,8,12"/><ComboBox Name="DepthCombo" Width="70" SelectedIndex="2" Margin="0,0,28,12" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"><ComboBoxItem Content="1" HorizontalContentAlignment="Center"/><ComboBoxItem Content="2" HorizontalContentAlignment="Center"/><ComboBoxItem Content="3" HorizontalContentAlignment="Center"/><ComboBoxItem Content="4" HorizontalContentAlignment="Center"/><ComboBoxItem Content="5" HorizontalContentAlignment="Center"/></ComboBox><TextBlock Text="Minimum folder (MB)" VerticalAlignment="Center" Margin="0,0,8,12"/><TextBox Name="MinSizeText" Text="100" Width="90" Margin="0,0,0,12"/></WrapPanel>
+      <StackPanel Orientation="Horizontal"><Button Name="StartScan" Content="Start analysis" Style="{StaticResource PrimaryButton}" Margin="0,0,10,0"/><Button Name="CancelScan" Content="Cancel" Style="{StaticResource SecondaryButton}" IsEnabled="False"/></StackPanel>
+      <Grid Margin="0,20,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions><ProgressBar Name="ScanProgress" Height="10" Minimum="0" Maximum="100" Foreground="{StaticResource Primary}"/><TextBlock Name="PercentText" Grid.Column="1" Text="0%" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="#1769E0"/></Grid><TextBlock Name="ScanStatus" Text="Ready to scan." Foreground="#627188"/><TextBlock Name="HeartbeatText" Text="" Foreground="#8795A8" FontSize="11" Margin="0,4,0,0"/>
+     </StackPanel></Border>
+     <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="Latest diagnosis" FontSize="18" FontWeight="SemiBold"/><TextBlock Name="DiagnosisText" Text="Run an analysis to see why C: is full." TextWrapping="Wrap" FontSize="14" Margin="0,12,0,0"/></StackPanel></Border>
+    </StackPanel></ScrollViewer></TabItem>
+    <TabItem><Grid Margin="26"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><Grid Margin="0,0,0,14"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="220"/></Grid.ColumnDefinitions><TextBlock Text="All measured storage findings" FontSize="19" FontWeight="SemiBold"/><TextBox Name="SearchBox" Grid.Column="1" Text="" ToolTip="Search paths, categories, or safety labels"/></Grid><DataGrid Name="FindingsGrid" Grid.Row="1"><DataGrid.Columns><DataGridTextColumn Header="Size" Binding="{Binding Size}" Width="90"/><DataGridTextColumn Header="Safety" Binding="{Binding Safety}" Width="145"/><DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="150"/><DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="170"/><DataGridTextColumn Header="Path" Binding="{Binding Path}" Width="*"/><DataGridTextColumn Header="Cleanup" Binding="{Binding CleanupEligible}" Width="85"/></DataGrid.Columns></DataGrid></Grid></TabItem>
+    <TabItem><Grid Margin="26"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><StackPanel><TextBlock Text="Safe Cleanup" FontSize="21" FontWeight="SemiBold"/><TextBlock Text="Only recognized rebuildable caches, temporary data, crash dumps, and diagnostic logs appear here. Tick one or more items, or choose Clean All, then review the combined confirmation." Foreground="#627188" Margin="0,6,0,16"/></StackPanel><DataGrid Name="CleanupGrid" Grid.Row="1" IsReadOnly="False" SelectionMode="Extended"><DataGrid.Columns><DataGridCheckBoxColumn Header="Select" Binding="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="65"/><DataGridTextColumn Header="Size" Binding="{Binding Size}" Width="100" IsReadOnly="True"/><DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="190" IsReadOnly="True"/><DataGridTextColumn Header="Path" Binding="{Binding Path}" Width="*" IsReadOnly="True"/><DataGridTextColumn Header="Recommendation" Binding="{Binding Recommendation}" Width="340" IsReadOnly="True"/></DataGrid.Columns></DataGrid><Grid Grid.Row="2" Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Button Name="SelectAllCleanup" Content="Select all" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0"/><Button Name="ClearCleanupSelection" Grid.Column="1" Content="Clear selection" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0"/><Button Name="CleanSelected" Grid.Column="2" Content="Review and clean selected" Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0,0,8,0"/><Button Name="CleanAll" Grid.Column="3" Content="Review and clean all" Style="{StaticResource PrimaryButton}" IsEnabled="False"/><TextBlock Name="CleanupSummary" Grid.Column="4" Text="No cleanup-eligible items loaded." VerticalAlignment="Center" Margin="16,0,0,0" Foreground="#627188"/></Grid></Grid></TabItem>
+    <TabItem><Grid Margin="26"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><StackPanel Orientation="Horizontal"><TextBlock Text="Reports &amp; scan history" FontSize="21" FontWeight="SemiBold"/><Button Name="RefreshReports" Content="Refresh" Style="{StaticResource SecondaryButton}" Margin="20,0,0,0"/></StackPanel><ListBox Name="ReportsList" Grid.Row="1" Margin="0,18,0,0" BorderThickness="0" Background="White" FontSize="14"/></Grid></TabItem>
+    <TabItem><StackPanel Margin="40" MaxWidth="700" HorizontalAlignment="Left"><TextBlock Text="C Drive Space Analyzer" FontSize="28" FontWeight="Bold"/><TextBlock Name="AboutVersion" Foreground="#1769E0" FontWeight="SemiBold" Margin="0,4,0,24"/><TextBlock Text="A local Windows 11 storage diagnostic and controlled safe-cleanup utility." FontSize="16" TextWrapping="Wrap"/><Border Background="#EAF3FF" CornerRadius="9" Padding="18" Margin="0,24,0,0"><TextBlock Text="Analysis is read-only. Cleanup never starts automatically, works only through narrow known-safe handlers, and always requires confirmation." TextWrapping="Wrap"/></Border><TextBlock Text="Privacy" FontSize="18" FontWeight="SemiBold" Margin="0,28,0,8"/><TextBlock Text="Default scans stay local. Shortcut and exact app registry metadata are inspected for the requested cleanup workflow. The optional confirmed WinGet update query may contact its public source. Backups and reports stay on this computer." TextWrapping="Wrap"/></StackPanel></TabItem>
+   </TabControl>
+   <Border Grid.Row="2" Background="White" BorderBrush="#E4EAF2" BorderThickness="0,1,0,0"><TextBlock Name="FooterStatus" Text="Ready - Local-only analysis" VerticalAlignment="Center" Margin="26,0" Foreground="#627188"/></Border>
+  </Grid>
+ </Grid>
+</Window>
+'@
+
+$reader=New-Object System.Xml.XmlNodeReader $xaml
+$window=[Windows.Markup.XamlReader]::Load($reader)
+function C([string]$name){$control=$window.FindName($name);if($null -eq $control){throw "Required UI control was not found: $name"};return $control}
+
+$mainTabs=C 'MainTabs';$pageTitle=C 'PageTitle';$findingsGrid=C 'FindingsGrid';$cleanupGrid=C 'CleanupGrid';$scanProgress=C 'ScanProgress';$scanStatus=C 'ScanStatus';$footer=C 'FooterStatus';$percentText=C 'PercentText';$heartbeatText=C 'HeartbeatText'
+$script:scanProcess=$null;$script:scanFolder=$null;$script:progressFile=$null;$script:errorFile=$null;$script:outputFile=$null;$script:scanStarted=$null;$script:lastProgressUpdate=$null;$script:maxProgress=0;$script:allRows=@();$script:safeRows=@();$script:reportFolder=$null
+$script:maintenanceControls=@{};$script:maintenanceProcess=$null;$script:companionControls=@{};$script:companionProcess=$null
+
+function Update-DriveCards {
+ $d=Get-PSDrive C;[int64]$cap=$d.Used+$d.Free;$pct=if($cap){[math]::Round($d.Free/$cap*100,1)}else{0}
+ (C 'CapacityText').Text=Format-Size $cap;(C 'UsedText').Text=Format-Size $d.Used;(C 'FreeText').Text=Format-Size $d.Free
+ $h=if($d.Free -lt 10GB){'Critical'}elseif($d.Free -lt 20GB){'Low'}else{'Good'};(C 'HealthText').Text="$h ($pct% free)";(C 'HealthText').Foreground=if($h -eq 'Good'){'#18864B'}elseif($h -eq 'Low'){'#B86B00'}else{'#C73737'}
+}
+function Show-Page([int]$index,[string]$title){
+ $mainTabs.SelectedIndex=$index;$pageTitle.Text=$title
+ foreach($entry in @{NavToday=7;NavOverview=0;NavFindings=1;NavCleanup=2;NavReports=3;NavAbout=4;NavPrograms=5;NavLeftovers=6;NavMonitoring=8}.GetEnumerator()){
+  $button=C $entry.Key;$button.Background=$(if($entry.Value -eq $index){'#243C5B'}else{'Transparent'});$button.Foreground=$(if($entry.Value -eq $index){'White'}else{'#C9D6E8'})
+ }
+}
+@(@('NavOverview',0,'Full storage analysis'),@('NavFindings',1,'Findings'),@('NavCleanup',2,'Safe Cleanup'),@('NavReports',3,'Reports & History'),@('NavAbout',4,'About'))|ForEach-Object{$n=$_[0];$i=[int]$_[1];$t=$_[2];(C $n).Add_Click({Show-Page $i $t}.GetNewClosure())}
+
+function Refresh-Reports {
+ $list=C 'ReportsList';$list.Items.Clear();$root=Join-Path $PSScriptRoot 'Reports'
+ if(Test-Path $root){Get-ChildItem $root -Directory|Sort-Object LastWriteTime -Descending|ForEach-Object{[void]$list.Items.Add("$($_.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))   $($_.FullName)")}}
+}
+function Write-UiError([string]$Message) {
+ try{$folder=Join-Path $PSScriptRoot 'History';New-Item -ItemType Directory -Force -Path $folder|Out-Null;Set-Content -LiteralPath (Join-Path $folder 'Last-UI-Error.txt') -Value ("{0}`r`n{1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),$Message) -Encoding UTF8}catch{}
+}
+function Set-ScanningState([bool]$active) {
+ foreach($name in @('NavToday','NavMonitoring','NavOverview','NavFindings','NavCleanup','NavPrograms','NavLeftovers','NavReports','NavAbout','OpenReportsTop','StartScanTop','StartScan','ExhaustiveCheck','DepthCombo','MinSizeText','SearchBox','RefreshReports','ReportsList','SelectAllCleanup','ClearCleanupSelection','CleanSelected','CleanAll','CleanupGrid','FindingsGrid')){(C $name).IsEnabled=(-not $active)}
+ foreach($control in $script:maintenanceControls.Values){$control.IsEnabled=(-not $active)}
+ foreach($control in $script:companionControls.Values){$control.IsEnabled=(-not $active)}
+ if(-not $active -and $script:companionControls.Count){(D 'CancelCompanion').IsEnabled=$false;(D 'CancelAppStorage').IsEnabled=$false;(D 'AppStorageRefresh').IsEnabled=($null -ne $script:storageProgram)}
+ if(-not $active -and $script:maintenanceControls.Count){(M 'CancelPrograms').IsEnabled=$false;(M 'CancelLeftovers').IsEnabled=$false}
+ (C 'CancelScan').IsEnabled=$active
+ if(-not $active){$hasSafe=($script:safeRows.Count -gt 0);(C 'CleanSelected').IsEnabled=$hasSafe;(C 'CleanAll').IsEnabled=$hasSafe;(C 'SelectAllCleanup').IsEnabled=$hasSafe;(C 'ClearCleanupSelection').IsEnabled=$hasSafe}
+}
+function Load-ScanResults {
+ $csv=Join-Path $script:scanFolder 'C-Drive-Space-Report.csv';if(-not(Test-Path $csv)){throw 'The scan process ended without creating a report.'}
+ $items=[Collections.Generic.List[object]]::new()
+ foreach($r in @(Import-Csv $csv)){$eligible=($r.Safety -eq 'Safe to clean' -and (Test-KnownSafeCleanupPath $r.Path));$items.Add([pscustomobject]@{Selected=$false;Size=$r.Size;PercentOfC=$r.PercentOfC;Safety=$r.Safety;Source=$r.Source;Category=$r.Category;Path=$r.Path;Recommendation=$r.Recommendation;CleanupEligible=$(if($eligible){'Yes'}else{'No'})})|Out-Null}
+ $script:allRows=@($items);$findingsGrid.ItemsSource=$script:allRows;$script:safeRows=@($script:allRows|Where-Object CleanupEligible -eq 'Yes');$cleanupGrid.ItemsSource=$script:safeRows
+ (C 'CleanupSummary').Text="$($script:safeRows.Count) cleanup-eligible location(s) found.";$hasSafe=($script:safeRows.Count -gt 0);(C 'CleanSelected').IsEnabled=$hasSafe;(C 'CleanAll').IsEnabled=$hasSafe;(C 'SelectAllCleanup').IsEnabled=$hasSafe;(C 'ClearCleanupSelection').IsEnabled=$hasSafe
+ $top=$script:allRows|Select-Object -First 1;(C 'DiagnosisText').Text=if($top){"The largest measured area is $($top.Path) at $($top.Size). Open Findings to review all results, or Safe Cleanup for controlled cleanup opportunities."}else{'No finding met the configured threshold.'}
+ $script:reportFolder=$script:scanFolder;Refresh-Reports;Update-DriveCards
+}
+function Start-Analysis {
+ if(($script:scanProcess -and -not $script:scanProcess.HasExited) -or ($script:maintenanceProcess -and -not $script:maintenanceProcess.HasExited) -or ($script:companionProcess -and -not $script:companionProcess.HasExited)){return}
+ try{
+  $stamp=Get-Date -Format 'yyyyMMdd-HHmmss';$script:scanFolder=Join-Path $PSScriptRoot "Reports\Scan-$stamp";New-Item -ItemType Directory -Force -Path $script:scanFolder|Out-Null
+  $script:progressFile=Join-Path $script:scanFolder 'Scan-Progress.json';$script:errorFile=Join-Path $script:scanFolder 'Scan-Error.txt';$script:outputFile=Join-Path $script:scanFolder 'Scan-Output.txt';$script:scanStarted=Get-Date;$script:lastProgressUpdate=$script:scanStarted;$script:maxProgress=0
+  $depth=[int]((C 'DepthCombo').SelectedItem.Content);$minValue=0;if(-not [int]::TryParse((C 'MinSizeText').Text,[ref]$minValue) -or $minValue -lt 1){throw 'Minimum folder size must be a positive whole number.'}
+  $args="-NoProfile -ExecutionPolicy Bypass -File `"$enginePath`" -NoUI -Depth $depth -MinimumSizeMB $minValue -OutputDirectory `"$script:scanFolder`" -ProgressFile `"$script:progressFile`"";if((C 'ExhaustiveCheck').IsChecked){$args+=' -FullDriveTree'};if($SelfTestTarget){$args+=" -TargetPaths `"$SelfTestTarget`" -SkipLargeFiles"}
+  $script:scanProcess=Start-Process powershell.exe -ArgumentList $args -WindowStyle Hidden -RedirectStandardError $script:errorFile -RedirectStandardOutput $script:outputFile -PassThru
+  [void]$script:scanProcess.Handle
+  $scanProgress.IsIndeterminate=$false;$scanProgress.Value=0;$percentText.Text='0%';$scanStatus.Text='Starting the scan engine...';$heartbeatText.Text="Process $($script:scanProcess.Id) is running.";$footer.Text='Analysis running...';Set-ScanningState $true;$timer.Start()
+ }catch{[Windows.MessageBox]::Show($_.Exception.Message,'Unable to start scan');Set-ScanningState $false}
+}
+$timer=New-Object Windows.Threading.DispatcherTimer;$timer.Interval=[TimeSpan]::FromMilliseconds(700)
+$timer.Add_Tick({
+ try{
+  if(-not $script:scanProcess){return};$script:scanProcess.Refresh();$elapsed=(Get-Date)-$script:scanStarted
+  if(Test-Path $script:progressFile){try{$p=Get-Content -Raw $script:progressFile|ConvertFrom-Json;$candidate=[Math]::Max(0,[Math]::Min(99,[int]$p.Percent));$script:maxProgress=[Math]::Max($script:maxProgress,$candidate);$scanProgress.Value=$script:maxProgress;$percentText.Text="$($script:maxProgress)%";$scanStatus.Text=$p.Message;$script:lastProgressUpdate=[datetime]$p.Updated}catch{}}
+  if(-not $script:scanProcess.HasExited){$quiet=(Get-Date)-$script:lastProgressUpdate;$health=if($quiet.TotalSeconds -gt 90){'Process is active; working through a large folder.'}else{'Scan engine is responding.'};$heartbeatText.Text="$health  Elapsed: $($elapsed.ToString('hh\:mm\:ss'))  Process: $($script:scanProcess.Id)";return}
+  $timer.Stop();$script:scanProcess.WaitForExit();$exitCode=[int]$script:scanProcess.ExitCode;Set-ScanningState $false
+  if($exitCode -ne 0){$detail='';if(Test-Path $script:errorFile){$rawError=[string](Get-Content -Raw $script:errorFile -ErrorAction SilentlyContinue);if(-not [string]::IsNullOrWhiteSpace($rawError)){$detail=$rawError.Trim()}};$scanStatus.Text="The scan engine stopped with exit code $exitCode.";$heartbeatText.Text=if($detail){'Error: '+(($detail -split "`r?`n")[0])}else{'The scan did not complete. No cleanup was performed.'};$footer.Text='Analysis failed';if($detail){[Windows.MessageBox]::Show($detail,'Scan error details')};return}
+  Load-ScanResults;if($SelfTest -and $SelfTestTarget -and $script:allRows.Count -eq 0){throw 'The storage UI self-test requires a fixture of at least 1 MB and nonempty findings.'};$scanProgress.Value=100;$percentText.Text='100%';$scanStatus.Text="Analysis complete. $($script:allRows.Count) findings loaded.";$heartbeatText.Text="Completed in $($elapsed.ToString('hh\:mm\:ss')).";$footer.Text='Analysis complete - Results ready';Show-Page 0 'Overview';if($SelfTest){$window.Tag='PASS';$window.Close()}
+ }catch{$timer.Stop();Set-ScanningState $false;$message=$_.Exception.ToString();Write-UiError $message;$scanStatus.Text='The interface could not finish processing the scan result.';$heartbeatText.Text=$_.Exception.Message;$footer.Text='Interface error - details saved';if($SelfTest){$window.Tag='FAIL';$window.Close()}else{[Windows.MessageBox]::Show($_.Exception.Message,'Interface error')}}
+})
+(C 'StartScan').Add_Click({Start-Analysis});(C 'StartScanTop').Add_Click({Start-Analysis})
+(C 'CancelScan').Add_Click({if($script:scanProcess -and -not $script:scanProcess.HasExited){Stop-Process -Id $script:scanProcess.Id -Force;$timer.Stop();$scanProgress.IsIndeterminate=$false;$scanStatus.Text='Scan cancelled safely. No files were changed.';$heartbeatText.Text='The background scan process was stopped.';$footer.Text='Scan cancelled';Set-ScanningState $false}})
+(C 'SearchBox').Add_TextChanged({$q=(C 'SearchBox').Text.Trim();$findingsGrid.ItemsSource=if($q){@($script:allRows|Where-Object{$_.Path -like "*$q*" -or $_.Category -like "*$q*" -or $_.Safety -like "*$q*"})}else{$script:allRows}})
+(C 'OpenReportsTop').Add_Click({$p=if($script:reportFolder){$script:reportFolder}else{Join-Path $PSScriptRoot 'Reports'};if(Test-Path $p){Start-Process explorer.exe $p}})
+(C 'RefreshReports').Add_Click({Refresh-Reports})
+(C 'ReportsList').Add_MouseDoubleClick({$text=(C 'ReportsList').SelectedItem;if($text){$p=($text -replace '^.*?\s{3}','');if(Test-Path $p){Start-Process explorer.exe $p}}})
+function Get-DeduplicatedCleanupItems([object[]]$Items) {
+ $result=[Collections.Generic.List[object]]::new()
+ foreach($item in @($Items|Sort-Object {$_.Path.Length})){
+  if(-not(Test-KnownSafeCleanupPath $item.Path)){continue};$nested=$false
+  foreach($parent in $result){if($item.Path.StartsWith(($parent.Path.TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)){$nested=$true;break}}
+  if(-not $nested){$result.Add($item)|Out-Null}
+ }
+ return @($result)
+}
+function Invoke-BatchCleanup([object[]]$Items,[string]$Mode) {
+ try{
+  [void]$cleanupGrid.CommitEdit([Windows.Controls.DataGridEditingUnit]::Cell,$true);[void]$cleanupGrid.CommitEdit([Windows.Controls.DataGridEditingUnit]::Row,$true)
+  $chosen=@($Items);if($chosen.Count -eq 0){[Windows.MessageBox]::Show('Tick one or more cleanup-eligible items first.','Safe Cleanup');return}
+  $targets=@(Get-DeduplicatedCleanupItems $chosen);if($targets.Count -eq 0){[Windows.MessageBox]::Show('No approved safe-cleanup paths were selected.','Safe Cleanup');return}
+  $plans=[Collections.Generic.List[object]]::new();[int64]$estimated=0;[int64]$fileCount=0
+  foreach($item in $targets){$preview=Get-CleanupPreview $item.Path;if($preview.Bytes -gt 0 -or $preview.Files -gt 0){$plans.Add([pscustomobject]@{Item=$item;Before=$preview})|Out-Null;$estimated+=$preview.Bytes;$fileCount+=$preview.Files}}
+  if($plans.Count -eq 0){[Windows.MessageBox]::Show('The selected locations are already empty.','Safe Cleanup');return}
+  $shown=@($plans|Select-Object -First 12|ForEach-Object{"$($_.Before.Size)  $($_.Before.Path)"});$more=if($plans.Count -gt 12){"`n...and $($plans.Count-12) more location(s)."}else{''}
+  $message="$Mode`n`nLocations: $($plans.Count)`nFiles: $fileCount`nEstimated reclaimable: $(Format-Size $estimated)`n`n"+($shown -join "`n")+$more+"`n`nEach location uses an approved handler. Root folders are retained; locked files and reparse points are skipped. Continue?"
+  if([Windows.MessageBox]::Show($message,'Confirm Safe Cleanup','YesNo','Warning') -ne 'Yes'){return}
+  Set-ScanningState $true;(C 'CancelScan').IsEnabled=$false
+  $freeBefore=(Get-PSDrive C).Free;[int64]$deleted=0;$failed=0;$done=0
+  foreach($plan in $plans){$done++;$footer.Text="Cleaning $done of $($plans.Count): $($plan.Before.Path)";$window.Dispatcher.Invoke([action]{},[Windows.Threading.DispatcherPriority]::Background);$result=Clear-KnownSafeFolder $plan.Before.Path;$after=Get-CleanupPreview $plan.Before.Path;$freeNow=(Get-PSDrive C).Free;[void](Write-CleanupAudit $plan.Before $after $freeBefore $freeNow $result);$deleted+=$result.RemovedBytes;$failed+=$result.Failed;$plan.Item.Size=$after.Size;$plan.Item.Selected=$false}
+  foreach($item in $chosen){$after=Get-CleanupPreview $item.Path;$item.Size=$after.Size;$item.Selected=$false}
+  $freeAfter=(Get-PSDrive C).Free;$actual=$freeAfter-$freeBefore;Update-DriveCards;$cleanupGrid.Items.Refresh();$findingsGrid.Items.Refresh();$footer.Text='Batch cleanup complete'
+  [Windows.MessageBox]::Show("Batch cleanup verified.`n`nLocations processed: $($plans.Count)`nC: free before: $(Format-Size $freeBefore)`nC: free after: $(Format-Size $freeAfter)`nActual free-space change: $(Format-Size $actual)`nFiles that could not be removed: $failed",'Safe Cleanup complete')
+ }catch{Write-UiError $_.Exception.ToString();[Windows.MessageBox]::Show($_.Exception.Message,'Cleanup error')}
+ finally{Set-ScanningState $false}
+}
+(C 'SelectAllCleanup').Add_Click({foreach($item in $script:safeRows){$item.Selected=$true};$cleanupGrid.Items.Refresh()})
+(C 'ClearCleanupSelection').Add_Click({foreach($item in $script:safeRows){$item.Selected=$false};$cleanupGrid.Items.Refresh()})
+(C 'CleanSelected').Add_Click({[void]$cleanupGrid.CommitEdit();$selected=@($script:safeRows|Where-Object Selected);Invoke-BatchCleanup $selected 'Review selected cleanup'})
+(C 'CleanAll').Add_Click({Invoke-BatchCleanup $script:safeRows 'Review all safe cleanup items'})
+$window.Add_Closing({param($sender,$eventArgs);if($script:scanProcess -and -not $script:scanProcess.HasExited){$answer=[Windows.MessageBox]::Show('A scan is still running. Cancel it and close?','C Drive Space Analyzer','YesNo','Question');if($answer -ne 'Yes'){$eventArgs.Cancel=$true}else{Stop-Process -Id $script:scanProcess.Id -Force}}})
+
+. (Join-Path $PSScriptRoot 'ProgramMaintenance-UI.ps1')
+. (Join-Path $PSScriptRoot 'Companion-UI.ps1')
+(C 'AboutVersion').Text='Version '+(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
+Update-DriveCards;Refresh-Reports
+Show-Page 7 'Today'
+if($SelfTest){$window.Add_ContentRendered({(C 'MinSizeText').Text='1';Start-Analysis})}
+[void]$window.ShowDialog()
+if(($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest) -and $window.Tag -ne 'PASS'){exit 1}

@@ -1,0 +1,113 @@
+# C Drive Space Analyzer 1.5.0
+
+- Today opens maximized with live free space, baseline/change evidence, up to three next actions and recent checks.
+- Selected applications gain bounded storage details: installation, app data, recognizable caches/logs, paths, association evidence, coverage and CSV/HTML/JSON exports.
+- Opt-in quiet monitoring checks selected hotspots using a limited-permission Windows task; thresholds, interval, snooze, disable and new/escalated-alert notifications are configurable.
+- Read-only workers keep the interface responsive with elapsed activity, cancellation and a shared action lock. No automatic cleanup or uninstall.
+- Monitoring task registration/run/removal verified against Windows' native task service; no permanent monitoring enabled during release testing.
+- Existing partition analysis, multi-item cleanup, search/sort, uninstall, Keep decisions and reviewed leftovers/registry restoration retained.
+- New fixtures, worker integration checks, native task lifecycle verification and rendered WPF self-tests; private GitHub source project with Windows CI and runtime-data exclusions.
+
+## 1.4.0
+
+- Merges mirrored registry-view duplicates while preserving real separate installations, scopes and versions.
+- All program columns now use explicit sorting; size is numeric and versions sort naturally (2.10 after 2.9).
+- Clearly labeled literal name/publisher search and review-recommendation filter.
+- Review recommendations for older coinstalled versions and sampled inactivity; shared runtimes receive dependency advice.
+- Optional confirmed read-only WinGet update query; no automatic installs or agreement acceptance.
+- Captures uninstall identity/location before launching the vendor, then checks known installation/AppData/ProgramData paths and exact app-specific user/machine registry keys.
+- Retained app folders can be explicitly recycled after fingerprint/ownership checks. They are excluded from bulk file selection.
+- Exact current-user registry residues can be backed up, verified, removed and restored through the interface. Shared/system/machine keys remain inspection-only.
+- Persistent Keep decisions enforced by the worker; reviewed removal, inspect and restore actions on Leftovers page.
+- Added regression coverage for duplicate identity, every sort column, recommendations, folder recycling, registry backup/removal/restore, Keep protection and a stubbed read-only update query.
+
+## 1.3.0
+
+- Installed Programs page with search, registered sizes, install drive/path, and reviewed vendor/MSI uninstall.
+- Supported Windows Settings fallback for Store apps and unsupported/ambiguous registrations.
+- Automatic inventory/leftover refresh after the vendor process exits; evidence-based removal verification.
+- Temp Files and Leftovers page: old temporary files, broken fixed-local shortcuts and exact-name AppData residue.
+- Explicit former-program-name lookup for older uninstalls.
+- Multi-select eligible file recycling with full-path confirmation, revalidation, audit and per-file failures.
+- Background workers, cancellation and a shared operation lock across storage and maintenance actions.
+- Modular inventory/uninstall/discovery/policy code, separate XAML pages and reproducible regression scripts.
+- Exact cleanup-root allow-list replaces unsafe generic Cache-folder eligibility, excluding OneNote working data.
+- New JSON/CSV/HTML maintenance exports; personal reports/history excluded from release ZIP.
+- Fixed an older large-file owner-expression error that silently dropped file results.
+- 39 fixture assertions, nine worker integration assertions, maintenance UI/cancellation checks and original storage UI regression passed.
+
+## 1.2.0
+
+- checkbox-based selection for one or multiple cleanup items
+- Select All and Clear Selection controls
+- separate Review and Clean All action
+- consolidated batch preview with location count, file count, and estimated reclaimable space
+- nested-path deduplication prevents double counting and duplicate cleanup
+- combined before/after free-space verification with per-location audit history
+- passed cleanup-handler fixture test and end-to-end UI self-test
+
+## 1.1.4
+
+- fixed null `.Trim()` failure when a successful scan produced an empty error file
+- waits for redirected streams to finish before reading the child-process exit code
+- validates all required UI controls with descriptive failures
+- UI timer errors are contained, logged, and cannot tear down `ShowDialog`
+- added and passed an end-to-end UI self-test covering scan, completion, report load, and close
+
+## 1.1.3
+
+- fixed `Stream was not readable` when GUI scans redirect process output
+- GUI progress now uses a separate status channel from console progress
+- progress-file write failures are isolated and can never terminate analysis
+- validated hidden redirected execution with exit code 0 and complete reports
+
+## 1.1.2
+
+- fixed the long-scan large-file collection failure near the final scan stage
+- completed a full default C: validation scan through report generation
+- scan-process errors are now captured and shown with their actual details
+- added a reliable DriveInfo fallback for capacity and percentage calculations
+
+## 1.1.1
+
+- removed corrupted non-ASCII navigation and footer symbols
+- application opens maximized
+- all non-cancel controls are locked during scanning
+- live stage percentage, status message, elapsed time, process ID, and heartbeat
+- clearer failure and cancellation states
+- centered drill-down depth selection
+
+## 1.1.0
+
+- new professional Windows 11-style WPF dashboard
+- responsive background analysis with safe cancellation
+- sidebar navigation and drive health/capacity cards
+- searchable findings table and dedicated Safe Cleanup page
+- report/history browser and About page
+- clearer cleanup eligibility and before/after verification
+
+## 1.0.1
+
+Fixes:
+
+- results table now populates reliably after a scan
+- recognized safe caches/logs now classify correctly on ordinary Windows paths
+- cleanup-eligible locations are visibly marked and highlighted
+
+## 1.0.0
+
+Initial local-only Windows 11 release.
+
+Highlights:
+
+- one-click Windows launcher and PowerShell source
+- C: capacity/free-space summary and recursive folder investigation
+- user profile, AppData, OneDrive/Google Drive logs, temporary data, Microsoft Store data, developer cache, and Windows storage checks
+- bounded top-N large-file metadata scan
+- configurable thresholds in `Settings.json`
+- historical JSON snapshots and previous-scan growth detection
+- OneDrive log anomaly detection
+- read-only HTML/TXT/CSV reports and plain-English diagnosis
+- conservative safety classifications and access-denied resilience
+
+No files are deleted by this release.

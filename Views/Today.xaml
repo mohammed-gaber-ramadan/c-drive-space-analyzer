@@ -1,0 +1,17 @@
+<ScrollViewer xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" VerticalScrollBarVisibility="Auto">
+ <StackPanel Margin="26">
+  <TextBlock Text="Your storage, explained" FontSize="28" FontWeight="SemiBold"/><TextBlock Text="What changed, what needs attention, and what to do next." Foreground="#627188" Margin="0,6,0,20"/>
+  <UniformGrid Columns="3">
+   <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="C: AVAILABLE" Foreground="#627188"/><TextBlock Name="TodayFree" FontSize="29" FontWeight="Bold" Margin="0,8,0,0"/><TextBlock Name="TodayHealth" Foreground="#1769E0" TextWrapping="Wrap"/></StackPanel></Border>
+   <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="WHAT CHANGED" Foreground="#627188"/><TextBlock Name="TodayChange" FontSize="16" TextWrapping="Wrap" Margin="0,8,0,0"/></StackPanel></Border>
+   <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="QUIET MONITORING" Foreground="#627188"/><TextBlock Name="TodayMonitor" FontSize="22" FontWeight="SemiBold" Margin="0,8,0,0"/><TextBlock Name="TodayChecked" Foreground="#627188" TextWrapping="Wrap"/></StackPanel></Border>
+  </UniformGrid>
+  <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="Recommended next actions" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14"/>
+   <ItemsControl Name="TodayRecommendations"><ItemsControl.ItemTemplate><DataTemplate><Border Background="#F4F7FC" CornerRadius="8" Padding="16" Margin="0,0,0,10"><StackPanel><TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap"/><TextBlock Text="{Binding Evidence}" Foreground="#627188" TextWrapping="Wrap" Margin="0,5,0,0"/><TextBlock Text="{Binding Action}" Foreground="#1769E0" Margin="0,5,0,0"/></StackPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+   <WrapPanel Margin="0,10,0,0"><Button Name="TodayQuickCheck" Content="Check watched locations" Style="{DynamicResource PrimaryButton}" Margin="0,0,8,8"/><Button Name="TodayFullScan" Content="Full storage analysis" Style="{DynamicResource SecondaryButton}" Margin="0,0,8,8"/><Button Name="TodayReviewCleanup" Content="Review cleanup" Style="{DynamicResource SecondaryButton}" Margin="0,0,8,8"/><Button Name="TodayEvidence" Content="Why these recommendations?" Style="{DynamicResource SecondaryButton}" Margin="0,0,8,8"/></WrapPanel>
+   <TextBlock Name="TodayCoverage" Foreground="#627188" TextWrapping="Wrap" Margin="0,10,0,0"/>
+  </StackPanel></Border>
+  <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="Recent checks" FontSize="18" FontWeight="SemiBold"/><DataGrid Name="TodayHistory" Height="170" Margin="0,12,0,0" CanUserAddRows="False"><DataGrid.Columns><DataGridTextColumn Header="Checked (UTC)" Binding="{Binding When}" Width="*"/><DataGridTextColumn Header="Free space" Binding="{Binding FreeSize}" Width="150"/><DataGridTextColumn Header="Threshold alerts" Binding="{Binding AlertCount}" Width="150"/></DataGrid.Columns></DataGrid></StackPanel></Border>
+  <TextBlock Name="CompanionStatus" Text="Ready." Foreground="#627188" TextWrapping="Wrap"/><Button Name="CancelCompanion" Content="Cancel check" IsEnabled="False" HorizontalAlignment="Left" Style="{DynamicResource SecondaryButton}" Margin="0,10,0,0"/>
+ </StackPanel>
+</ScrollViewer>

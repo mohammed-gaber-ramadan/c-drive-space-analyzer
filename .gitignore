@@ -1,0 +1,19 @@
+# Local machine state: never publish scan results, application inventories or backups.
+History/
+Reports/
+work/
+artifacts/
+dist/
+*.zip
+*.log
+*.new
+*.previous
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+*.user
+.vs/
+.vscode/

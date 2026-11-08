@@ -1,0 +1,119 @@
+Import-Module (Join-Path $PSScriptRoot 'Modules\StorageCompanion.psm1') -Force
+$script:companionControls=@{};$script:companionProcess=$null;$script:companionMode='';$script:companionFolder='';$script:storageProgram=$null;$script:companionPhase=0
+$script:companionHistory=Join-Path $PSScriptRoot 'History'
+if($CompanionSelfTest){$script:companionHistory=Join-Path $PSScriptRoot ('History\Companion-Test-'+[guid]::NewGuid().ToString('N'));$testSettings=New-QuietSettings;$testSettings.WatchIds=@();Write-CompanionJson (Join-Path $script:companionHistory 'Quiet-Settings.json') $testSettings}
+foreach($viewName in @('Today','Monitoring','ApplicationStorage')){
+    $xml=[IO.File]::ReadAllText((Join-Path $PSScriptRoot "Views\$viewName.xaml"));$view=[Windows.Markup.XamlReader]::Parse($xml)
+    $tab=New-Object Windows.Controls.TabItem;$tab.Content=$view;[void]$mainTabs.Items.Add($tab)
+    foreach($node in ([xml]$xml).SelectNodes('//*[@Name]')){$script:companionControls[$node.Name]=$view.FindName($node.Name);if(-not $script:companionControls[$node.Name]){throw "Missing companion control: $($node.Name)"}}
+}
+function D([string]$Name){if(-not $script:companionControls.ContainsKey($Name)){throw "Unknown companion control: $Name"};return $script:companionControls[$Name]}
+function Save-CompanionTestPreview([string]$Name){
+    if(-not $CompanionSelfTest){return}
+    $window.Dispatcher.Invoke([Action]{},[Windows.Threading.DispatcherPriority]::ContextIdle)
+    $window.UpdateLayout()
+    $bitmap=New-Object Windows.Media.Imaging.RenderTargetBitmap ([int]$window.ActualWidth),([int]$window.ActualHeight),96,96,([Windows.Media.PixelFormats]::Pbgra32)
+    $bitmap.Render($window)
+    $encoder=New-Object Windows.Media.Imaging.PngBitmapEncoder;$encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
+    $path=Join-Path $script:companionHistory ($Name+'.png');$stream=[IO.File]::Create($path)
+    try{$encoder.Save($stream)}finally{$stream.Dispose()}
+}
+function Update-Today {
+    $summary=Get-TodaySummary $script:companionHistory
+    (D 'TodayFree').Text=Format-CompanionSize $summary.Drive.Free;(D 'TodayHealth').Text=$summary.Health;(D 'TodayChange').Text=$summary.Change
+    (D 'TodayMonitor').Text=if($summary.MonitoringEnabled){'Enabled'}else{'Off'}
+    if($summary.SnoozeUntilUtc){(D 'TodayMonitor').Text+=' / snoozed'}
+    (D 'TodayChecked').Text='Last watched-folder check: '+$summary.LastChecked;(D 'TodayCoverage').Text=$summary.Coverage
+    (D 'TodayRecommendations').ItemsSource=@($summary.Recommendations)
+    $history=@($summary.History|Select-Object -Last 10|Sort-Object When -Descending|ForEach-Object{[pscustomobject]@{When=$_.When;FreeSize=(Format-CompanionSize $_.Free);AlertCount=$_.AlertCount}})
+    (D 'TodayHistory').ItemsSource=$history
+}
+function Load-MonitorSettings {
+    $settings=Read-QuietSettings $script:companionHistory
+    $script:watchRows=@(Get-DefaultWatchDefinitions|ForEach-Object{[pscustomobject]@{Id=$_.Id;Name=$_.Name;Path=$_.Path;Selected=($_.Id -in $settings.WatchIds)}})
+    (D 'MonitorWatches').ItemsSource=$script:watchRows
+    (D 'MonitorInterval').Text=[string]$settings.IntervalHours;(D 'MonitorLowGB').Text=[string]$settings.LowFreeGB;(D 'MonitorLogGB').Text=[string]$settings.LogWarningGB;(D 'MonitorCacheGB').Text=[string]$settings.CacheWarningGB;(D 'MonitorGrowthGB').Text=[string]$settings.GrowthWarningGB;(D 'MonitorNotifications').IsChecked=[bool]$settings.Notifications
+    (D 'MonitorState').Text=if($settings.Enabled){'Enabled - read-only scheduled checks'}else{'Off - no scheduled monitoring'}
+    if($settings.SnoozeUntilUtc){(D 'MonitorState').Text+=' | Snoozed until '+$settings.SnoozeUntilUtc}
+}
+function Get-MonitorFormSettings {
+    [void](D 'MonitorWatches').CommitEdit([Windows.Controls.DataGridEditingUnit]::Cell,$true);[void](D 'MonitorWatches').CommitEdit([Windows.Controls.DataGridEditingUnit]::Row,$true)
+    $settings=Read-QuietSettings $script:companionHistory
+    foreach($pair in @{IntervalHours='MonitorInterval';LowFreeGB='MonitorLowGB';LogWarningGB='MonitorLogGB';CacheWarningGB='MonitorCacheGB';GrowthWarningGB='MonitorGrowthGB'}.GetEnumerator()){
+        $value=0;if(-not [int]::TryParse((D $pair.Value).Text,[ref]$value) -or $value -lt 1 -or $value -gt $(if($pair.Key -eq 'IntervalHours'){24}else{1000})){throw 'Enter whole-number thresholds from 1 to 1000 GB and an interval from 1 to 24 hours.'};$settings.($pair.Key)=$value
+    }
+    $settings.WatchIds=@($script:watchRows|Where-Object Selected|ForEach-Object Id);$settings.Notifications=[bool](D 'MonitorNotifications').IsChecked
+    return $settings
+}
+function Start-CompanionJob([string]$Mode='QuickCheck'){
+    if(($script:scanProcess -and -not $script:scanProcess.HasExited) -or ($script:maintenanceProcess -and -not $script:maintenanceProcess.HasExited) -or ($script:companionProcess -and -not $script:companionProcess.HasExited)){return}
+    try{
+        $script:companionMode=$Mode;$script:companionFolder=Join-Path $PSScriptRoot ('Reports\Companion-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'));[void][IO.Directory]::CreateDirectory($script:companionFolder)
+        $worker=Join-Path $PSScriptRoot 'Companion-Worker.ps1'
+        $arguments="-NoProfile -ExecutionPolicy Bypass -STA -File `"$worker`" -Mode $Mode -OutputDirectory `"$script:companionFolder`" -HistoryDirectory `"$script:companionHistory`""
+        if($Mode -eq 'AppStorage'){
+            if(-not $script:storageProgram){throw 'Select a program first.'}
+            $programPath=Join-Path $script:companionFolder 'Program.json';Write-CompanionJson $programPath $script:storageProgram;$arguments+=" -ProgramFile `"$programPath`""
+            (D 'AppStorageTitle').Text=$script:storageProgram.Name;(D 'AppStorageSummary').Text='Measuring known locations...'
+        }
+        $script:companionProcess=Start-Process powershell.exe -ArgumentList $arguments -WindowStyle Hidden -RedirectStandardError (Join-Path $script:companionFolder 'Error.txt') -RedirectStandardOutput (Join-Path $script:companionFolder 'Output.txt') -PassThru
+        [void]$script:companionProcess.Handle;$script:companionStarted=Get-Date
+        Set-ScanningState $true;(C 'CancelScan').IsEnabled=$false
+        (D 'CancelCompanion').IsEnabled=$true;(D 'CancelAppStorage').IsEnabled=$true
+        (D 'CompanionStatus').Text='Starting a read-only check...';$footer.Text='Read-only check running...';$companionTimer.Start()
+    }catch{Set-ScanningState $false;Write-UiError $_.Exception.ToString();if($CompanionSelfTest){$window.Tag='FAIL';$window.Close()}else{[Windows.MessageBox]::Show($_.Exception.Message,'Unable to start check')}}
+}
+$companionTimer=New-Object Windows.Threading.DispatcherTimer;$companionTimer.Interval=[TimeSpan]::FromMilliseconds(700)
+$companionTimer.Add_Tick({
+    try{
+        if(-not $script:companionProcess){return};$process=$script:companionProcess;$process.Refresh()
+        if(-not $process.HasExited){$text='Checking metadata...';$file=Join-Path $script:companionFolder 'Status.json';if(Test-Path -LiteralPath $file){try{$text=(Get-Content -Raw $file|ConvertFrom-Json).Message}catch{}};$text+=' | Elapsed '+((Get-Date)-$script:companionStarted).ToString('hh\:mm\:ss');(D 'CompanionStatus').Text=$text;$footer.Text=$text;return}
+        $companionTimer.Stop();$process.WaitForExit();if($null -eq $process.ExitCode -or $process.ExitCode -ne 0){$errorPath=Join-Path $script:companionFolder 'Failure.txt';throw $(if(Test-Path $errorPath){[string](Get-Content -Raw $errorPath)}else{'The check did not complete.'})}
+        $result=Get-Content -Raw (Join-Path $script:companionFolder 'Result.json')|ConvertFrom-Json
+        if($script:companionMode -eq 'AppStorage'){
+            (D 'AppStorageGrid').ItemsSource=@($result.Rows)
+            (D 'AppStorageSummary').Text=if($result.LocationsFound){"$($result.TotalSize) in known locations. Coverage: $(if($result.Complete){'complete within known locations'}else{'partial - limits/access errors'})."}else{'No known location was found. This does not mean the application uses no storage.'}
+            (D 'AppStorageNotes').Text=$result.Notes
+        }
+        $script:reportFolder=$script:companionFolder;Refresh-Reports;$script:companionProcess=$null;Set-ScanningState $false
+        (D 'CancelCompanion').IsEnabled=$false;(D 'CancelAppStorage').IsEnabled=$false;(D 'AppStorageRefresh').IsEnabled=($null -ne $script:storageProgram)
+        (D 'CompanionStatus').Text='Check complete. Nothing was removed.';$footer.Text='Read-only check complete';Update-Today
+        if($CompanionSelfTest){
+            if($script:companionPhase -eq 0){if(-not @($result.Rows).Count -or $result.TotalBytes -le 0){throw 'App storage fixture did not produce measured rows.'};Save-CompanionTestPreview 'ApplicationStorage';$script:companionPhase=1;Show-Page 7 'Today';Start-CompanionJob 'QuickCheck'}
+            else{if(-not (Test-Path (Join-Path $script:companionHistory 'Quiet-State.json'))){throw 'Today baseline was not persisted.'};if((Read-QuietSettings $script:companionHistory).Enabled){throw 'A self-test must not enable monitoring.'};Save-CompanionTestPreview 'Today';Show-Page 8 'Quiet monitoring';Save-CompanionTestPreview 'Monitoring';$window.Tag='PASS';$window.Close()}
+        }
+    }catch{$companionTimer.Stop();Set-ScanningState $false;Write-UiError ($_.Exception.ToString()+$_.ScriptStackTrace);$footer.Text='Check failed - see local diagnostics';if($CompanionSelfTest){$window.Tag='FAIL';$window.Close()}else{[Windows.MessageBox]::Show($_.Exception.Message,'Check failed')}}
+})
+foreach($name in @('CancelCompanion','CancelAppStorage')){(D $name).Add_Click({
+    if($script:companionProcess -and -not $script:companionProcess.HasExited){$companionTimer.Stop();Stop-Process -Id $script:companionProcess.Id -Force;$script:companionProcess=$null;Set-ScanningState $false;(D 'CancelCompanion').IsEnabled=$false;(D 'CancelAppStorage').IsEnabled=$false;(D 'CompanionStatus').Text='Read-only check cancelled.';$footer.Text='Check cancelled'}
+})}
+(C 'NavToday').Add_Click({Update-Today;Show-Page 7 'Today'})
+(C 'NavMonitoring').Add_Click({Load-MonitorSettings;Show-Page 8 'Quiet monitoring'})
+(D 'TodayQuickCheck').Add_Click({Start-CompanionJob 'QuickCheck'})
+(D 'CheckMonitorNow').Add_Click({Show-Page 7 'Today';Start-CompanionJob 'QuickCheck'})
+(D 'TodayFullScan').Add_Click({Show-Page 0 'Full storage analysis'})
+foreach($name in @('TodayReviewCleanup','AppStorageCleanup')){(D $name).Add_Click({Show-Page 2 'Safe Cleanup'})}
+(D 'TodayEvidence').Add_Click({$s=Get-TodaySummary $script:companionHistory;$text="Last watched-folder check: $($s.LastChecked)`n$($s.Coverage)`n`n"+($s.Recommendations|ForEach-Object{"$($_.Title)`n$($_.Evidence)`nPath: $($_.Path)`nAction: $($_.Action)`n"}|Out-String);[void](Show-MaintenanceReview 'Today - recommendation evidence' $text -ReadOnly)})
+(D 'AppStoragePrograms').Add_Click({Show-Page 5 'Installed Programs'})
+(D 'AppStorageRefresh').Add_Click({Start-CompanionJob 'AppStorage'})
+(M 'ViewAppStorage').Add_Click({$script:storageProgram=(M 'ProgramsGrid').SelectedItem;if($script:storageProgram){Show-Page 9 'Application storage';Start-CompanionJob 'AppStorage'}})
+(D 'EnableMonitor').Add_Click({
+    try{
+        $settings=Get-MonitorFormSettings
+        $details="Enable a limited-permission Windows scheduled task every $($settings.IntervalHours) hours while signed in?`n`nRead-only checks: $($settings.WatchIds -join ', ')`nNo cleanup, uninstall or network calls. Only new/escalated threshold alerts notify. The first scheduled run begins in about five minutes.`n`nApplication folder: $PSScriptRoot"
+        if(-not(Show-MaintenanceReview 'Enable quiet monitoring' $details)){return}
+        $settings.SnoozeUntilUtc='';Set-QuietSchedule $PSScriptRoot $script:companionHistory $settings $true -Confirm:$false
+        Load-MonitorSettings;Update-Today
+    }catch{[Windows.MessageBox]::Show($_.Exception.Message,'Monitoring could not be enabled')}
+})
+(D 'DisableMonitor').Add_Click({try{$settings=Read-QuietSettings $script:companionHistory;Set-QuietSchedule $PSScriptRoot $script:companionHistory $settings $false -Confirm:$false;Load-MonitorSettings;Update-Today}catch{[Windows.MessageBox]::Show($_.Exception.Message,'Monitoring could not be disabled')}})
+(D 'SnoozeMonitor').Add_Click({try{$settings=Read-QuietSettings $script:companionHistory;$settings.SnoozeUntilUtc=[datetime]::UtcNow.AddHours(24).ToString('o');Write-CompanionJson (Join-Path $script:companionHistory 'Quiet-Settings.json') $settings;Load-MonitorSettings;Update-Today}catch{[Windows.MessageBox]::Show($_.Exception.Message,'Snooze failed')}})
+$window.Add_Closing({param($sender,$e) if($script:companionProcess -and -not $script:companionProcess.HasExited){$companionTimer.Stop();Stop-Process -Id $script:companionProcess.Id -Force}})
+Load-MonitorSettings;Update-Today
+if($CompanionSelfTest){$window.Add_ContentRendered({
+    if($mainTabs.SelectedIndex -ne 7 -or $window.WindowState -ne [Windows.WindowState]::Maximized){throw 'Startup must display Today maximized.'}
+    if(-not $SelfTestTarget){throw 'Provide a nonempty fixture folder using -SelfTestTarget.'}
+    $script:storageProgram=[pscustomobject]@{Id='CompanionFixture';Name='CDSA storage fixture';Publisher='Fixture';InstallLocation=$SelfTestTarget;Kind='Desktop'}
+    Show-Page 9 'Application storage';Start-CompanionJob 'AppStorage'
+    if((C 'StartScan').IsEnabled -or (D 'TodayQuickCheck').IsEnabled -or -not (D 'CancelAppStorage').IsEnabled){throw 'Companion operation lock/cancel state is incorrect.'}
+})}

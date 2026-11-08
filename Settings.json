@@ -1,0 +1,18 @@
+﻿{
+    "Version":  "1.5.0",
+    "LargeFolderMB":  100,
+    "LargeFileMB":  1024,
+    "LogWarningGB":  1,
+    "CacheWarningGB":  2,
+    "GrowthWarningGB":  1,
+    "GrowthWarningPercent":  100,
+    "LowFreeSpaceGB":  10,
+    "LargestFiles":  50,
+    "ScanDepth":  3,
+    "IgnoreDirectories":  [
+                              "C:\\System Volume Information"
+                          ],
+    "MonitoringEnabled":  false,
+    "AppLogMaxMB":  5,
+    "AppLogRetained":  5
+}
