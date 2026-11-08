@@ -59,15 +59,16 @@ function Start-CompanionJob([string]$Mode='QuickCheck'){
         $script:companionProcess=Start-Process powershell.exe -ArgumentList $arguments -WindowStyle Hidden -RedirectStandardError (Join-Path $script:companionFolder 'Error.txt') -RedirectStandardOutput (Join-Path $script:companionFolder 'Output.txt') -PassThru
         [void]$script:companionProcess.Handle;$script:companionStarted=Get-Date
         Set-ScanningState $true;(C 'CancelScan').IsEnabled=$false
+        Start-Activity 'Companion' $(if($Mode -eq 'AppStorage'){'Measuring application storage'}else{'Checking watched locations'}) 'Starting a read-only check...' $true
         (D 'CancelCompanion').IsEnabled=$true;(D 'CancelAppStorage').IsEnabled=$true
         (D 'CompanionStatus').Text='Starting a read-only check...';$footer.Text='Read-only check running...';$companionTimer.Start()
-    }catch{Set-ScanningState $false;Write-UiError $_.Exception.ToString();if($CompanionSelfTest){$window.Tag='FAIL';$window.Close()}else{[Windows.MessageBox]::Show($_.Exception.Message,'Unable to start check')}}
+    }catch{Set-ScanningState $false;Complete-Activity $_.Exception.Message 'Failed';Write-UiError $_.Exception.ToString();if($CompanionSelfTest){$window.Tag='FAIL';$window.Close()}else{[Windows.MessageBox]::Show($_.Exception.Message,'Unable to start check')}}
 }
 $companionTimer=New-Object Windows.Threading.DispatcherTimer;$companionTimer.Interval=[TimeSpan]::FromMilliseconds(700)
 $companionTimer.Add_Tick({
     try{
         if(-not $script:companionProcess){return};$process=$script:companionProcess;$process.Refresh()
-        if(-not $process.HasExited){$text='Checking metadata...';$file=Join-Path $script:companionFolder 'Status.json';if(Test-Path -LiteralPath $file){try{$text=(Get-Content -Raw $file|ConvertFrom-Json).Message}catch{}};$text+=' | Elapsed '+((Get-Date)-$script:companionStarted).ToString('hh\:mm\:ss');(D 'CompanionStatus').Text=$text;$footer.Text=$text;return}
+        if(-not $process.HasExited){$text='Checking metadata...';$file=Join-Path $script:companionFolder 'Status.json';if(Test-Path -LiteralPath $file){try{$status=Get-Content -Raw $file|ConvertFrom-Json;$text=$status.Message;Update-Activity $text ([int]$status.Percent) $status.Updated}catch{}};$text+=' | Elapsed '+((Get-Date)-$script:companionStarted).ToString('hh\:mm\:ss');(D 'CompanionStatus').Text=$text;$footer.Text=$text;return}
         $companionTimer.Stop();$process.WaitForExit();if($null -eq $process.ExitCode -or $process.ExitCode -ne 0){$errorPath=Join-Path $script:companionFolder 'Failure.txt';throw $(if(Test-Path $errorPath){[string](Get-Content -Raw $errorPath)}else{'The check did not complete.'})}
         $result=Get-Content -Raw (Join-Path $script:companionFolder 'Result.json')|ConvertFrom-Json
         if($script:companionMode -eq 'AppStorage'){
@@ -77,15 +78,15 @@ $companionTimer.Add_Tick({
         }
         $script:reportFolder=$script:companionFolder;Refresh-Reports;$script:companionProcess=$null;Set-ScanningState $false
         (D 'CancelCompanion').IsEnabled=$false;(D 'CancelAppStorage').IsEnabled=$false;(D 'AppStorageRefresh').IsEnabled=($null -ne $script:storageProgram)
-        (D 'CompanionStatus').Text='Check complete. Nothing was removed.';$footer.Text='Read-only check complete';Update-Today
+        (D 'CompanionStatus').Text='Check complete. Nothing was removed.';$footer.Text='Read-only check complete';Complete-Activity 'Read-only check complete. Nothing was removed.';Update-Today
         if($CompanionSelfTest){
             if($script:companionPhase -eq 0){if(-not @($result.Rows).Count -or $result.TotalBytes -le 0){throw 'App storage fixture did not produce measured rows.'};Save-CompanionTestPreview 'ApplicationStorage';$script:companionPhase=1;Show-Page 7 'Today';Start-CompanionJob 'QuickCheck'}
             else{if(-not (Test-Path (Join-Path $script:companionHistory 'Quiet-State.json'))){throw 'Today baseline was not persisted.'};if((Read-QuietSettings $script:companionHistory).Enabled){throw 'A self-test must not enable monitoring.'};Save-CompanionTestPreview 'Today';Show-Page 8 'Quiet monitoring';Save-CompanionTestPreview 'Monitoring';$window.Tag='PASS';$window.Close()}
         }
-    }catch{$companionTimer.Stop();Set-ScanningState $false;Write-UiError ($_.Exception.ToString()+$_.ScriptStackTrace);$footer.Text='Check failed - see local diagnostics';if($CompanionSelfTest){$window.Tag='FAIL';$window.Close()}else{[Windows.MessageBox]::Show($_.Exception.Message,'Check failed')}}
+    }catch{$companionTimer.Stop();Set-ScanningState $false;Complete-Activity $_.Exception.Message 'Failed';Write-UiError ($_.Exception.ToString()+$_.ScriptStackTrace);$footer.Text='Check failed - see local diagnostics';if($CompanionSelfTest){$window.Tag='FAIL';$window.Close()}else{[Windows.MessageBox]::Show($_.Exception.Message,'Check failed')}}
 })
 foreach($name in @('CancelCompanion','CancelAppStorage')){(D $name).Add_Click({
-    if($script:companionProcess -and -not $script:companionProcess.HasExited){$companionTimer.Stop();Stop-Process -Id $script:companionProcess.Id -Force;$script:companionProcess=$null;Set-ScanningState $false;(D 'CancelCompanion').IsEnabled=$false;(D 'CancelAppStorage').IsEnabled=$false;(D 'CompanionStatus').Text='Read-only check cancelled.';$footer.Text='Check cancelled'}
+    if($script:companionProcess){$companionTimer.Stop();if(-not $script:companionProcess.HasExited){Stop-Process -Id $script:companionProcess.Id -Force};$script:companionProcess=$null;Set-ScanningState $false;(D 'CancelCompanion').IsEnabled=$false;(D 'CancelAppStorage').IsEnabled=$false;(D 'CompanionStatus').Text='Read-only check cancelled.';$footer.Text='Check cancelled';Complete-Activity 'Read-only check cancelled. Nothing was removed.' 'Cancelled'}
 })}
 (C 'NavToday').Add_Click({Update-Today;Show-Page 7 'Today'})
 (C 'NavMonitoring').Add_Click({Load-MonitorSettings;Show-Page 8 'Quiet monitoring'})
@@ -116,4 +117,6 @@ if($CompanionSelfTest){$window.Add_ContentRendered({
     $script:storageProgram=[pscustomobject]@{Id='CompanionFixture';Name='CDSA storage fixture';Publisher='Fixture';InstallLocation=$SelfTestTarget;Kind='Desktop'}
     Show-Page 9 'Application storage';Start-CompanionJob 'AppStorage'
     if((C 'StartScan').IsEnabled -or (D 'TodayQuickCheck').IsEnabled -or -not (D 'CancelAppStorage').IsEnabled){throw 'Companion operation lock/cancel state is incorrect.'}
+    if((C 'ActivityPanel').Visibility -ne 'Visible' -or -not (C 'CancelActivity').IsEnabled -or -not (C 'ActivityProgress').IsIndeterminate){throw 'A running companion check must show pinned progress and global cancellation.'}
+    Save-CompanionTestPreview 'ApplicationStorage-Running'
 })}

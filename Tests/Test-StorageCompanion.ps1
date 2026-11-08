@@ -18,6 +18,10 @@ $program=[pscustomobject]@{Id='Fixture';Name='Fixture App';Publisher='Fixture';I
 $storage=Get-ApplicationStorage $program
 Assert ($storage.TotalBytes -eq 7680 -and -not $storage.Complete) 'App storage counts once and propagates partial coverage'
 Assert (@($storage.Rows|Where-Object Category -eq 'Logs').Count -eq 1) 'App detail rows include measured log category'
+$script:events=[Collections.Generic.List[object]]::new()
+[void](Get-ApplicationStorage $program -Progress {param($message,$percent) $script:events.Add([pscustomobject]@{Message=$message;Percent=$percent})})
+Assert (@($script:events|Where-Object Message -like '*location 1 of 1*').Count -gt 0) 'Application progress identifies its current location and total'
+Assert (@($script:events|Where-Object {$_.Percent -lt 0 -or $_.Percent -ge 100}).Count -eq 0) 'Running measurement percentages stay below completion'
 Assert ([IO.File]::Exists((Join-Path $outside 'keep'))) 'Measurement is read-only'
 $settings=New-QuietSettings
 Assert (-not $settings.Enabled) 'Monitoring defaults off'

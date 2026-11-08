@@ -28,6 +28,7 @@ function Set-ProgramsColumnSort($Column){
 function Set-MaintenanceStatus([string]$Message,[int]$Percent=-1){
     (M 'ProgramsStatus').Text=$Message;(M 'LeftoversStatus').Text=$Message;$footer.Text=$Message
     if($Percent -ge 0){(M 'ProgramsProgress').Value=$Percent;(M 'LeftoversProgress').Value=$Percent}
+    if($script:activity.Active -and $script:activity.Kind -eq 'Maintenance'){Update-Activity $Message $Percent}
 }
 function Update-MaintenanceActions {
     $busy=($script:maintenanceProcess -and -not $script:maintenanceProcess.HasExited) -or ($script:scanProcess -and -not $script:scanProcess.HasExited)
@@ -44,6 +45,7 @@ function Set-MaintenanceBusy([bool]$Active,[bool]$Cancellable=$true){
     (C 'CancelScan').IsEnabled=$false
     (M 'CancelPrograms').IsEnabled=($Active -and $Cancellable)
     (M 'CancelLeftovers').IsEnabled=($Active -and $Cancellable)
+    if($Active){Start-Activity 'Maintenance' $(if($script:maintenanceMode -eq 'Uninstall'){'Vendor uninstall in progress'}elseif($script:maintenanceMode -eq 'Recycle'){'Processing reviewed cleanup'}elseif($script:maintenanceMode -eq 'Updates'){'Checking available updates'}else{'Scanning programs and leftovers'}) 'Starting background work...' $Cancellable}
     if(-not $Active){Update-MaintenanceActions}
 }
 function Show-MaintenanceReview([string]$Title,[string]$Details,[switch]$ReadOnly){
@@ -81,7 +83,7 @@ function Start-MaintenanceJob([string]$Request='',[string]$Operation='Inventory'
         [void]$script:maintenanceProcess.Handle # Retain exit-code access after a short-lived worker exits (Windows PowerShell 5.1).
         $script:maintenanceStarted=Get-Date;Set-MaintenanceBusy $true ($script:maintenanceMode -eq 'Inventory');Set-MaintenanceStatus 'Starting maintenance worker...' 0
         $maintenanceTimer.Start()
-    }catch{Write-UiError $_.Exception.ToString();Set-MaintenanceBusy $false;[Windows.MessageBox]::Show($_.Exception.Message,'Unable to start maintenance')}
+    }catch{Write-UiError $_.Exception.ToString();Set-MaintenanceBusy $false;Complete-Activity $_.Exception.Message 'Failed';[Windows.MessageBox]::Show($_.Exception.Message,'Unable to start maintenance')}
 }
 function Load-MaintenanceResults([string]$Folder){
     $data=Get-Content -Raw -LiteralPath (Join-Path $Folder 'Maintenance-Results.json')|ConvertFrom-Json
@@ -110,7 +112,7 @@ $maintenanceTimer.Add_Tick({
             $elapsed=(Get-Date)-$script:maintenanceStarted
             if($script:maintenanceMode -ne 'Uninstall'){
                 $statusPath=Join-Path $script:maintenanceFolder 'Status.json'
-                if(Test-Path -LiteralPath $statusPath){try{$status=Get-Content -Raw -LiteralPath $statusPath|ConvertFrom-Json;Set-MaintenanceStatus ("$($status.Message) | Elapsed $($elapsed.ToString('hh\:mm\:ss'))") ([int]$status.Percent)}catch{}}
+                if(Test-Path -LiteralPath $statusPath){try{$status=Get-Content -Raw -LiteralPath $statusPath|ConvertFrom-Json;Set-MaintenanceStatus ("$($status.Message) | Elapsed $($elapsed.ToString('hh\:mm\:ss'))") ([int]$status.Percent);Update-Activity $status.Message ([int]$status.Percent) $status.Updated}catch{}}
             }else{Set-MaintenanceStatus "Vendor uninstall is running ($($elapsed.ToString('hh\:mm\:ss'))). Finish or cancel in its own window."}
             return
         }
@@ -120,7 +122,7 @@ $maintenanceTimer.Add_Tick({
             Write-MaintenanceAudit (Join-Path $PSScriptRoot 'History') ([pscustomobject]@{When=[datetime]::UtcNow.ToString('o');Action='Vendor process exited';ProgramId=$script:pendingProgram.Id;ExitCode=$code;Note='Registry/package refresh, not process exit, verifies disappearance.'})
             $script:maintenanceProcess=$null;Set-MaintenanceBusy $false
             if($code -eq 0 -or $code -eq 3010){Set-MaintenanceStatus 'Uninstaller exited. Refreshing registrations and looking for leftovers...';Start-MaintenanceJob}
-            else{Set-MaintenanceStatus "Uninstaller returned $code. Removal is unverified; refresh after completing the vendor workflow."}
+            else{Set-MaintenanceStatus "Uninstaller returned $code. Removal is unverified; refresh after completing the vendor workflow.";Complete-Activity (M 'ProgramsStatus').Text 'Failed'}
             return
         }
         if($code -ne 0){$errorPath=Join-Path $script:maintenanceFolder 'Failure.txt';$details=if(Test-Path -LiteralPath $errorPath){[string](Get-Content -Raw -LiteralPath $errorPath)}else{"Maintenance worker exited with code $code."};throw $details}
@@ -137,7 +139,7 @@ $maintenanceTimer.Add_Tick({
             $script:candidates=@($script:candidates|Where-Object{-not $gone.ContainsKey($_.Path)});(M 'LeftoversGrid').ItemsSource=$script:candidates
             if($success -ne $results.Count){[Windows.MessageBox]::Show(($results|Where-Object{-not $_.Success}|ForEach-Object{"$($_.Path): $($_.Message)"}|Out-String),'Skipped files')}
         }else{Load-MaintenanceResults $script:maintenanceFolder}
-        $script:maintenanceProcess=$null;Set-MaintenanceBusy $false
+        $script:maintenanceProcess=$null;Set-MaintenanceBusy $false;Complete-Activity (M 'ProgramsStatus').Text
         if($MaintenanceSelfTest){
             Show-Page 5 'Installed Programs';(M 'ProgramSearch').Text='NoSuchProgram-UI-Test'
             if(@((M 'ProgramsGrid').ItemsSource).Count -ne 0){throw 'Program search did not filter unmatched names.'}
@@ -153,6 +155,7 @@ $maintenanceTimer.Add_Tick({
         }
     }catch{
         $maintenanceTimer.Stop();Set-MaintenanceBusy $false;Write-UiError ($_.Exception.ToString()+$_.ScriptStackTrace);Set-MaintenanceStatus ('Maintenance failed: '+$_.Exception.Message)
+        Complete-Activity $_.Exception.Message 'Failed'
         if($MaintenanceSelfTest){$window.Tag='FAIL';$window.Close()}else{[Windows.MessageBox]::Show($_.Exception.Message,'Maintenance error')}
     }
 })
@@ -235,7 +238,7 @@ foreach($name in @('RefreshPrograms','ScanLeftovers')){(M $name).Add_Click({Star
     Start-MaintenanceJob -Operation 'Updates'
 })
 foreach($name in @('CancelPrograms','CancelLeftovers')){(M $name).Add_Click({
-    if($script:maintenanceMode -eq 'Inventory' -and $script:maintenanceProcess -and -not $script:maintenanceProcess.HasExited){$maintenanceTimer.Stop();Stop-Process -Id $script:maintenanceProcess.Id -Force;$script:maintenanceProcess=$null;Set-MaintenanceBusy $false;Set-MaintenanceStatus 'Inventory cancelled. No program was uninstalled and no files were removed.'}
+    if($script:maintenanceMode -eq 'Inventory' -and $script:maintenanceProcess){$maintenanceTimer.Stop();if(-not $script:maintenanceProcess.HasExited){Stop-Process -Id $script:maintenanceProcess.Id -Force};$script:maintenanceProcess=$null;Set-MaintenanceBusy $false;Set-MaintenanceStatus 'Inventory cancelled. No program was uninstalled and no files were removed.';Complete-Activity (M 'ProgramsStatus').Text 'Cancelled'}
 })}
 $window.Add_Closing({param($sender,$e)
     if($script:maintenanceProcess -and -not $script:maintenanceProcess.HasExited){

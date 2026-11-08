@@ -1,4 +1,18 @@
-# Validation - 1.5.0
+# Validation - 1.5.1
+
+Windows PowerShell 5.1 on Windows 11, November 8, 2026.
+
+- **22 progress UI checks:** real WPF launch from Today through Start new scan, automatic page change, immediately visible pinned progress/cancel, estimated percentage and current work from a disposable worker, advancing elapsed time, working animation, pinned geometry while scrolling, stale-update warning, global cancellation, action restoration, cancellation without false 100%, dismiss, controlled worker failure, visible failure state, unknown-duration animation, verified completion and no forced cancellation for destructive work.
+- **38 storage/Today/monitor assertions:** the existing 36 plus current-location/total progress and bounded running percentages.
+- **10 companion-worker checks:** the existing 9 plus completed percentage/update-time schema.
+- Five extracted-package WPF checks cover ProgressSelfTest, the original nonempty-fixture storage scan, MaintenanceSelfTest, MaintenanceCancelSelfTest and CompanionSelfTest. Rendered running, cancelled, failed and application-measurement states were inspected.
+- Parser, ZIP source matching and runtime-data exclusion checks are included. Windows CI now also runs ProgressSelfTest. No cleanup or real uninstall was required to reproduce this UI defect; disposable progress/failure workers test its lifecycle without touching user files.
+
+Reproduce the reported UI issue regression with:
+
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File C-Drive-Space-Analyzer-UI.ps1 -ProgressSelfTest
+
+## Baseline validation retained from 1.5.0
 
 Windows PowerShell 5.1 on Windows 11, November 8, 2026. A total of **142 fixture/integration/lifecycle checks passed**, plus four extracted-package WPF application checks and rendered layout inspection.
 

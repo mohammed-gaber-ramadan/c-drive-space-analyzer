@@ -22,10 +22,10 @@ function Get-CompanionDrive {
 }
 
 function Measure-CompanionFolder {
-    [CmdletBinding()]param([string]$Path,[ValidateRange(1,1000000)][int]$MaximumEntries=50000,[ValidateRange(1,300)][int]$MaximumSeconds=15,[string]$DefaultCategory='Application data')
+    [CmdletBinding()]param([string]$Path,[ValidateRange(1,1000000)][int]$MaximumEntries=50000,[ValidateRange(1,300)][int]$MaximumSeconds=15,[string]$DefaultCategory='Application data',[scriptblock]$Progress={param($text)})
     $bytes=[int64]0;$files=0;$entries=0;$errors=0;$links=0;$complete=$true;$exists=$true
     $categories=@{'Installation'=[int64]0;'Application data'=[int64]0;'Caches'=[int64]0;'Logs'=[int64]0}
-    $clock=[Diagnostics.Stopwatch]::StartNew();$stack=[Collections.Generic.Stack[string]]::new()
+    $clock=[Diagnostics.Stopwatch]::StartNew();$stack=[Collections.Generic.Stack[string]]::new();$lastPublished=0.0
     try{
         $Path=Get-LocalPath $Path
         if(-not(Test-NoReparseAncestor $Path)){throw 'Linked paths are excluded.'}
@@ -38,6 +38,7 @@ function Measure-CompanionFolder {
             try{
                 foreach($entry in [IO.Directory]::EnumerateFileSystemEntries($dir)){
                     if($entries -ge $MaximumEntries -or $clock.Elapsed.TotalSeconds -ge $MaximumSeconds){$complete=$false;break};$entries++
+                    if($clock.Elapsed.TotalSeconds-$lastPublished -ge 1){$lastPublished=$clock.Elapsed.TotalSeconds;try{& $Progress "Read $files files ($entries entries): $dir"}catch{}}
                     try{
                         $attr=[IO.File]::GetAttributes($entry)
                         if(($attr -band [IO.FileAttributes]::ReparsePoint) -ne 0){$links++;$complete=$false;continue}
@@ -89,11 +90,12 @@ function Get-AppStorageLocations($Program){
 function Get-ApplicationStorage {
     param($Program,[int]$MaximumEntries=100000,[int]$MaximumSeconds=60,[scriptblock]$Progress={param($text)})
     $locations=@(Get-AppStorageLocations $Program);$rows=@();[int64]$total=0;$allComplete=$true
-    $clock=[Diagnostics.Stopwatch]::StartNew();$remaining=$MaximumEntries
+    $clock=[Diagnostics.Stopwatch]::StartNew();$remaining=$MaximumEntries;$completed=0;$publish=$Progress
     foreach($location in $locations){
-        & $Progress ("Measuring "+$location.Path)
+        $locationPercent=[int](90*$completed/[math]::Max(1,$locations.Count));& $publish ("Measuring location $($completed+1) of $($locations.Count): "+$location.Path) $locationPercent
         if($remaining -le 0 -or $clock.Elapsed.TotalSeconds -ge $MaximumSeconds){$allComplete=$false;break}
-        $s=Measure-CompanionFolder $location.Path -MaximumEntries $remaining -MaximumSeconds ([math]::Max(1,[int]($MaximumSeconds-$clock.Elapsed.TotalSeconds))) -DefaultCategory $location.Category
+        $s=Measure-CompanionFolder $location.Path -MaximumEntries $remaining -MaximumSeconds ([math]::Max(1,[int]($MaximumSeconds-$clock.Elapsed.TotalSeconds))) -DefaultCategory $location.Category -Progress {param($text) & $publish $text $locationPercent}
+        $completed++
         $remaining-=$s.Entries;$total+=$s.Bytes;if(-not $s.Complete){$allComplete=$false}
         foreach($category in $s.Categories.PSObject.Properties){if([int64]$category.Value -gt 0){$rows+=[pscustomobject]@{Category=$category.Name;Path=$location.Path;Bytes=[int64]$category.Value;Size=(Format-CompanionSize $category.Value);Coverage=$(if($s.Complete){'Complete'}else{'Partial'});Evidence=$location.Evidence}}}
         if($s.Bytes -eq 0){$rows+=[pscustomobject]@{Category=$location.Category;Path=$location.Path;Bytes=0;Size=$(if($s.Complete){'0 MB'}else{'Unknown'});Coverage=$(if($s.Complete){'Complete'}else{'Partial'});Evidence=$location.Evidence}}
@@ -162,10 +164,11 @@ function Invoke-QuietCheck {
     if($settings.SnoozeUntilUtc -and [datetime]::TryParse([string]$settings.SnoozeUntilUtc,[ref]$parsed)){$snoozed=($parsed -gt $now)}
     if($Scheduled -and (-not $settings.Enabled -or $snoozed)){return [pscustomobject]@{Skipped=$true;Reason='Monitoring disabled or snoozed.'}}
     $file=Join-Path $HistoryDirectory 'Quiet-State.json';$state=Read-CompanionJson $file
-    $watches=@();$clock=[Diagnostics.Stopwatch]::StartNew()
-    foreach($watch in @(Get-DefaultWatchDefinitions|Where-Object{$_.Id -in $settings.WatchIds})){
-        & $Progress ("Checking "+$watch.Name)
-        if($clock.Elapsed.TotalSeconds -ge 60){$s=[pscustomobject]@{Bytes=0;Files=0;Complete=$false;Exists=$true;Errors=0}}else{$s=Measure-CompanionFolder $watch.Path -MaximumSeconds ([math]::Max(1,[int][math]::Min(10,60-$clock.Elapsed.TotalSeconds)))}
+    $watches=@();$clock=[Diagnostics.Stopwatch]::StartNew();$definitions=@(Get-DefaultWatchDefinitions|Where-Object{$_.Id -in $settings.WatchIds});$completed=0;$publish=$Progress
+    foreach($watch in $definitions){
+        $watchPercent=[int](90*$completed/[math]::Max(1,$definitions.Count));& $publish ("Checking location $($completed+1) of $($definitions.Count): "+$watch.Name) $watchPercent
+        if($clock.Elapsed.TotalSeconds -ge 60){$s=[pscustomobject]@{Bytes=0;Files=0;Complete=$false;Exists=$true;Errors=0}}else{$s=Measure-CompanionFolder $watch.Path -MaximumSeconds ([math]::Max(1,[int][math]::Min(10,60-$clock.Elapsed.TotalSeconds))) -Progress {param($text) & $publish $text $watchPercent}}
+        $completed++
         $watches+=[pscustomobject]@{Id=$watch.Id;Name=$watch.Name;Kind=$watch.Kind;Path=$watch.Path;Bytes=$s.Bytes;Size=$(if($s.Complete){Format-CompanionSize $s.Bytes}else{'Partial / unknown'});Files=$s.Files;Complete=$s.Complete;Exists=$s.Exists;Errors=$s.Errors}
     }
     $current=[pscustomobject]@{CheckedAtUtc=$now.ToString('o');Drive=(Get-CompanionDrive);Watches=$watches}

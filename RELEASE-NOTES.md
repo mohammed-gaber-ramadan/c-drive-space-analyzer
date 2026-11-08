@@ -1,4 +1,13 @@
-# C Drive Space Analyzer 1.5.0
+# C Drive Space Analyzer 1.5.1
+
+- Fixed Start new scan running in the background while leaving Today open and hiding the full-scan progress/cancel controls.
+- Added a pinned activity panel outside scrolling pages for full scans, watched-folder checks, app storage, program/leftover scans and reviewed cleanup.
+- Shows animated activity, estimated stage percentage, current work, elapsed time and read-only cancellation. Incomplete/failed work never shows 100%.
+- Added stale-update feedback and persistent complete/cancel/failure states, with a Dismiss control after work ends.
+- Fixed disabled sidebar buttons switching to unreadable pale Windows backgrounds.
+- Added 22 real WPF progress/scroll/cancel/failure checks and CI coverage; existing UI workflows retained.
+
+## 1.5.0
 
 - Today opens maximized with live free space, baseline/change evidence, up to three next actions and recent checks.
 - Selected applications gain bounded storage details: installation, app data, recognizable caches/logs, paths, association evidence, coverage and CSV/HTML/JSON exports.

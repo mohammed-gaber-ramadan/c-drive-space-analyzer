@@ -8,6 +8,7 @@ permissions:
 jobs:
   regression:
     runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Parse every PowerShell file
@@ -28,6 +29,11 @@ jobs:
           & .\Tests\Test-Worker.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-worker"
           & .\Tests\Test-StorageCompanion.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-companion"
           & .\Tests\Test-CompanionWorker.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-companion-worker"
+      - name: Pinned progress and cancellation UI regression
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -ProgressSelfTest
+          if ($LASTEXITCODE -ne 0) { throw 'Progress UI regression failed.' }
       - name: Build portable package
         shell: powershell
         run: .\Build-Release.ps1 -StagingDirectory "$env:RUNNER_TEMP\cdsa-stage" -PackageDirectory dist

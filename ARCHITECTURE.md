@@ -1,4 +1,4 @@
-# C Drive Space Analyzer 1.5.0 - architecture
+# C Drive Space Analyzer 1.5.1 - architecture
 
 Windows PowerShell 5.1 and WPF; no downloaded runtime or third-party packages.
 
@@ -6,6 +6,7 @@ Windows PowerShell 5.1 and WPF; no downloaded runtime or third-party packages.
 |---|---|
 | Run C Drive Space Analyzer.cmd | One-click STA launcher |
 | C-Drive-Space-Analyzer-UI.ps1 | Existing dashboard, storage worker, results, multi-item cleanup |
+| Activity-UI.ps1 | Pinned operation state/progress, elapsed/stale heartbeat, cancellation routing and completion feedback outside scrollable pages |
 | C-Drive-Space-Analyzer.ps1 | Storage analysis, large folders/files, history, HTML/TXT/CSV exports |
 | Modules/CleanupPolicy.psm1 | Exact current-user cleanup roots and reparse-ancestor checks |
 | Modules/ProgramMaintenance.psm1 | Canonical inventory with registration aliases, uninstall intent capture/launch, temp/shortcut discovery and recycling |
