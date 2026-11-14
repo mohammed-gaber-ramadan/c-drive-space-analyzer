@@ -29,6 +29,12 @@ jobs:
           & .\Tests\Test-Worker.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-worker"
           & .\Tests\Test-StorageCompanion.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-companion"
           & .\Tests\Test-CompanionWorker.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-companion-worker"
+          & .\Tests\Test-ReportsAndRetention.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-retention"
+      - name: Release version consistency
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\Tests\Test-ReleaseConsistency.ps1
       - name: Pinned progress and cancellation UI regression
         shell: powershell
         run: |

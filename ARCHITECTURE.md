@@ -9,6 +9,7 @@ Windows PowerShell 5.1 and WPF; no downloaded runtime or third-party packages.
 | Activity-UI.ps1 | Pinned operation state/progress, elapsed/stale heartbeat, cancellation routing and completion feedback outside scrollable pages |
 | C-Drive-Space-Analyzer.ps1 | Storage analysis, large folders/files, history, HTML/TXT/CSV exports |
 | Modules/CleanupPolicy.psm1 | Exact current-user cleanup roots and reparse-ancestor checks |
+| Modules/HistoryRetention.psm1 | Retention for app-generated report folders and scan snapshots |
 | Modules/ProgramMaintenance.psm1 | Canonical inventory with registration aliases, uninstall intent capture/launch, temp/shortcut discovery and recycling |
 | Modules/ProgramReview.psm1 | Natural/numeric sort, literal search, sampled usage/recommendations, app-specific residue discovery, reviewed folder recycling and registry backup/removal/restore |
 | Maintenance-Worker.ps1 | Separate inventory/recycling process, status JSON, snapshots and reports |
@@ -29,7 +30,7 @@ Maintenance traversal is bounded to 100,000 files and 20,000 folders per tempora
 
 Uninstall intent is audited before launch. MSI plans use an exact product GUID with /x and /norestart. Unsupported commands and Store apps route to Windows Installed Apps. Vendor EXEs launch directly with separate arguments; no command interpreter evaluates registry strings. Process exit is followed by inventory refresh, rather than treated as proof of complete removal.
 
-Recycling individually reviewed files preserves recovery through Recycle Bin and does not immediately reclaim disk space. Existing Safe Cleanup continues immediate recovery through explicit handlers. Maintenance audit logging rotates at 5 MB with one previous file. Catalog replacement keeps one previous copy. Release packages exclude all personal History/Reports contents.
+Recycling individually reviewed files preserves recovery through Recycle Bin and does not immediately reclaim disk space. Existing Safe Cleanup continues immediate recovery through explicit handlers. Maintenance and cleanup audit logs are JSONL (one compressed object per line) and rotate at 5 MB with one previous file. Catalog replacement keeps one previous copy. Each scan writes one history snapshot. Modules/HistoryRetention.psm1 prunes the app's own timestamped report folders and snapshots (defaults: 30 per report kind, 60 snapshots). It unlinks links without following them. Build-Release.ps1 packages an explicit allow-list of runtime files and user docs, refuses unclassified root files, and verifies the archive contents. Release packages exclude all personal History/Reports contents, developer tooling and test fixtures, except the self-test file the shipped -ProgressSelfTest switch needs.
 
 Program sorting is handled explicitly per column, using bytes for size and natural version keys. Matching registry copies across views are merged only when identity, version, publisher, scope, path and command match; all aliases are retained. Distinct scopes/installations/versions stay separate.
 
