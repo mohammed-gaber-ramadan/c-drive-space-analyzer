@@ -1,5 +1,17 @@
 # C Drive Space Analyzer 1.5.1
 
+## Unreleased
+
+- Fixed `History\Cleanup-Audit.jsonl` so it holds one JSON object per line (previously multi-line records). It now rotates at 5 MB with one previous file.
+- Fixed Settings.json being overwritten with defaults whenever it lacked a key (a strict-mode property read fell into the rewrite path). Missing keys are now filled in memory, and an unreadable file is left untouched.
+- Scan HTML reports now encode paths and reasons in the "Why is C: full?" and summary sections. A folder such as `A & B` no longer corrupts the report.
+- The Findings search box matches literally. Characters such as `[` or `*` no longer cause errors or act as wildcards.
+- Each scan writes exactly one history snapshot. Old `Scan-*`, `Companion-*` and `Maintenance-*` report folders (30 per kind) and snapshots (60) are pruned. Both limits are configurable in Settings.json, and `0` keeps everything.
+- Release packages use an explicit allow-list (no developer tooling, agent notes or test fixtures) and verify archive contents. CI also checks release-version consistency.
+- New fixture tests: Test-ReportsAndRetention.ps1 (21 checks) and Test-ReleaseConsistency.ps1.
+
+## 1.5.1
+
 - Fixed Start new scan running in the background while leaving Today open and hiding the full-scan progress/cancel controls.
 - Added a pinned activity panel outside scrolling pages for full scans, watched-folder checks, app storage, program/leftover scans and reviewed cleanup.
 - Shows animated activity, estimated stage percentage, current work, elapsed time and read-only cancellation. Incomplete/failed work never shows 100%.

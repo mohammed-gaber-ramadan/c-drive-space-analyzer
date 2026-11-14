@@ -21,11 +21,16 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Modules\ProgramMaintenance.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Modules\CleanupPolicy.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Modules\HistoryRetention.psm1')
 
 function Format-Size([Int64]$Bytes) {
     if ($Bytes -ge 1GB) { return ('{0:N2} GB' -f ($Bytes / 1GB)) }
     if ($Bytes -ge 1MB) { return ('{0:N1} MB' -f ($Bytes / 1MB)) }
     return ('{0:N0} KB' -f ($Bytes / 1KB))
+}
+
+function ConvertTo-HtmlText([object]$Value) {
+    return [Net.WebUtility]::HtmlEncode([string]$Value)
 }
 
 function Get-FolderStats {
@@ -103,10 +108,17 @@ function Clear-KnownSafeFolder {
 }
 
 function Write-CleanupAudit {
-    param($Before,$After,$DriveFreeBefore,$DriveFreeAfter,$Result)
-    $folder=Join-Path $PSScriptRoot 'History';New-Item -ItemType Directory -Force -Path $folder|Out-Null
+    param($Before,$After,$DriveFreeBefore,$DriveFreeAfter,$Result,[string]$HistoryDirectory=(Join-Path $PSScriptRoot 'History'))
+    $folder=$HistoryDirectory;New-Item -ItemType Directory -Force -Path $folder|Out-Null
     $record=[pscustomobject]@{When=(Get-Date).ToString('o');Path=$Before.Path;FilesBefore=$Before.Files;SizeBefore=$Before.Bytes;FilesAfter=$After.Files;SizeAfter=$After.Bytes;DriveFreeBefore=$DriveFreeBefore;DriveFreeAfter=$DriveFreeAfter;ActualReclaimed=($DriveFreeAfter-$DriveFreeBefore);DeletedBytes=$Result.RemovedBytes;Failures=$Result.Failed}
-    $record|ConvertTo-Json|Add-Content -LiteralPath (Join-Path $folder 'Cleanup-Audit.jsonl') -Encoding UTF8
+    # JSONL: exactly one compressed object per line. Rotate at 5 MB, keeping one previous file.
+    $path=Join-Path $folder 'Cleanup-Audit.jsonl'
+    if((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -ge 5MB){
+        $old=Join-Path $folder 'Cleanup-Audit.previous.jsonl'
+        if(Test-Path -LiteralPath $old){[IO.File]::Delete($old)}
+        [IO.File]::Move($path,$old)
+    }
+    [IO.File]::AppendAllText($path,(($record|ConvertTo-Json -Compress)+[Environment]::NewLine),[Text.UTF8Encoding]::new($false))
     return $record
 }
 
@@ -121,10 +133,16 @@ function Add-Finding {
 }
 
 function Get-AnalyzerSettings {
-    $settingsPath = Join-Path $PSScriptRoot 'Settings.json'
+    param([string]$SettingsPath=(Join-Path $PSScriptRoot 'Settings.json'))
+    $settingsPath = $SettingsPath
     $appVersion=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
-    $defaults = [ordered]@{ Version=$appVersion; LargeFolderMB=100; LargeFileMB=1024; LogWarningGB=1; CacheWarningGB=2; GrowthWarningGB=1; GrowthWarningPercent=100; LowFreeSpaceGB=10; LargestFiles=50; ScanDepth=3; IgnoreDirectories=@('C:\System Volume Information'); MonitoringEnabled=$false; AppLogMaxMB=5; AppLogRetained=5 }
-    try { if (Test-Path $settingsPath) { $loaded=Get-Content -Raw $settingsPath | ConvertFrom-Json; foreach($p in $defaults.Keys){if($null -eq $loaded.$p){$loaded | Add-Member -NotePropertyName $p -NotePropertyValue $defaults[$p]}}; return $loaded } } catch { }
+    $defaults = [ordered]@{ Version=$appVersion; LargeFolderMB=100; LargeFileMB=1024; LogWarningGB=1; CacheWarningGB=2; GrowthWarningGB=1; GrowthWarningPercent=100; LowFreeSpaceGB=10; LargestFiles=50; ScanDepth=3; IgnoreDirectories=@('C:\System Volume Information'); MonitoringEnabled=$false; AppLogMaxMB=5; AppLogRetained=5; SnapshotsRetained=60; ReportsRetainedPerKind=30 }
+    if (Test-Path -LiteralPath $settingsPath) {
+        # Missing keys are filled in memory only. Probe with PSObject.Properties: under StrictMode a bare
+        # missing-property read throws, which previously fell through and overwrote the user's file.
+        try { $loaded=Get-Content -Raw -LiteralPath $settingsPath | ConvertFrom-Json; foreach($p in $defaults.Keys){if($null -eq $loaded.PSObject.Properties[$p] -or $null -eq $loaded.$p){$loaded | Add-Member -NotePropertyName $p -NotePropertyValue $defaults[$p] -Force}}; return $loaded }
+        catch { Write-Warning "Settings.json is unreadable; using defaults without overwriting it. $($_.Exception.Message)"; return [pscustomobject]$defaults }
+    }
     $defaults | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $settingsPath -Encoding UTF8
     return [pscustomobject]$defaults
 }
@@ -165,16 +183,25 @@ function Get-FullDriveFolderInventory {
     return @($totals.GetEnumerator()|Where-Object {$_.Value -ge $MinimumBytes}|ForEach-Object {[pscustomobject]@{Path=$_.Key;Bytes=[int64]$_.Value}}|Sort-Object Bytes -Descending)
 }
 
+function Get-PreviousSnapshot {
+    param([string]$HistoryDirectory=(Join-Path $PSScriptRoot 'History'))
+    if(-not [IO.Directory]::Exists($HistoryDirectory)){return $null}
+    # Snapshot names embed a sortable timestamp; skip unreadable files and fall back to older ones.
+    foreach($file in @(Get-ChildItem -LiteralPath $HistoryDirectory -Filter 'Snapshot-*.json' -File|Where-Object Name -match '^Snapshot-\d{8}-\d{6}\.json$'|Sort-Object Name -Descending)){
+        try{return Get-Content -Raw -LiteralPath $file.FullName|ConvertFrom-Json}catch{}
+    }
+    return $null
+}
+
 function Save-HistorySnapshot {
-    param([object[]]$Rows)
+    param([object[]]$Rows,[string]$HistoryDirectory=(Join-Path $PSScriptRoot 'History'),[int]$Keep=60)
     if($null -eq $Rows){$Rows=@()}
-    $historyPath=Join-Path $PSScriptRoot 'History'; New-Item -ItemType Directory -Force -Path $historyPath | Out-Null
+    $historyPath=$HistoryDirectory; New-Item -ItemType Directory -Force -Path $historyPath | Out-Null
     [int64]$recoverable=0; foreach($row in $Rows){if($row.Safety -eq 'Safe to clean'){$recoverable += [int64]$row.Bytes}}
     $snapshot=[pscustomobject]@{ Version=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version; ScannedAt=(Get-Date).ToString('o'); Drive=@{Capacity=$script:Drive.Size;Used=($script:Drive.Size-$script:Drive.FreeSpace);Free=$script:Drive.FreeSpace}; Findings=@($Rows|Select-Object Path,Bytes,Safety,Source,Category); Recoverable=$recoverable; Anomalies=@($script:Anomalies) }
     $file=Join-Path $historyPath ('Snapshot-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.json'); $snapshot|ConvertTo-Json -Depth 7|Set-Content -LiteralPath $file -Encoding UTF8
-    $previous=Get-ChildItem $historyPath -Filter 'Snapshot-*.json'|Sort-Object LastWriteTime -Descending|Select-Object -Skip 1 -First 1
-    if($previous){try{return Get-Content -Raw $previous.FullName|ConvertFrom-Json}catch{}}
-    return $null
+    [void](Remove-ExpiredSnapshots -HistoryDirectory $historyPath -Keep $Keep)
+    return $file
 }
 
 function Get-GrowthAnomalies {
@@ -269,16 +296,16 @@ function Invoke-Analysis {
     }
     if($SkipLargeFiles){$script:LargeFiles=@()}else{$Progress.Invoke(87,'Analyzing large individual files...');$script:LargeFiles=Get-LargeFiles ([int64]$script:Settings.LargeFileMB*1MB) ([int]$script:Settings.LargestFiles) $Progress}
     $unique = @($script:Findings | Sort-Object Path -Unique | Sort-Object Bytes -Descending)
-    $previous=Save-HistorySnapshot $unique
+    # Compare against the newest existing snapshot, then write exactly one snapshot (with anomalies) for this scan.
+    $previous=Get-PreviousSnapshot
     $script:Anomalies=@(Get-GrowthAnomalies $unique $previous ([int64]$script:Settings.GrowthWarningGB*1GB) ([int]$script:Settings.GrowthWarningPercent))
-    # Save an updated snapshot including anomalies; the first write captures the comparison baseline.
-    if($script:Anomalies.Count -gt 0){ Save-HistorySnapshot $unique | Out-Null }
+    [void](Save-HistorySnapshot $unique -Keep (Get-RetentionCount $script:Settings.SnapshotsRetained 60))
     $Progress.Invoke(98,'Writing reports...')
     return @($unique)
 }
 
 function Write-Reports {
-    param([object[]]$Rows,[string]$Folder)
+    param([object[]]$Rows,[string]$Folder,[string]$ReportsRoot=(Join-Path $PSScriptRoot 'Reports'))
     if($null -eq $Rows){$Rows=@()}
     if (-not $Folder) { $Folder = Join-Path $PSScriptRoot ('Reports\Scan-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
     New-Item -ItemType Directory -Force -Path $Folder | Out-Null
@@ -299,12 +326,16 @@ function Write-Reports {
     $lead=if($script:Anomalies.Count){$script:Anomalies|Select-Object -First 1}else{$Rows|Select-Object -First 1}
     if($null -eq $lead){$lead=[pscustomobject]@{Reason='No folder met the reporting threshold in this scope.';Path='N/A';Severity='INFO'}}
     $leadSeverity=if($lead.PSObject.Properties['Severity']){$lead.Severity}else{'NOTICE'}
-    $whyHtml="<h2>Why is C: full?</h2><p><b>Primary lead:</b> $($lead.Reason)<br><b>Path:</b> $($lead.Path)<br><b>Severity:</b> $leadSeverity</p>"
+    # Values interpolated into hand-built HTML must be encoded; ConvertTo-Html only encodes table cells.
+    $whyHtml="<h2>Why is C: full?</h2><p><b>Primary lead:</b> $(ConvertTo-HtmlText $lead.Reason)<br><b>Path:</b> $(ConvertTo-HtmlText $lead.Path)<br><b>Severity:</b> $(ConvertTo-HtmlText $leadSeverity)</p>"
     $anomalyHtml=if($script:Anomalies.Count){'<h2>Storage anomalies</h2>'+($script:Anomalies|Select-Object Severity,Reason,Path,@{n='Current size';e={Format-Size $_.Current}},@{n='Growth';e={if($_.Growth){Format-Size $_.Growth}else{'N/A'}}},Recommendation|ConvertTo-Html -Fragment)}else{'<h2>Storage anomalies</h2><p>No configured anomaly threshold was exceeded in the measured locations.</p>'}
     $filesHtml='<h2>Largest individual files</h2>'+($script:LargeFiles|Select-Object -First 50 Name,Size,Extension,LastModified,LikelyOwner,Classification,Path,Recommendation|ConvertTo-Html -Fragment)
-    $head = '<h1>C Drive Space Analyzer</h1><p><b>Read-only report.</b> No files were deleted.</p>' + (($summary.GetEnumerator() | ForEach-Object { "<p><b>$($_.Key):</b> $($_.Value)</p>" }) -join '') + "<h2>Likely Recoverable Space: $(Format-Size $recoverable)</h2>"+$whyHtml+$anomalyHtml+$filesHtml+'<h2>Folder findings</h2>'
+    $head = '<h1>C Drive Space Analyzer</h1><p><b>Read-only report.</b> No files were deleted.</p>' + (($summary.GetEnumerator() | ForEach-Object { "<p><b>$(ConvertTo-HtmlText $_.Key):</b> $(ConvertTo-HtmlText $_.Value)</p>" }) -join '') + "<h2>Likely Recoverable Space: $(Format-Size $recoverable)</h2>"+$whyHtml+$anomalyHtml+$filesHtml+'<h2>Folder findings</h2>'
     $table = $Rows | Select-Object -First 1000 | Select-Object Size,PercentOfC,Safety,Source,Category,Path,Recommendation,Reason | ConvertTo-Html -Fragment
     ConvertTo-Html -Title 'C Drive Space Report' -Head $style -Body ($head + $table) | Set-Content -LiteralPath (Join-Path $Folder 'C-Drive-Space-Report.html') -Encoding UTF8
+    # Retention never touches the folder just written; it only matches this app's timestamped report folders.
+    $keepReports=if((Get-Variable -Name Settings -Scope Script -ErrorAction SilentlyContinue) -and $script:Settings){Get-RetentionCount $script:Settings.ReportsRetainedPerKind 30}else{30}
+    try{[void](Remove-ExpiredReportFolders -ReportsDirectory $ReportsRoot -KeepPerKind $keepReports -Exclude @($Folder))}catch{Write-Warning "Report retention skipped: $($_.Exception.Message)"}
     return $Folder
 }
 

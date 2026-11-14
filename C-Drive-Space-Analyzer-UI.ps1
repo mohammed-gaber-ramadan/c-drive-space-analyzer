@@ -130,7 +130,9 @@ $timer.Add_Tick({
 })
 (C 'StartScan').Add_Click({Start-Analysis});(C 'StartScanTop').Add_Click({Start-Analysis})
 (C 'CancelScan').Add_Click({if($script:scanProcess){if(-not $script:scanProcess.HasExited){Stop-Process -Id $script:scanProcess.Id -Force};$script:scanProcess=$null;$timer.Stop();$scanProgress.IsIndeterminate=$false;$scanStatus.Text='Scan cancelled safely. No files were changed.';$heartbeatText.Text='The background scan process was stopped.';$footer.Text='Scan cancelled';Set-ScanningState $false;Complete-Activity $scanStatus.Text 'Cancelled'}})
-(C 'SearchBox').Add_TextChanged({$q=(C 'SearchBox').Text.Trim();$findingsGrid.ItemsSource=if($q){@($script:allRows|Where-Object{$_.Path -like "*$q*" -or $_.Category -like "*$q*" -or $_.Safety -like "*$q*"})}else{$script:allRows}})
+# Literal, case-insensitive search: wildcard characters such as [ or * in the query are matched as typed.
+function Test-FindingMatch($Row,[string]$Query){foreach($field in @($Row.Path,$Row.Category,$Row.Safety)){if(([string]$field).IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -ge 0){return $true}};return $false}
+(C 'SearchBox').Add_TextChanged({$q=(C 'SearchBox').Text.Trim();$findingsGrid.ItemsSource=if($q){@($script:allRows|Where-Object{Test-FindingMatch $_ $q})}else{$script:allRows}})
 (C 'OpenReportsTop').Add_Click({$p=if($script:reportFolder){$script:reportFolder}else{Join-Path $PSScriptRoot 'Reports'};if(Test-Path $p){Start-Process explorer.exe $p}})
 (C 'RefreshReports').Add_Click({Refresh-Reports})
 (C 'ReportsList').Add_MouseDoubleClick({$text=(C 'ReportsList').SelectedItem;if($text){$p=($text -replace '^.*?\s{3}','');if(Test-Path $p){Start-Process explorer.exe $p}}})
@@ -174,6 +176,8 @@ $window.Add_Closing({param($sender,$eventArgs);if($script:scanProcess -and -not 
 . (Join-Path $PSScriptRoot 'ProgramMaintenance-UI.ps1')
 . (Join-Path $PSScriptRoot 'Companion-UI.ps1')
 (C 'AboutVersion').Text='Version '+(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
+# Prune old application report folders and snapshots on startup (Companion/Maintenance folders accumulate between scans).
+try{$retentionSettings=Get-AnalyzerSettings;[void](Remove-ExpiredReportFolders -ReportsDirectory (Join-Path $PSScriptRoot 'Reports') -KeepPerKind (Get-RetentionCount $retentionSettings.ReportsRetainedPerKind 30));[void](Remove-ExpiredSnapshots -HistoryDirectory (Join-Path $PSScriptRoot 'History') -Keep (Get-RetentionCount $retentionSettings.SnapshotsRetained 60))}catch{Write-UiError ('Retention skipped: '+$_.Exception.Message)}
 Update-DriveCards;Refresh-Reports
 Show-Page 7 'Today'
 if($SelfTest){$window.Add_ContentRendered({(C 'MinSizeText').Text='1';Start-Analysis})}

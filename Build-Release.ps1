@@ -2,13 +2,45 @@
 [CmdletBinding()]param([Parameter(Mandatory)][string]$StagingDirectory,[Parameter(Mandatory)][string]$PackageDirectory)
 $ErrorActionPreference='Stop'
 $version=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
+
+# Explicit release allow-list. Only runtime files and user-facing documentation are packaged.
+$runtimeFiles=@(
+    'Run C Drive Space Analyzer.cmd','C-Drive-Space-Analyzer-UI.ps1','C-Drive-Space-Analyzer.ps1','Activity-UI.ps1',
+    'ProgramMaintenance-UI.ps1','Maintenance-Worker.ps1','Companion-UI.ps1','Companion-Worker.ps1','Quiet-Monitor.ps1',
+    'Version.json','Settings.json','Maintenance-Settings.json','Sample-Report.html',
+    'README.md','RELEASE-NOTES.md','ARCHITECTURE.md','SAFETY-MODEL.md','DAILY-STORAGE.md','CLEANUP-HANDLERS.md',
+    'UNINSTALL-AND-LEFTOVERS.md','TEST-RESULTS.md','CONTRIBUTING.md'
+)
+$runtimeFolders=@('Modules','Views')
+# The shipped -ProgressSelfTest switch dot-sources this file, so it is the only test file packaged.
+$runtimeTestFiles=@('Tests\Progress-UI.SelfTest.ps1')
+# Repository-only files. Every root file must be classified, so a new script cannot be silently left out or shipped.
+$developmentFiles=@('Build-Release.ps1','CLAUDE.md','GALION-REVIEW.md','.gitignore','.gitattributes')
+
+$unclassified=@(Get-ChildItem -LiteralPath $PSScriptRoot -File -Force|Where-Object{$_.Name -notin $runtimeFiles -and $_.Name -notin $developmentFiles}|ForEach-Object Name)
+if($unclassified.Count){throw ('Unclassified root file(s); add them to the runtime or development list in Build-Release.ps1: '+($unclassified -join ', '))}
+foreach($relative in @($runtimeFiles+$runtimeFolders+$runtimeTestFiles)){if(-not(Test-Path -LiteralPath (Join-Path $PSScriptRoot $relative))){throw "Release input is missing: $relative"}}
+
 $stage=Join-Path $StagingDirectory ([guid]::NewGuid().ToString('N'))
 $app=Join-Path $stage 'C-Drive-Space-Analyzer'
 [void][IO.Directory]::CreateDirectory($app)
-Get-ChildItem -LiteralPath $PSScriptRoot -File | Copy-Item -Destination $app
-foreach($name in @('Modules','Views','Tests')){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $app $name) -Recurse}
+foreach($name in $runtimeFiles){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $app}
+foreach($name in $runtimeFolders){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $app $name) -Recurse}
+foreach($relative in $runtimeTestFiles){$target=Join-Path $app $relative;[void][IO.Directory]::CreateDirectory((Split-Path $target -Parent));Copy-Item -LiteralPath (Join-Path $PSScriptRoot $relative) -Destination $target}
 foreach($name in @('Reports','History')){[void][IO.Directory]::CreateDirectory((Join-Path $app $name))}
 [void][IO.Directory]::CreateDirectory($PackageDirectory)
 $zip=Join-Path $PackageDirectory "C-Drive-Space-Analyzer-v$version.zip"
 Compress-Archive -LiteralPath $app -DestinationPath $zip -Force
+
+# Verify the archive: nothing outside the allow-list, and empty runtime-data folders only.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive=[IO.Compression.ZipFile]::OpenRead($zip)
+try{
+    foreach($entry in $archive.Entries){
+        $relative=($entry.FullName -replace '/','\') -replace '^C-Drive-Space-Analyzer\\',''
+        if($relative -in @('Reports\','History\')){continue}
+        $ok=($relative -in $runtimeFiles) -or ($relative -in $runtimeTestFiles) -or (($relative -split '\\')[0] -in $runtimeFolders)
+        if(-not $ok){throw "Unexpected file in release archive: $($entry.FullName)"}
+    }
+}finally{$archive.Dispose()}
 Write-Output $zip

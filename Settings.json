@@ -14,5 +14,7 @@
                           ],
     "MonitoringEnabled":  false,
     "AppLogMaxMB":  5,
-    "AppLogRetained":  5
+    "AppLogRetained":  5,
+    "SnapshotsRetained":  60,
+    "ReportsRetainedPerKind":  30
 }

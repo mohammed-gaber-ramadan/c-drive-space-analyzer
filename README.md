@@ -38,11 +38,13 @@ Reports are saved under `Reports\Scan-YYYYMMDD-HHMMSS` beside the script:
 - `C-Drive-Space-Report.txt` — concise text summary
 - `C-Drive-Space-Report.csv` — spreadsheet-friendly findings
 
+The app keeps the newest 30 `Scan-*`, `Companion-*` and `Maintenance-*` report folders of each kind, and the newest 60 `History\Snapshot-*.json` scan snapshots. Older ones are deleted permanently after each scan and when the dashboard starts. Only folders and files whose names match the app's own timestamped patterns are removed. Anything else you put in `Reports` or `History` is left alone, and links inside report folders are unlinked without being followed. To change the limits, set `ReportsRetainedPerKind` and `SnapshotsRetained` in `Settings.json`: `0` keeps everything, and other values are clamped to 5-1000.
+
 ## Optional Safe Cleanup
 
 After a scan, tick one or more rows and click **Review and clean selected**, or click **Review and clean all**. Select All and Clear Selection controls are also available. Batch cleanup operates only on explicitly allow-listed cache, temporary, crash-dump, and diagnostic-log folders that the report marked **Safe to clean**. It deduplicates nested selections and shows the combined path count, file count, estimated size, and paths before asking for confirmation.
 
-Cleanup removes the contents of that selected location only; it keeps the folder itself, never runs automatically, and cannot act on system folders, user data, unknown folders, project folders, or **Review first** findings. It records an audit entry in `History\Cleanup-Audit.jsonl`, then measures the folder and C: free space again to show the actual reclaimed amount. Close OneDrive/Google Drive before cleaning their diagnostic logs; files held open by an app are skipped and reported.
+Cleanup removes the contents of that selected location only; it keeps the folder itself, never runs automatically, and cannot act on system folders, user data, unknown folders, project folders, or **Review first** findings. It records an audit entry in `History\Cleanup-Audit.jsonl` (one JSON object per line; rotated at 5 MB with one previous file), then measures the folder and C: free space again to show the actual reclaimed amount. Close OneDrive/Google Drive before cleaning their diagnostic logs; files held open by an app are skipped and reported.
 
 ## What it scans
 

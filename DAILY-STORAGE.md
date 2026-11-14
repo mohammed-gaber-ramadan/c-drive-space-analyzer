@@ -1,4 +1,4 @@
-# Daily storage features - 1.5.0
+# Daily storage features - 1.5.1
 
 ## Today
 
