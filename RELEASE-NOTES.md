@@ -26,6 +26,26 @@
 - **Legacy UI:** the legacy WinForms clean action uses the same shared run.
 - **New tests:** `Tests/Test-SafeCleanupWorker.ps1` and the `-CleanupSelfTest`/`-CleanupRestartSelfTest` UI self-tests. `Tests/Test-SafeCleanup.ps1` now asserts the corrected behaviour.
 
+### Faster single-pass scans (roadmap 1.6.4)
+- **One walk:** each area of a scan is now walked once (`Modules/ScanInventory.psm1`). Folder totals, known locations, drill-down levels, the exhaustive folder tree and the largest files all come from that single listing, instead of re-reading overlapping folders for each step. On the owner's PC:
+  - the 20,355-file reference fixture: 9.25 s → 2.18 s (median of 5)
+  - a full read-only scan of C: (about 252,000 folders and 959,000 files): 802 s → 47 s
+- **Live progress during long folders:** the activity panel shows folders, files and gigabytes measured so far, updated at least about every half second while folders are being listed (the longest real-drive gap after startup was 0.48 s, down from 95 s). Percentages never go backwards, and 100% still appears only after the report has loaded.
+- **Fixed:**
+  - an unreadable folder is counted once as an access issue, not once per overlapping measurement
+  - a scan limited to chosen folders searches large files only inside those folders, instead of the whole C: drive
+  - in exhaustive mode, the percentage no longer briefly drops back (5% to 3%)
+- **Unchanged:**
+  - findings and their sizes on the verified fixtures, classification and cleanup eligibility
+  - report formats, links (still never followed) and cancellation
+- **Measurement notes:**
+  - Sizes now come from the folder listing itself.
+  - Paths longer than 260 characters are measured instead of depending on the system's long-path setting.
+  - A file that is being written while it is scanned can show a slightly older size.
+- **Memory:** the scan keeps one small record per folder, for the duration of the scan only, and never uses it for cleanup decisions. This costs memory:
+  - real drive: peak working set rose from 139 MB to 237 MB (the inventory itself is at least 40 MB for 252,000 folders)
+  - reference fixture: from 164 MB to 199 MB, mostly the one-time compile of the built-in C# lister
+
 ### Development: scan benchmark harness (roadmap 1.6.3)
 - **Not part of the app:** `Tests/Benchmark-Scan.ps1` is a development-only tool and is not packaged. Production scan behaviour is unchanged.
 - **What it measures:** it runs the real scan process the way the dashboard does, against a generated disposable folder tree. It records duration, startup time, peak memory, CPU time, progress freshness (the longest time with no new progress) and how quickly a cancelled scan stops.

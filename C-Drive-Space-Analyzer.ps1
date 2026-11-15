@@ -23,6 +23,8 @@ Import-Module (Join-Path $PSScriptRoot 'Modules\ProgramMaintenance.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Modules\CleanupPolicy.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Modules\HistoryRetention.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Modules\SafeCleanup.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Modules\ScanInventory.psm1')
+$script:ApprovedRootSet=$null;$script:Inventory=$null;$script:ScanProgress=$null;$script:ScanPercent=0;$script:FallbackRoots=$null
 
 function Format-Size([Int64]$Bytes) {
     if ($Bytes -ge 1GB) { return ('{0:N2} GB' -f ($Bytes / 1GB)) }
@@ -56,21 +58,6 @@ function Get-FolderStats {
     [pscustomobject]@{ Bytes=$bytes; Files=$files; Denied=$denied; Exists=$true }
 }
 
-function Get-ChildFolderSizes {
-    param([string]$Path)
-    $items = @()
-    try {
-        foreach ($child in [IO.Directory]::EnumerateDirectories($Path)) {
-            try {
-                if (([IO.File]::GetAttributes($child) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
-                $s = Get-FolderStats $child
-                $items += [pscustomobject]@{ Path=$child; Bytes=[Int64]$s.Bytes; Files=$s.Files; AccessIssues=$s.Denied }
-            } catch { }
-        }
-    } catch { }
-    return @($items | Sort-Object Bytes -Descending)
-}
-
 function Get-Classification {
     param([string]$Path, [Int64]$Bytes, [Int64]$LogAlertBytes)
     $p = $Path.ToLowerInvariant()
@@ -78,10 +65,21 @@ function Get-Classification {
     $review = @('\logs\','\onedrive\','\google\drivefs\','\packages\','\appdata\local\microsoft\','\docker\','\gradle\','\m2\','\vscode\','\.codex\')
     $protected = @('c:\windows','c:\program files','c:\program files (x86)','c:\programdata','system volume information','$recycle.bin','winsxs','driverstore')
     if ([bool]($protected | Where-Object { $p.StartsWith($_) -or $p.Contains($_) })) { return @('Do not touch manually','Windows/application-managed files. Use Windows Storage, Disk Cleanup, or the owning app only.','System or installed application data') }
-    if (Test-ApprovedCleanupRoot $Path) { return @('Safe to clean','Close the related app first; clear through the app or Windows settings where available.','Recognized cache, temporary data, or logs') }
+    if (Test-ScanApprovedRoot $Path) { return @('Safe to clean','Close the related app first; clear through the app or Windows settings where available.','Recognized cache, temporary data, or logs') }
     if ([bool]($safe | Where-Object { $p.Contains($_) -or $p.EndsWith($_.TrimEnd('\')) })) { return @('Review first','May contain application state or unsynchronized work. Use the owning application to review and clean.','Application cache or state - review') }
     if ([bool]($review | Where-Object { $p.Contains($_) -or $p.EndsWith($_.TrimEnd('\')) })) { return @('Review first','Inspect contents and application ownership before removing. Prefer the application cleanup/reset option.','Application data, developer data, or logs') }
     return @('Review first','Inspect before removing; this may contain personal or application data.','Large folder')
+}
+
+function Test-ScanApprovedRoot {
+    # Same answer as Test-ApprovedCleanupRoot (Modules\CleanupPolicy.psm1), which stays the only authority.
+    # During a scan, a path whose normalized form is not one of the approved root strings cannot be approved, so the
+    # full check (including its link check) runs only for exact candidates. The set is built once per scan.
+    param([string]$Path)
+    if($null -eq $script:ApprovedRootSet){return (Test-ApprovedCleanupRoot $Path)}
+    try{$full=Get-LocalPath $Path}catch{return $false}
+    if(-not $script:ApprovedRootSet.Contains($full)){return $false}
+    return (Test-ApprovedCleanupRoot $Path)
 }
 
 function Test-KnownSafeCleanupPath {
@@ -127,40 +125,30 @@ function Get-AnalyzerSettings {
     return [pscustomobject]$defaults
 }
 
-function Get-LargeFiles {
-    param([int64]$MinimumBytes,[int]$Limit,[scriptblock]$Progress,[string[]]$Roots=@('C:\'))
-    # Bounded sorted list prevents keeping every file in memory. Reparse-point directories are never followed.
-    $top=[Collections.Generic.List[object]]::new(); $stack=[Collections.Generic.Stack[string]]::new();foreach($root in $Roots){if([IO.Directory]::Exists($root) -and ($root -match '^[A-Za-z]:\\$' -or (Test-NoReparseAncestor $root))){$stack.Push($root)}}; $count=0
-    while($stack.Count -gt 0) {
-        $dir=$stack.Pop(); $count++
-        if(($count % 400) -eq 0){$Progress.Invoke(90,"Finding large individual files ($count folders checked)...")}
-        try {
-            foreach($file in [IO.Directory]::EnumerateFiles($dir)) { try { $fi=[IO.FileInfo]$file; if($fi.Length -ge $MinimumBytes -and ($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0){ $top.Add([pscustomobject]@{Name=$fi.Name;Path=$fi.FullName;Bytes=[int64]$fi.Length;Size=(Format-Size $fi.Length);Extension=$fi.Extension;LastModified=$fi.LastWriteTime;LikelyOwner=$(if($fi.Extension -in '.iso','.zip','.rar','.7z'){ 'Archive / installer media' }elseif($fi.Extension -in '.vhd','.vhdx'){ 'Virtual machine' }elseif($fi.Extension -in '.dmp'){ 'Crash dump' }elseif($fi.Extension -in '.log','.tmp'){ 'Application or temporary data' }elseif($fi.Extension -in '.msi','.exe'){ 'Installer / executable' }else{'Review file owner'});Classification='Review first';Recommendation='Review the file and its owning application before deletion.'})|Out-Null; if($top.Count -gt ($Limit*3)){$keep=@($top|Sort-Object Bytes -Descending|Select-Object -First $Limit);$top.Clear();foreach($entry in $keep){$top.Add($entry)|Out-Null}} } }catch{} }
-            foreach($child in [IO.Directory]::EnumerateDirectories($dir)){try{if((([IO.File]::GetAttributes($child)) -band [IO.FileAttributes]::ReparsePoint)-eq 0){$stack.Push($child)}}catch{}}
-        }catch{}
-    }
-    return @($top|Sort-Object Bytes -Descending|Select-Object -First $Limit)
+function New-ScanInventoryFor {
+    # Scan-scoped inventory (Modules\ScanInventory.psm1): one walk per in-scope area, discarded when the scan ends.
+    param([int64]$LargeFileMinimumBytes,[int]$LargeFileLimit,[string[]]$LargeFileRootKeys=@())
+    return [CdsaScanInventory]::new($LargeFileMinimumBytes,[Math]::Max(1,$LargeFileLimit),[string[]]@($LargeFileRootKeys))
 }
 
-function Get-FullDriveFolderInventory {
-    param([int64]$MinimumBytes,[scriptblock]$Progress)
-    # Post-order traversal calculates each folder exactly once. Junctions and symbolic links are not followed.
-    $totals=@{}; $direct=@{}; $parents=@{}; $stack=[Collections.Generic.Stack[object]]::new(); $stack.Push([pscustomobject]@{Path='C:\';Visited=$false}); $visited=0
-    while($stack.Count -gt 0){
-        $node=$stack.Pop(); $path=$node.Path
-        if(-not $node.Visited){
-            $visited++; if(($visited % 300) -eq 0){$Progress.Invoke(55,"Exhaustive C: folder tree: $visited folders discovered...")}
-            $stack.Push([pscustomobject]@{Path=$path;Visited=$true}); [int64]$own=0
-            try { foreach($file in [IO.Directory]::EnumerateFiles($path)){try{$own += ([IO.FileInfo]$file).Length}catch{}} }catch{}
-            $direct[$path]=$own
-            try { foreach($child in [IO.Directory]::EnumerateDirectories($path)){try{if((([IO.File]::GetAttributes($child)) -band [IO.FileAttributes]::ReparsePoint)-eq 0){$parents[$child]=$path;$stack.Push([pscustomobject]@{Path=$child;Visited=$false})}}catch{}} }catch{}
-        } else {
-            [int64]$total=$direct[$path]
-            try { foreach($child in [IO.Directory]::EnumerateDirectories($path)){if($totals.ContainsKey($child)){$total += [int64]$totals[$child]}} }catch{}
-            $totals[$path]=$total
-        }
-    }
-    return @($totals.GetEnumerator()|Where-Object {$_.Value -ge $MinimumBytes}|ForEach-Object {[pscustomobject]@{Path=$_.Key;Bytes=[int64]$_.Value}}|Sort-Object Bytes -Descending)
+function Get-LargeFileRoots {
+    # Large files are searched only in the given roots. Drive roots, or folders reached without a link, qualify.
+    param([string[]]$Roots)
+    $out=[Collections.Generic.List[object]]::new()
+    foreach($root in @($Roots)){if($root -and [IO.Directory]::Exists($root) -and ($root -match '^[A-Za-z]:\\?$' -or (Test-NoReparseAncestor $root))){$key=ConvertTo-ScanKey $root;if($key){$out.Add([pscustomobject]@{Path=$root;Key=$key;Order=$out.Count})}}}
+    return @($out)
+}
+
+function Get-LargeFiles {
+    # Largest individual files under the roots (reparse files excluded, links never followed). Uses the same
+    # single-pass inventory as Invoke-Analysis; kept as a standalone entry point for callers and tests.
+    param([int64]$MinimumBytes,[int]$Limit,[scriptblock]$Progress,[string[]]$Roots=@('C:\'))
+    # $rootCover, not $roots: PowerShell names ignore case, and $roots would overwrite the typed $Roots parameter.
+    $rootCover=@(Get-ScanRootCover @(Get-LargeFileRoots $Roots));if(-not $rootCover.Count){return @()}
+    $inventory=New-ScanInventoryFor $MinimumBytes $Limit @($rootCover|ForEach-Object Key)
+    foreach($root in $rootCover){[void]$inventory.AddRoot($root.Path,$root.Key,$true)}
+    Invoke-ScanInventoryWalk $inventory $Progress 90 95;$inventory.Finish()
+    return @($inventory.LargeFiles()|ForEach-Object{ConvertTo-LargeFileRow $_ ${function:Format-Size}})
 }
 
 function Get-PreviousSnapshot {
@@ -199,32 +187,54 @@ function Get-GrowthAnomalies {
     return @($out)
 }
 
+function Send-ScanProgress {
+    # Percentages never go backwards and stay below 100: only the dashboard shows 100%, after verified completion.
+    param([int]$Percent,[string]$Message)
+    $script:ScanPercent=[Math]::Max($script:ScanPercent,[Math]::Min(98,$Percent))
+    if($script:ScanProgress){$script:ScanProgress.Invoke($script:ScanPercent,$Message)}
+}
+
+function Get-ScanMeasure {
+    # Size of one folder from the scan inventory; walks it on its own only if no walked area contains it
+    # (for example when an ancestor is a link, which the walk never follows), as the previous engine would have.
+    param([string]$Path)
+    $key=ConvertTo-ScanKey $Path;if(-not $key -or -not [IO.Directory]::Exists($Path)){return $null}
+    $node=$script:Inventory.Find($key)
+    if($node -lt 0){
+        # Reopen first: roots can be added only to an unfinished inventory. Large files are never searched here,
+        # because this area was reached only through a link.
+        $script:Inventory.Reopen();[void]$script:Inventory.AddRoot($Path,$key,$false)
+        Invoke-ScanInventoryWalk $script:Inventory ${function:Send-ScanProgress} $script:ScanPercent 88;$script:Inventory.Finish();$node=$script:Inventory.Find($key)
+        $script:FallbackRoots.Add([pscustomobject]@{Path=$Path;Key=$key;Order=$script:FallbackRoots.Count})
+    }
+    return $node
+}
+
 function Invoke-Analysis {
+    # The scan-scoped inventory is always released, also when the scan fails (the legacy window runs in-process).
     param([scriptblock]$Progress)
+    try{return (Invoke-AnalysisCore $Progress)}finally{$script:Inventory=$null;$script:ApprovedRootSet=$null}
+}
+
+function Invoke-AnalysisCore {
+    param([scriptblock]$Progress)
+    $script:ScanProgress=$Progress;$script:ScanPercent=0
+    $script:ApprovedRootSet=[Collections.Generic.HashSet[string]]::new([string[]]@(Get-ApprovedCleanupRoots|ForEach-Object{$_.TrimEnd('\')}),[StringComparer]::OrdinalIgnoreCase)
+    $script:FallbackRoots=[Collections.Generic.List[object]]::new()
     $script:Settings=Get-AnalyzerSettings
     $script:Findings = [Collections.Generic.List[object]]::new()
     $script:Anomalies = @()
     $script:AccessIssues = 0
+    Send-ScanProgress 3 'Reading C: drive capacity...'
     try { $script:Drive = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'" } catch {
         # Restricted environments can deny CIM. DriveInfo is a local read-only fallback.
         try {$driveInfo=[IO.DriveInfo]'C:\';$script:Drive=[pscustomobject]@{Size=[int64]$driveInfo.TotalSize;FreeSpace=[int64]$driveInfo.AvailableFreeSpace}}
         catch {$psDrive=Get-PSDrive -Name C;$script:Drive=[pscustomobject]@{Size=([int64]$psDrive.Used+[int64]$psDrive.Free);FreeSpace=[int64]$psDrive.Free}}
     }
     $logAlertBytes = [Int64]$LogAlertGB * 1GB
-    if($FullDriveTree -and -not $TargetPaths){
-        $Progress.Invoke(5,'Starting exhaustive C: folder-tree analysis...')
-        $inventory=Get-FullDriveFolderInventory ([int64]$MinimumSizeMB*1MB) $Progress
-        foreach($item in $inventory){Add-Finding $item.Path $item.Bytes 'Exhaustive C: folder tree' 'Measured in one full accessible-drive traversal' $logAlertBytes}
-    }
-    $Progress.Invoke(3,'Reading C: drive capacity...')
+    $minimumBytes=[int64]$MinimumSizeMB*1MB
     $rootPaths = @($TargetPaths)
     if (-not $TargetPaths) { $rootPaths = @('C:\Users','C:\Program Files','C:\Program Files (x86)','C:\ProgramData','C:\Windows','C:\$Recycle.Bin') }
-    $i=0
-    foreach ($path in $rootPaths) {
-        $i++; $Progress.Invoke([Math]::Min(30, 5 + 25*$i/$rootPaths.Count),"Scanning $path ...")
-        $s = Get-FolderStats $path; $script:AccessIssues += $s.Denied
-        Add-Finding $path $s.Bytes 'C: top-level area' 'Whole-area measurement' $logAlertBytes
-    }
     $known = @(
         @{P="$env:USERPROFILE\AppData\Local"; S='Local AppData'; R='User app data and caches'},
         @{P="$env:USERPROFILE\AppData\Roaming"; S='Roaming AppData'; R='User application settings/data'},
@@ -251,37 +261,81 @@ function Invoke-Analysis {
         @{P='C:\Windows.old'; S='Previous Windows installation'; R='Previous Windows installation'}
     )
     if($TargetPaths){$known=@($known|Where-Object { $targetMatch=$false;foreach($target in $TargetPaths){if($_.P.StartsWith($target,[StringComparison]::OrdinalIgnoreCase)-or $target.StartsWith($_.P,[StringComparison]::OrdinalIgnoreCase)){$targetMatch=$true;break}};$targetMatch })}
-    $n=0
-    foreach ($entry in $known) {
-        $n++; $Progress.Invoke([Math]::Min(78, 30 + 48*$n/$known.Count),"Inspecting $($entry.S) ...")
-        if ([IO.Directory]::Exists($entry.P)) { $s=Get-FolderStats $entry.P; $script:AccessIssues += $s.Denied; Add-Finding $entry.P $s.Bytes $entry.S $entry.R $logAlertBytes }
-        elseif ([IO.File]::Exists($entry.P)) { try { Add-Finding $entry.P ([IO.FileInfo]$entry.P).Length $entry.S $entry.R $logAlertBytes } catch {} }
-    }
     $deepRoots = @($TargetPaths)
     if (-not $TargetPaths) { $deepRoots = @("$env:USERPROFILE\AppData\Local","$env:USERPROFILE\AppData\Roaming","$env:USERPROFILE\AppData\Local\Microsoft") }
+    $fullTree=($FullDriveTree -and -not $TargetPaths)
+
+    # Scope: every area this scan reports on. A scoped scan searches large files only inside its target paths.
+    $largeRoots=if($SkipLargeFiles){@()}elseif($TargetPaths){@(Get-LargeFileRoots $TargetPaths)}else{@(Get-LargeFileRoots @('C:\'))}
+    $measured=[Collections.Generic.List[object]]::new()
+    foreach($path in @($rootPaths)+@($known|ForEach-Object{$_.P})+@($deepRoots)){if($path -and [IO.Directory]::Exists($path)){$key=ConvertTo-ScanKey $path;if($key){$measured.Add([pscustomobject]@{Path=$path;Key=$key;Order=$measured.Count})}}}
+    $scope=[Collections.Generic.List[object]]::new();foreach($item in @($measured)+@($largeRoots)){$scope.Add([pscustomobject]@{Path=$item.Path;Key=$item.Key;Order=$scope.Count})}
+    if($fullTree){$scope.Add([pscustomobject]@{Path='C:\';Key='C:\';Order=$scope.Count})}
+    $walkRoots=@(Get-ScanRootCover @($scope))
+    $largeKeys=@($largeRoots|ForEach-Object Key)
+    $script:Inventory=New-ScanInventoryFor ([int64]$script:Settings.LargeFileMB*1MB) ([int]$script:Settings.LargestFiles) $largeKeys
+    foreach($root in $walkRoots){$inLarge=[bool]@($largeKeys|Where-Object{Test-ScanKeyWithin $root.Key $_}).Count;[void]$script:Inventory.AddRoot($root.Path,$root.Key,$inLarge)}
+    # Percent by measured bytes against used space only when the scan covers (most of) C:; otherwise by folder count.
+    $expected=if(-not $TargetPaths){[int64]$script:Drive.Size-[int64]$script:Drive.FreeSpace}else{0}
+    Send-ScanProgress 5 "Measuring $(@($walkRoots).Count) area(s) in one pass..."
+    Invoke-ScanInventoryWalk $script:Inventory ${function:Send-ScanProgress} 5 88 $expected
+    $script:Inventory.Finish()
+
+    Send-ScanProgress 89 'Deriving folder findings from the measured inventory...'
+    if($fullTree){
+        $driveNode=$script:Inventory.Find('C:\')
+        foreach($node in @($script:Inventory.FoldersAtLeast($driveNode,$minimumBytes))){Add-Finding $script:Inventory.DisplayPath($node) $script:Inventory.TotalBytes($node) 'Exhaustive C: folder tree' 'Measured in one full accessible-drive traversal' $logAlertBytes}
+    }
+    foreach ($path in $rootPaths) {
+        $node=Get-ScanMeasure $path;$bytes=if($null -ne $node){$script:Inventory.TotalBytes($node)}else{[int64]0}
+        Add-Finding $path $bytes 'C: top-level area' 'Whole-area measurement' $logAlertBytes
+    }
+    foreach ($entry in $known) {
+        if ([IO.Directory]::Exists($entry.P)) { $node=Get-ScanMeasure $entry.P; if($null -ne $node){Add-Finding $entry.P $script:Inventory.TotalBytes($node) $entry.S $entry.R $logAlertBytes} }
+        elseif ([IO.File]::Exists($entry.P)) { try { Add-Finding $entry.P ([IO.FileInfo]$entry.P).Length $entry.S $entry.R $logAlertBytes } catch {} }
+    }
+    # Drill-down: the 12 largest child folders of each parent, repeated for each level, read from the inventory.
     $level = @($deepRoots | Where-Object { [IO.Directory]::Exists($_) })
     for ($d=1; $d -le $Depth; $d++) {
         if (!$level) { break }
-        $Progress.Invoke((78 + [Math]::Floor(16*$d/$Depth)),"Drilling into large folders (level $d of $Depth) ...")
+        Send-ScanProgress (89 + [Math]::Floor(5*$d/$Depth)) "Drilling into large folders (level $d of $Depth) ..."
         $next = @()
         foreach ($parent in $level) {
-            $children = Get-ChildFolderSizes $parent | Select-Object -First 12
-            foreach ($child in $children) {
-                $script:AccessIssues += $child.AccessIssues
-                Add-Finding $child.Path $child.Bytes 'Recursive largest folder' "Level $d under selected profile area" $logAlertBytes
-                if ($child.Bytes -ge ($MinimumSizeMB * 1MB)) { $next += $child.Path }
+            $parentNode=Get-ScanMeasure $parent;if($null -eq $parentNode){continue}
+            # The 12 largest child folders (links excluded); equal sizes keep directory-listing order.
+            foreach ($childNode in @($script:Inventory.LargestChildren($parentNode,12))) {
+                $childPath=[IO.Path]::Combine($parent,$script:Inventory.Name($childNode));$childBytes=$script:Inventory.TotalBytes($childNode)
+                Add-Finding $childPath $childBytes 'Recursive largest folder' "Level $d under selected profile area" $logAlertBytes
+                if ($childBytes -ge $minimumBytes) { $next += $childPath }
             }
         }
         $level = $next | Select-Object -Unique
     }
-    if($SkipLargeFiles){$script:LargeFiles=@()}else{$Progress.Invoke(87,'Analyzing large individual files...');$script:LargeFiles=Get-LargeFiles ([int64]$script:Settings.LargeFileMB*1MB) ([int]$script:Settings.LargestFiles) $Progress}
+    # Each inaccessible folder inside a measured area is counted once, however many reported areas contain it.
+    # Areas reached only through a link were walked as their own roots (Get-ScanMeasure); they are separate trees, so
+    # their issues are added unless that same root is already in the measured cover.
+    $cover=@(Get-ScanRootCover @($measured))
+    foreach($area in $cover){$node=$script:Inventory.Find($area.Key);if($node -ge 0){$script:AccessIssues += $script:Inventory.SubtreeIssues($node)}}
+    foreach($area in @(Get-ScanRootCover @($script:FallbackRoots))){if(@($cover|Where-Object{$_.Key -ieq $area.Key}).Count -eq 0){$node=$script:Inventory.Find($area.Key);if($node -ge 0){$script:AccessIssues += $script:Inventory.SubtreeIssues($node)}}}
+    if($SkipLargeFiles){$script:LargeFiles=@()}else{Send-ScanProgress 95 'Selecting the largest individual files...';$script:LargeFiles=@($script:Inventory.LargeFiles()|ForEach-Object{ConvertTo-LargeFileRow $_ ${function:Format-Size}})}
+    Write-ScanStatistics $walkRoots
+    $script:Inventory=$null;$script:ApprovedRootSet=$null
     $unique = @($script:Findings | Sort-Object Path -Unique | Sort-Object Bytes -Descending)
     # Compare against the newest existing snapshot, then write exactly one snapshot (with anomalies) for this scan.
     $previous=Get-PreviousSnapshot
     $script:Anomalies=@(Get-GrowthAnomalies $unique $previous ([int64]$script:Settings.GrowthWarningGB*1GB) ([int]$script:Settings.GrowthWarningPercent))
     [void](Save-HistorySnapshot $unique -Keep (Get-RetentionCount $script:Settings.SnapshotsRetained 60))
-    $Progress.Invoke(98,'Writing reports...')
+    Send-ScanProgress 98 'Writing reports...'
     return @($unique)
+}
+
+function Write-ScanStatistics {
+    # Test-only: when CDSA_SCAN_STATS_FILE is set (benchmarks and fixture tests), record how much the walk read,
+    # so tests can prove each folder was listed once. Never set by the application.
+    param([object[]]$WalkRoots)
+    $file=$env:CDSA_SCAN_STATS_FILE;if(-not $file){return}
+    $stats=[pscustomobject]@{WalkRoots=@($WalkRoots).Count;Folders=$script:Inventory.Count;FoldersListed=$script:Inventory.FoldersListed;FilesSeen=$script:Inventory.FilesSeen;BytesSeen=$script:Inventory.BytesSeen;AccessIssues=$script:AccessIssues;InventoryEstimatedBytes=$script:Inventory.EstimatedBytes}
+    try{[IO.File]::WriteAllText($file,($stats|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))}catch{}
 }
 
 function Write-Reports {
