@@ -15,7 +15,7 @@ $runtimeFolders=@('Modules','Views')
 # The shipped -ProgressSelfTest switch dot-sources this file, so it is the only test file packaged.
 $runtimeTestFiles=@('Tests\Progress-UI.SelfTest.ps1')
 # Repository-only files. Every root file must be classified, so a new script cannot be silently left out or shipped.
-$developmentFiles=@('Build-Release.ps1','CLAUDE.md','GALION-REVIEW.md','.gitignore','.gitattributes')
+$developmentFiles=@('Build-Release.ps1','CLAUDE.md','ROADMAP.md','GALION-REVIEW.md','.gitignore','.gitattributes')
 
 $unclassified=@(Get-ChildItem -LiteralPath $PSScriptRoot -File -Force|Where-Object{$_.Name -notin $runtimeFiles -and $_.Name -notin $developmentFiles}|ForEach-Object Name)
 if($unclassified.Count){throw ('Unclassified root file(s); add them to the runtime or development list in Build-Release.ps1: '+($unclassified -join ', '))}

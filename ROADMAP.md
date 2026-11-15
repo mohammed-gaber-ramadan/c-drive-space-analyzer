@@ -1,0 +1,327 @@
+# Roadmap
+
+The plan for turning C Drive Space Analyzer into a professional public Windows application, built by one owner with AI-assisted (Claude Code) development. It is meant to be read, used and updated. Durable working rules live in `CLAUDE.md`. Safety rules live in `SAFETY-MODEL.md`.
+
+**Product promise.** The app answers one question better than other cleaners: *"What grew, which application likely caused it, and what can I safely do next?"* Every release should make that answer faster, clearer or safer.
+
+**Planning assumptions** (to revisit, not commitments):
+- Releases take roughly 2–3 weeks each. Each release is a few small increments, and each increment is one branch and one PR.
+- Stay on Windows PowerShell 5.1 + WPF. A layer gets replaced only if a measurement shows it can't meet a target (see 2.0).
+- The runtime uses only built-in Windows/.NET components. Development-only tools (Pester, PSScriptAnalyzer) are allowed if pinned to exact versions and never shipped.
+
+## Where we are (verified 2026-11-15)
+
+Verified facts, checked directly:
+- `main` is at `dc4c5b8`: 1.5.1 plus the merged P0 fixes (PR #1).
+- CI runs on `windows-latest`: parse check, six fixture test scripts, release consistency, the progress UI self-test and the package build. All passed on PR #1.
+- GitHub:
+  - The repository is **private**, owned by the personal account `mohammed-gaber-ramadan` on **GitHub Free**.
+  - The plan page lists protected branches, required status checks and required reviewers as *not included*.
+  - The rulesets API answers "Upgrade to GitHub Pro or make this repository public".
+  - `main` has no protection rules today.
+  - The CLI account `m-gaber-devvalley` has write access, not admin. The owner account has admin.
+- On private repositories, Actions usage comes out of a monthly included allowance. Windows runners cost more per minute than Linux. Standard runners are free on public repositories. (Source: GitHub Actions billing docs.)
+- Signing (Source: Microsoft's "Code signing options" page, updated 2026-11-10):
+  - **Microsoft Store (MSIX):** the Store re-signs the package for free.
+  - **Azure Artifact Signing:** about $9.99/month. It is available to *individuals in the USA and Canada only*.
+  - **OV certificates:** $150–300/year, worldwide, with the key on a hardware token or HSM.
+  - **SmartScreen:** no option outside the Store gives instant trust. Reputation builds over consistent releases.
+- MSIX (Source: Microsoft's MSIX "Understanding how packaged desktop apps run on Windows"):
+  - Package files are read-only.
+  - For *virtualized* packaged apps, new files created under AppData are redirected to a private per-app location.
+  - For *virtualized* packaged apps, **all HKCU registry writes are copied to a private per-app location.**
+  - This conflicts with registry-residue removal and restore, which must change the real registry.
+
+Assumptions not yet verified:
+- How fast the scan engine is. There is no benchmark yet; "several times faster" comes from reading the code.
+- Whether a full-trust MSIX configuration can avoid HKCU/AppData virtualization for this app. Checked in the packaging investigation.
+- The owner's eligibility for each signing option, which depends on country and identity verification.
+
+## How each change is delivered (the loop)
+
+Every increment follows the same seven steps. Claude does the routine work. The owner decides at steps 1, 2 and 7, and at any safety gate.
+
+1. **Feature brief:** the user problem, visible benefit, screens or files touched, and *exclusions* (what we will not do).
+2. **Acceptance criteria:** measurable checks written before code. Example: "cleanup of a 20,000-file fixture keeps the window responsive (UI timer ticks continue); totals match the pre-change audit."
+3. **Bounded implementation:** one branch, one PR, one active task. A change may span several Claude sessions; record progress in the PR description so a fresh session can continue.
+4. **Separate review pass:** a fresh-context AI review (for example `/code-review` in a new session, given the brief and the diff). The reviewer must also read the **surrounding code, the callers of changed functions, the existing tests and the relevant safety rules** (`SAFETY-MODEL.md`, `CLAUDE.md`). It catches mistakes, but **it is not independent human assurance.**
+5. **Appropriate tests:**
+   - logic changes need unit or fixture tests
+   - UI changes need real UI evidence (self-test plus screenshots)
+   - docs-only changes need only the consistency check
+
+   **Fixtures must have independently known expected results.** Expected sizes, counts and outcomes come from the fixture's own specification, never from running the code under test. Matching current behaviour alone is not enough. Where the code disagrees with the independent expectation, record it as a *known deviation*: the expected value, the actual value and a follow-up. Never silently accept it.
+6. **Packaged-app verification:** build the ZIP, extract it to a fresh folder, and run the affected workflow from there.
+7. **Owner acceptance:** read the PR's *Change summary / Risks / Evidence / Manual steps / What is unverified* and its *What I learned / Verification / Remaining uncertainty* section, then decide.
+
+### Solo maintainer review and approval
+
+GitHub doesn't let you approve your own PR, and a second account you control would be a fake reviewer, so we don't do that. Instead:
+- **Record the decision in the PR.** The PR description has an *Owner acceptance* section. You write a dated comment: `Owner acceptance: accepted — evidence reviewed: <list>; known limits: <list>`. Then you merge. This is the audit trail.
+- **Destructive or security-sensitive changes** (deletion, recycling, registry, uninstall, scheduled tasks, signing, update, privacy) need extra steps:
+  - add the label `safety-review`
+  - all adversarial fixtures pass
+  - do a fresh-context AI review
+  - **you read the diff of the risky functions yourself**
+  - write an explicit approval line before merge, and again before any release that ships it
+- **Releases:** create an annotated git tag whose message lists the accepted PRs and the checks that ran.
+- **If something can't be responsibly validated** by our tests plus your review, we **hold the capability** (keep it inspection-only or behind a disabled setting), or seek targeted external review (a paid reviewer or experienced beta testers) before it ships. Today these are:
+  - duplicate-file removal
+  - registry removal in an MSIX build
+  - auto-update integrity
+
+### Enforcement on GitHub Free (fallback)
+
+Branch protection and required checks are not available on this private repo. The practical fallback is discipline plus visibility:
+- Never push directly to `main`; always merge through a PR.
+- Merge only when the PR shows CI green, and never with failing or pending checks.
+- Use a PR template with the summary, evidence and acceptance sections, so nothing is forgotten.
+- Keep the local *pre-merge check* in `CLAUDE.md` (parse, tests, build).
+
+To get enforcement later, either make the repository public, which also makes standard Actions runners free, or upgrade the owner account to GitHub Pro. Both are owner decisions, listed below.
+
+### Decisions vs routine choices
+
+Claude **asks you** about anything that affects safety, cost, scope or publishing:
+- new deletion abilities
+- paid services
+- making the repo public
+- distribution channels
+- what data leaves the PC
+
+Claude **decides and explains** routine choices: function structure, test layout, naming, small refactors that help the current task.
+
+## Product safety rules for every release
+
+These extend `SAFETY-MODEL.md`. They apply to all work below.
+- **Analysis stays read-only** outside the app's own Reports/History state.
+- **Measurement caches** last for one scan only and are **never deletion authority.** Deletion always re-reads the filesystem at action time.
+- **Totals never double-count** a folder and its children. Reports and the treemap distinguish *logical size*, *partial coverage* and *physical allocation*.
+- **Three separate numbers:** *estimated recoverable bytes*, *bytes actually recycled or deleted*, and *actual free-space change*. They are shown and audited separately and never merged.
+- **Large or duplicate files default to Review first.** Nothing is ever auto-selected for deletion.
+- **New cleanup handlers** need exact paths, plus adversarial fixtures proving that documents, credentials, sessions/cookies and working data are protected.
+- **Existing workflows keep working:** progress, cancellation, Safe Cleanup, uninstall, leftovers, monitoring.
+- **Accessibility in every UI change:** keyboard reachable, visible focus, readable at 150%/200% scaling, controls with accessible names.
+
+---
+
+## 1.6: Faster and responsive
+
+**User problem.** Cleaning a big Temp folder freezes the window, scans are slow, and changing thresholds means editing JSON.
+**Visible benefit.** Cleanup runs in the background with live progress, scans finish measurably faster, and the essential settings are in the app.
+
+**Increments, one PR each, in order:**
+1. **Safe Cleanup characterization tests.** These capture today's behaviour before changing it: allow-list eligibility, nested-path deduplication, reparse skipping, root folder kept, locked files counted, JSONL audit, and the three separate byte numbers.
+   - Expected results come from a fixture manifest.
+   - Differences from current behaviour are recorded as known deviations.
+   - A safety-critical difference fails the test.
+   - *No production behaviour change.*
+2. **Background Safe Cleanup.** Run the existing handlers in a worker process, following the `Maintenance-Worker -RecycleRequest` pattern:
+   - The confirmation dialog stays.
+   - The worker re-checks every path at action time (allow-list, reparse ancestors).
+   - The audit is written before and after.
+   - The UI shows progress in the pinned panel.
+   - **Cancellation** stops only *between files* and *between locations*. The audit records what was done, and the UI reports a partial result. **Never `Stop-Process` a cleanup worker.**
+   - **Window close while cleaning:** ask the user to confirm. If they do, send a stop request, and the worker stops at the next safe boundary before the window closes.
+   - **UI crash or exit:** the worker notices the UI process is gone and stops at the next safe boundary.
+   - **Worker crash or power loss:** already-deleted files stay deleted. The audit is appended per location (start and finish, plus per-file failures), so the records written up to the crash are kept. It is never all-or-nothing.
+   - **Restart:** an audit "started" record with no matching "finished" record shows an *interrupted cleanup* notice with what is known. **Deletion never resumes automatically.** The user rescans and reviews again.
+   - **Fixes the known deviations recorded by 1.6.1** (`Tests/Test-SafeCleanup.ps1`); each test then flips from "current behaviour" to the independent expectation:
+     - the audit is written only after deletion → write a record *before* deleting
+     - per-location `ActualReclaimed` is cumulative since the batch started → measure each location separately
+     - folders that can't be listed are skipped silently → report them as failures
+     - deletion uses the raw path string rather than the validated, normalized one → act on the normalized path
+     - the same folder selected twice is kept twice → de-duplicate it
+3. **Scan benchmark harness (dev-only).**
+   - **Input:** a generated disposable fixture tree. Optionally, a read-only run on the owner's real profile, recording numbers only.
+   - **Measures:** duration, peak memory, UI-responsiveness proxy, cancel latency, and totals/coverage per root.
+   - Establishes the baseline.
+4. **Single-pass scan engine.** One traversal fills a scan-scoped path→size cache, and findings are derived from it.
+   - It must produce **the same totals and coverage** as the baseline on the fixture tree, with no parent/child double counting.
+   - Cancellation latency must not get worse.
+   - **Target:** 3× faster on the reference fixture, a target to measure, not a promise.
+5. **Essential settings page.** Minimum folder size, large-file size, log/cache/growth thresholds, low-free-space budget, and retention. Inputs are validated, `Settings.json` is written atomically, and the file is never overwritten when unreadable.
+   - **Before implementation, the owner decides threshold scope.** Today there are three separate sets:
+     - `Settings.json` (full scans)
+     - `History\Quiet-Settings.json` (Today and monitoring)
+     - hard-coded 10/20 GB health colours in `Update-DriveCards`
+   - **The owner also decides the data location:** portable beside the app (today), or per-user `%LOCALAPPDATA%` (needed for installed mode). The ZIP currently ships `Settings.json`, so extracting over an old copy replaces the user's settings.
+   - Claude brings a short options note with a recommendation first.
+
+**Exclusions.** Themes, onboarding tours, new cleanup roots, treemap, drive selection.
+**Dependencies and risks.** Increment 2 touches a destructive path, so it carries the `safety-review` label and needs owner approval. Increment 4 risks silently changing totals, which the benchmark comparison guards against.
+**Acceptance criteria.**
+- The window stays responsive during cleanup of a ≥20,000-file disposable fixture.
+- Cancelling mid-cleanup leaves a consistent audit and a correct partial summary.
+- The scan engine matches baseline totals and coverage exactly on the fixture.
+- Its speed-up, memory and cancel latency are reported against the baseline.
+- The settings page is keyboard-operable and survives an invalid or unreadable `Settings.json`.
+
+**Exit conditions.**
+- All increments merged with recorded owner acceptance.
+- CI green.
+- The extracted ZIP runs `-SelfTest`, `-ProgressSelfTest` and the cleanup fixture.
+- RELEASE-NOTES and TEST-RESULTS updated with the checks that actually ran.
+
+**You will learn.**
+- **Characterization tests:** pin current behaviour before refactoring, so "same behaviour" is proven, not assumed.
+- **Measure before optimizing:** a baseline turns "faster" into a number you can check.
+
+**Evidence to inspect before accepting.** Fixture test output; before/after benchmark table; screenshots of cleanup progress, cancelled cleanup and the settings page; audit lines from a cancelled run; ZIP verification output.
+
+## Packaging feasibility investigation (time-boxed, after 1.6, before 1.7)
+
+**Why now.** Store/MSIX choices can force changes to where data lives and how registry operations behave. Finding out late would mean redoing finished work.
+**Form.** About 3–5 days of experiments on a disposable Windows VM, producing a short findings note and a go/no-go recommendation. **No product code changes are merged.**
+
+**Questions to answer:**
+- **Writable per-user data location** (for example `%LOCALAPPDATA%\<Product>`) when installed. Today all state lives beside the scripts, which is read-only in MSIX.
+- **Migration plan** that preserves settings, history, **Keep decisions**, **registry backups** and audit logs from a ZIP install.
+- **Registry and filesystem behaviour inside MSIX:**
+  - Does deleting or restoring a real HKCU key work, or is it virtualized?
+  - Can Recycle Bin moves and AppData edits act on real files?
+  - Try full-trust options (for example disabling virtualization, or packaging with external location), and compare them with a signed ZIP or installer.
+- **Launches and installs:**
+  - Can workers (`powershell.exe -File`) start from the package?
+  - Do vendor uninstallers and `ms-settings:` still launch?
+- **Scheduled task:**
+  - Today its name and ownership are bound to the script path, and MSIX paths change with each version.
+  - Design stable ownership plus cleanup on upgrade and uninstall.
+- **Update integrity:**
+  - How a signed release is verified (signature check, hashes).
+  - What the update path is for Store, MSIX sideload and ZIP.
+- **Signing eligibility and costs** for the owner's country, checked against current Microsoft docs. Remember that no signing option guarantees zero SmartScreen warnings, and Store acceptance is never guaranteed.
+
+**Exit.** A written recommendation for the distribution channel(s), and the list of 1.9 tasks it implies. If registry removal can't act on the real registry in the chosen channel, that capability is **held** (inspection-only) in that channel.
+**You will learn.** **Spikes:** throwaway experiments that answer a risky question cheaply before you commit to a direction.
+
+## 1.7: Understand storage and changes
+
+**User problem.** Users see big numbers but not *where* the space is, *what changed* or *who caused it*.
+**Visible benefit.** A visual map of the drive, a growth history on Today, and recommendations that name the likely application.
+
+**Increments:**
+1. **Treemap with breadcrumbs.** Built from the scan tree. Click to drill down, breadcrumbs to go back, sized by logical bytes, partial areas marked, no double counting. Arrow keys and Enter work, and each tile has an accessible name and a text alternative (a list view).
+2. **Today growth history.** Free-space trend and top growers from saved checks and snapshots, each with time and coverage labels.
+3. **Clearer application-level recommendations.** Link growth to the likely owning application (existing app-storage associations). Show the evidence ("inferred", "shared") and one safe next action: open the app's own cleanup, Safe Cleanup if eligible, or review.
+
+**Exclusions.** New deletion abilities, duplicate finder, drive picker.
+**Risks.** Overclaiming ownership: the wording must keep "likely/inferred", and nothing is auto-selected.
+**Acceptance criteria.**
+- Treemap totals equal the scan totals (tested).
+- Drill-down works by mouse and keyboard.
+- The growth view handles no history, one check and partial checks.
+- Every recommendation shows its evidence and measurement time.
+
+**Exit.** Owner acceptance, UI evidence at 100% and 150% scaling, and a packaged-app run.
+**You will learn.**
+- **Testing data transformations separately from UI:** tree-to-treemap and growth calculations as pure functions with unit tests.
+- **Writing honest UI copy:** evidence-based wording.
+
+**Evidence.** Unit test output for the treemap and growth logic; screenshots (empty, normal and partial states); a keyboard walk-through note.
+
+## 1.8: Broader investigation
+
+**User problem.** Only `C:` and preset areas are covered, large files are hard to explore, and reports are plain.
+**Visible benefit.** Pick any fixed drive or folder, explore large files, and share clearer reports.
+
+**Increments:**
+1. **Drive selection** (fixed drives) and **custom-folder scanning** in the WPF UI. This ports the WinForms "Advanced" option, then the WinForms UI is retired.
+2. **Large-file explorer:** filter by size, type and age; open the containing folder; *Review first* by default; optional recycle only through the existing reviewed recycle path, with revalidation.
+3. **Improved reports:** a clear summary, charts and the three separate byte numbers.
+   - **Privacy controls:** reports can redact the user name and profile paths, and an option excludes program inventory.
+   - Every report states what is included.
+
+**Exclusions.** Duplicate removal, cloud-sync actions.
+**Risks.**
+- Removable or network drives behave differently, so they stay excluded or read-only with clear labels.
+- Shared reports could leak personal paths; redaction is on by default for "share" exports.
+
+**Acceptance criteria.**
+- Scans of a second fixture drive or folder match direct measurement.
+- The explorer never auto-selects.
+- A redacted report contains no user name or profile path (tested).
+
+**Exit.** Owner acceptance, packaged-app run, WinForms code removed with no lost features.
+**You will learn.**
+- **Privacy by default:** design exports assuming they will be shared.
+- **Retiring code safely:** a feature-parity checklist before deletion.
+
+**Evidence.** Redaction test output; screenshots; a report sample opened in a browser.
+
+## Duplicate finder (separate track, higher risk)
+
+**Phase A (can ship after 1.8): discovery and review only.** Matches on size, then hash, with bounded effort and progress. The results list each duplicate's location and age, and the user can open the containing folder. **No delete or recycle action.**
+**Phase B (held):** recycling duplicates. It ships only after recovery behaviour, hard links, OneDrive placeholders, locked files and "keep at least one copy" rules have dedicated adversarial fixtures, and after targeted external review if our own tests can't settle the edge cases.
+**You will learn.** **Staged capability release:** ship the read-only half first and gather evidence before adding risk.
+
+## Public beta
+
+**User problem.** People outside the owner's PC can't safely install, trust, update or report problems with the app.
+**Visible benefit.** A signed install, a working upgrade path, a diagnostics export and clear privacy controls, tested by a small external group.
+
+**Deliverables** (shaped by the packaging investigation):
+- **Install:**
+  - per-user data location and migration from ZIP installs
+  - validated install, upgrade and uninstall
+  - uninstall removes the app-owned scheduled task and offers to keep history
+- **Trust:**
+  - signing through the chosen route
+  - published hashes and signature verification for direct downloads
+  - an update check that never installs silently
+- **Support:**
+  - **local diagnostics bundle** with redaction, which the user reviews before sharing
+  - privacy settings: no telemetry by default, and anything sent must be opt-in and documented
+  - short help pages, LICENSE, privacy note and SECURITY contact
+- **Beta testers:** 5–10 testers with a simple feedback form or issue template.
+
+**Exclusions.** New product features during beta, except fixes.
+**Risks.** SmartScreen warnings while reputation builds; channel-specific behaviour differences; the tester group being too small. Signing alone won't remove warnings, and Store acceptance isn't guaranteed.
+**Acceptance criteria.**
+- A clean Windows 11 VM installs, upgrades from the previous build, and uninstalls with no leftover task or data surprises.
+- A migration test preserves settings, history, Keep decisions and registry backups.
+- Diagnostics redaction is tested.
+- Every safety workflow runs from the installed build.
+
+**Exit.** Beta issues triaged, no open safety bugs, and the owner accepts the beta evidence.
+**You will learn.**
+- **Clean-environment testing:** your dev machine hides problems.
+- **Release verification:** hashes, signatures and upgrade tests.
+
+**Evidence.** VM test log with screenshots; signature verification output; migration test output; beta feedback summary.
+
+## 2.0: Stable public release and platform decision
+
+**Ship 2.0** when beta evidence shows stability: no open safety bugs, all fixture and characterization tests passing, and upgrade paths verified.
+
+**Platform decision.** It is based on measurements, not preference. Keep PowerShell + WPF unless a specific layer misses a target. Examples:
+- the scan engine is too slow on large drives even after 1.6
+- packaging can't support required behaviour
+- UI accessibility can't be met
+
+Replace only that layer (for example a compiled scan component). The existing tests are the acceptance gate.
+
+**You will learn.** **Evidence-based architecture decisions:** write down the measurement, the options and why one was chosen.
+
+## Later (not scheduled)
+
+These need a brief and owner decision first:
+- more Safe Cleanup handlers (each with adversarial fixtures)
+- native toast notifications
+- snapshot diffs in Reports
+- cloud-sync awareness, through supported client mechanisms only
+- links to Windows Storage Sense / component cleanup, never run by the app
+- localization, including RTL
+- an IT/admin mode
+- themes and a fuller onboarding
+
+## Open decisions for the owner
+
+1. **Repository visibility and enforcement.**
+   - Stay private on Free with the disciplined fallback.
+   - Or make the repo public: free enforcement and Actions, but the code becomes public.
+   - Or pay for GitHub Pro.
+2. **Distribution channel(s) and signing route.** Decide after the packaging investigation and checking eligibility for your country: Store MSIX, Artifact Signing (USA/Canada individuals), or an OV certificate.
+3. **Which account opens PRs.** The CLI account `m-gaber-devvalley` has write access only. Either use it for PRs and the owner account for settings, or sign the CLI in as the owner. *It must not be used to simulate a second reviewer.*
+4. **Beta tester group:** who and how many, and how feedback is collected.
+5. **Product name and branding** before public beta (not tied to "C:").
