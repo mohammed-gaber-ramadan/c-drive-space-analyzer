@@ -9,12 +9,12 @@ Guidance for Claude Code (and humans) working in this repository.
 offers narrowly allow-listed Safe Cleanup, reviews installed programs and uninstall leftovers, shows a daily "Today" view, and can run opt-in
 quiet monitoring through a per-user scheduled task. Safety is the product: every destructive path is reviewed, revalidated and audited.
 
-Read before changing behaviour: `ARCHITECTURE.md`, `SAFETY-MODEL.md`, `CONTRIBUTING.md`, `DAILY-STORAGE.md`, `TEST-RESULTS.md`.
+Read before changing behaviour: `ARCHITECTURE.md`, `SAFETY-MODEL.md`, `CONTRIBUTING.md`, `DAILY-STORAGE.md`, `TEST-RESULTS.md`. Plans and release sequence: `ROADMAP.md`.
 
 ## Hard constraints
 
 - **Target Windows PowerShell 5.1** (`powershell.exe`), not PowerShell 7. Do not use `??`, `?.`, ternaries, `-Parallel`, `ConvertFrom-Json -AsHashtable`, or `&&`/`||`.
-- **No third-party modules or downloads.** Built-in .NET/WPF/COM only.
+- **Runtime: no third-party modules or downloads.** Shipped code uses built-in .NET/WPF/COM only. Development-only tools (Pester, PSScriptAnalyzer) are allowed if pinned to exact versions and kept out of the release package.
 - `Set-StrictMode -Version Latest` and `$ErrorActionPreference='Stop'` are used everywhere. Probe optional properties with `PSObject.Properties['X']` (or `Get-Field`), never by bare access.
 - **Measurement, monitoring and companion code must never mutate the filesystem or registry** beyond the app's own `Reports/` and `History/`.
 - Destructive actions (Safe Cleanup, recycling, registry residue removal, uninstall launch) must keep these protections: explicit user confirmation, **revalidation at action time** (fingerprint/length/timestamp/ownership/reparse-ancestor checks), audit before and after, and Recycle Bin or verified backups where documented. Never add a permanent-delete fallback.
@@ -94,55 +94,58 @@ When adding a root-level file, classify it in `Build-Release.ps1` (`$runtimeFile
 - Bounded traversal: every walker has entry, time or folder budgets and reports partial coverage. Keep it that way.
 - Wording in UI and docs is deliberately evidence-based ("sampled", "partial", "not proof"). Do not overclaim.
 
-## Status at last review (2026-11-14)
+## How we work (solo owner + AI)
 
-After the P0 fixes, all of these passed locally on Windows 11 / PS 5.1: the parse check, the six fixture test scripts (36 + 31 + 12 + 38 + 10 + 21 checks), the release-consistency check (12), the UI self-tests (`-ProgressSelfTest` with 22 checks, `-MaintenanceSelfTest`, `-MaintenanceCancelSelfTest`, `-SelfTest` with a 2 MB fixture, and `-CompanionSelfTest`) and `Build-Release.ps1` (35 allow-listed entries). Lower counts than `TEST-RESULTS.md` are expected because the optional `-Verify*` flags were not used.
+The owner is the only human developer. Claude implements and the owner decides. Plans, releases and learning goals are in `ROADMAP.md`. Don't copy them here.
 
----
+- **One bounded change per branch and PR.** Keep one implementation task active at a time. A change may span several sessions; keep progress in the PR description so a fresh session can resume.
+- **The loop:** feature brief → acceptance criteria → bounded implementation → separate review pass → appropriate tests → packaged-app verification → owner acceptance.
+- **Every PR description has:**
+  - Change summary
+  - Risks
+  - Test evidence: which checks *actually ran*, with results
+  - Manual verification steps
+  - What is unverified
+  - *What I learned / Verification / Remaining uncertainty*: a brief, plain-language section for the owner
+  - Owner acceptance: the owner writes a dated acceptance comment there; this is the approval record
+- **Separate review pass:** a fresh-context AI review (for example `/code-review`, given the brief and diff). The reviewer must also read the surrounding code, the callers of changed functions, the existing tests and the relevant safety rules. It finds mistakes but is **not** independent human assurance. Say so in the PR.
+- **Safety gate.** Changes touching deletion, recycling, registry, uninstall, scheduled tasks, signing, updates or privacy need:
+  - the `safety-review` label
+  - adversarial fixtures
+  - the fresh-context review
+  - the owner reading the risky functions' diff
+  - an explicit owner approval line before merge, and again before release
+  If our tests plus owner review can't responsibly validate a capability, propose **holding** it (inspection-only) or targeted external review.
+- **Never** use a second account to simulate a reviewer. GitHub doesn't let authors approve their own PRs; the PR acceptance comment plus an annotated release tag is the record.
+- **GitHub Free, private repo:** branch protection and required checks are unavailable (verified 2026-11-15). So: no direct pushes to `main`, and merge only with CI green.
+- **Ask the owner** about anything affecting safety, cost, scope or publishing. Decide routine implementation details yourself and explain them briefly.
+- **Commits, pushes, PRs, merges, repo-setting changes, dependency installs and publishing** each need the owner's request for that action.
 
-## Recommended roadmap
+### Teaching while delivering
+The owner is learning AI-assisted engineering. When a concept becomes relevant, explain in plain words:
+- what the change does
+- why this approach fits
+- how we verify it
+- how we recover if it fails
 
-The code review found a solid safety core. Revalidation, reparse protection, shell-free uninstall launch and verified registry backups are all done well. The weak spots are **performance of the scan engine, UI-thread blocking, maintainability of the dense UI scripts, release hygiene and test tooling**. File references point at the issue sites.
+Refactor only where it helps the current task. Don't add frameworks, process or docs just to look professional.
 
-### P0: Correctness and release hygiene ✅ done (see RELEASE-NOTES "Unreleased")
+### Tests and evidence rules
+- Run tests that fit the change:
+  - **logic:** fixture or Pester tests
+  - **UI:** real UI evidence, meaning a self-test plus screenshots
+  - **docs-only:** `Test-ReleaseConsistency.ps1` and, if files were added, the package build
+- Keep the existing script tests and add **Pester 5** gradually for new unit tests. Development-only tools (Pester, PSScriptAnalyzer) must be **pinned to exact versions** and never packaged. The **runtime stays built-in only.**
+- **Expected results must be independently known.** Derive them from the fixture's own manifest or spec, never from running the code under test.
+  - If the code disagrees, print `KNOWN DEVIATION: expected … vs actual …` and list it in the PR.
+  - A safety-critical disagreement (deleting outside the fixture, following a link) fails the test.
+- Destructive fixtures use disposable directories and test-owned registry keys only. Never touch user files or real installed apps. Tests that override environment variables must restore them in `finally`, because CI runs several test scripts in one process.
+- Before a public beta, verify on a clean Windows VM: install, upgrade, uninstall, and the main safety workflows.
+- Always report which checks ran, what passed, and what remains unverified. Never claim a check that didn't run.
 
-1. ✅ Cleanup audit is valid JSONL (`-Compress`) and rotates at 5 MB.
-2. ✅ The release ZIP uses an explicit allow-list, fails on unclassified root files, and verifies the archive.
-3. ✅ Hand-built HTML in `Write-Reports` is encoded (`ConvertTo-HtmlText`).
-4. ✅ The Findings search is literal (`Test-FindingMatch`, `IndexOf` with `OrdinalIgnoreCase`).
-5. ✅ Doc headings are synced to 1.5.1, and `Tests\Test-ReleaseConsistency.ps1` runs in CI.
-6. ✅ One snapshot per scan. `Modules\HistoryRetention.psm1` prunes snapshots (60) and report folders (30 per kind), configurable in `Settings.json`.
-7. ✅ Found while fixing: `Get-AnalyzerSettings` overwrote a user's `Settings.json` with defaults whenever it lacked a key (a StrictMode missing-property read fell through the `try`). It now fills keys in memory and never rewrites an existing file.
-
-Not covered by automated tests: the literal Findings search lives in the UI script and was only checked manually.
-
-### P1: Performance and responsiveness
-
-7. **Single-pass scan engine.** `Invoke-Analysis` re-walks the same trees many times. `C:\Users` is measured whole, then AppData again through the known-locations list, then again at every drill-down level by `Get-ChildFolderSizes` → `Get-FolderStats`. Walk once into a path→size cache (like `Get-FullDriveFolderInventory`) and derive findings from it. This is likely a several-fold speed-up on large profiles.
-8. **Full-drive tree memory.** `Get-FullDriveFolderInventory` keeps a `$parents` table that is never read and enumerates every directory twice. Remove both.
-9. **Safe Cleanup runs on the UI thread** (`Invoke-BatchCleanup` → `Clear-KnownSafeFolder`), with only a `Dispatcher.Invoke` pump. Large Temp folders freeze the window. Move it into a worker, using the same pattern as `Maintenance-Worker -RecycleRequest`.
-10. **Quadratic arrays.** `Clear-KnownSafeFolder` builds `$files+=,$f` (O(n²) on 100k-file Temp folders), and `Get-ChildFolderSizes` and the drill-down use `+=` too. Use `List[T]`.
-11. **Progress goes backwards** with `-FullDriveTree` (55% → 3% → …). Give each stage its own range.
-
-### P2: Maintainability
-
-12. **Split the UI monolith.** Move the inline XAML in `C-Drive-Space-Analyzer-UI.ps1` to `Views\Shell.xaml`, as the newer pages already are. Break the 35 lines over 400 characters into named functions. Keep the self-test hooks but isolate them from production code paths.
-13. **Retire or isolate the legacy WinForms UI** in `C-Drive-Space-Analyzer.ps1` (`Start-UI`). It duplicates single-item cleanup with weaker UX, and running the engine with no switches launches it. It is also the only GUI with the README's "Advanced" custom-folder option, so port that option to WPF first.
-14. **Consolidate helpers.** There are three size formatters (`Format-Size`, `Format-MaintenanceSize`, `Format-CompanionSize`) with different output. Health thresholds are hard-coded in the UI (`10GB/20GB`) even though `Settings.json` has `LowFreeSpaceGB`. Hard-coded `C:` appears throughout. Add a small `Common.psm1`.
-15. **Don't shadow `$args`.** `Start-Analysis` assigns to the automatic `$args` variable.
-16. **The `Get-Classification` "safe" list is misleading.** Matches still return "Review first". Rename it or fold it into the review list.
-
-### P3: Quality tooling
-
-17. **Adopt Pester 5** (bundled-module-friendly, runs on 5.1) for module unit tests. Keep the existing scripts as integration tests, and report results as JUnit in CI.
-18. **Add PSScriptAnalyzer** to CI with a project ruleset (start with errors only, then tighten).
-19. **Add unit tests for the scan engine** (`Get-Classification`, `Get-GrowthAnomalies`, `Write-Reports` escaping). Today it is covered only indirectly by the UI self-test.
-20. **Code signing** for the release scripts, to reduce SmartScreen friction (README already calls this out).
-
-### P4: Product features (after the above)
-
-21. **Native toast notifications** with an AppUserModelID instead of `NotifyIcon` balloons, which Windows 11 attributes to PowerShell and frequently suppresses.
-22. **Drive selection.** Support drives other than `C:` (the engine and companion are hard-wired to `C:\`).
-23. **More Safe Cleanup handlers** with exact roots and fixtures: Teams, Discord, Chrome/Edge `Cache`, NuGet `http-cache`, Gradle `caches\build-cache-*`, yarn/pnpm stores.
-24. **Treemap or sunburst view** of the full-drive inventory, plus snapshot-to-snapshot diffs in Reports & History.
-25. **Recycle Bin awareness.** Show its size after recycling, with a link to empty it through Windows. The app should never empty it itself.
+### Pre-merge check (local)
+1. Parse check.
+2. CI fixture scripts.
+3. `Test-ReleaseConsistency.ps1`.
+4. Relevant UI self-tests.
+5. `Build-Release.ps1` into a disposable folder, then run the changed workflow from the extracted ZIP.
