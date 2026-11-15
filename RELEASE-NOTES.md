@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Background Safe Cleanup (roadmap 1.6.2)
+- **Background worker:** Safe Cleanup now runs in a background worker (`SafeCleanup-Worker.ps1`). A read-only review measures the selection before confirmation, so the window stays responsive. In a 20,050-file test the longest UI pause was about 0.4 s.
+- **Activity panel:** shows the current location, files deleted, elapsed time and an estimated percentage. Completion, stopped and failure results are reported honestly; a partial result never shows 100%.
+- **Stopping:** **Stop after current file** stops cooperatively between files. Closing the window asks first, then waits for the worker to stop. If the app disappears, the worker stops by itself. The cleanup worker is never force-terminated.
+- **Revalidation in the worker:** the worker repeats every safety check itself, without relying on the UI. It normalizes and de-duplicates the selection, requires exact approved roots with no link in the path, checks each file again just before deletion, and never follows or unlinks links.
+- **Correlated audit records:** each run records start and finish records for every location, including failures and partial outcomes. Runs that never finished are reported once at the next start, with unknown amounts labelled, and are never resumed.
+- **Fixed (all six deviations recorded by the 1.6.1 tests):**
+  - the audit is now written before deleting
+  - free-space change is measured for each location separately
+  - folders that cannot be read are reported
+  - deletion uses the validated, normalized path
+  - duplicate selections are cleaned once
+  - skipped links are counted separately from failures
+- **Run results:** a run that refused part of its request now reports "Partial", and the estimated total covers only accepted locations.
+- **Legacy UI:** the legacy WinForms clean action uses the same shared run.
+- **New tests:** `Tests/Test-SafeCleanupWorker.ps1` and the `-CleanupSelfTest`/`-CleanupRestartSelfTest` UI self-tests. `Tests/Test-SafeCleanup.ps1` now asserts the corrected behaviour.
+
+### Earlier unreleased fixes
+
 - Fixed `History\Cleanup-Audit.jsonl` so it holds one JSON object per line (previously multi-line records). It now rotates at 5 MB with one previous file.
 - Fixed Settings.json being overwritten with defaults whenever it lacked a key (a strict-mode property read fell into the rewrite path). Missing keys are now filled in memory, and an unreadable file is left untouched.
 - Scan HTML reports now encode paths and reasons in the "Why is C: full?" and summary sections. A folder such as `A & B` no longer corrupts the report.

@@ -28,6 +28,17 @@ A scrollable confirmation lists every selected eligible file and reason. At acti
 
 ## Existing Safe Cleanup
 
-Multi-select and Clean All remain available for explicit application cache/temp/log roots. Generic cache-name eligibility was removed. Arbitrary Cache folders, OneNote working cache, synced cloud data and system directories are rejected by cleanup handlers. Root and file ancestors are checked for reparse points; only successful deletions count toward deleted bytes.
+Multi-select and Clean All remain available for explicit application cache/temp/log roots. Generic cache-name eligibility was removed. Arbitrary Cache folders, OneNote working cache, synced cloud data and system directories are rejected by cleanup handlers.
+
+Safe Cleanup runs in a background worker (`SafeCleanup-Worker.ps1`). The user interface never measures or deletes files itself. A read-only preview measures the selection for the confirmation, and cleanup runs only after the user confirms. The worker does not trust the user interface. It repeats every check through `Modules/SafeCleanup.psm1`:
+
+- **Validation:** every requested path is normalized and must exactly match an approved root reached without any link. Duplicate or nested selections are cleaned once.
+- **Action-time checks:** before each file is deleted, the worker checks that the file is still inside its root and that no link has appeared anywhere in its path. A folder swapped for a junction after listing is refused, not followed. Links are never followed, removed or unlinked.
+- **Outcomes:** files that cannot be deleted (locked, read-only) are reported as failures. Folders that cannot be read are reported separately, because their file count is unknown. Skipped links are counted separately, not as failures. Root folders are kept.
+- **Three separate numbers:** the estimate from the confirmation preview, the bytes actually deleted, and the measured free-space change are recorded separately. The free-space change is measured for each location on its own, and other activity on the PC can affect it.
+- **Audit records:** `History\Cleanup-Audit.jsonl` holds one JSON object per line, all sharing a RunId. Each run writes `RunStarted`, then `LocationStarted` before any deletion in a location and `LocationFinished` after it, then `RunFinished`. Failures and partial results are recorded with what was already deleted. The log rotates at 5 MB.
+- **Stopping:** stopping is cooperative. The user's Stop button, closing the window or the app disappearing makes the worker stop before its next file. The cleanup worker is never force-terminated. Closing the window asks for confirmation and waits for the worker to stop.
+- **Interrupted runs:** if a run never records `RunFinished` (crash or power loss), the next app start reports it. Locations that were in progress are labelled "Unknown". Deletion never resumes automatically. Each run's outcome is reported once.
+- **One cleanup at a time:** only one cleanup can run at a time (a named mutex per history folder), and all operations share the app's operation lock.
 
 No real installed program was uninstalled during development. Tests use disposable files and a harmless fixture uninstaller.

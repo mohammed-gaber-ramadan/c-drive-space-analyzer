@@ -7,6 +7,7 @@ $script:ReportFolderKinds=[ordered]@{
     Scan='^Scan-\d{8}-\d{6}$'
     Companion='^Companion-\d{8}-\d{6}-\d{3}$'
     Maintenance='^Maintenance-\d{8}-\d{6}-\d{3}$'
+    Cleanup='^Cleanup-\d{8}-\d{6}-\d{3}$'
 }
 $script:SnapshotPattern='^Snapshot-\d{8}-\d{6}\.json$'
 

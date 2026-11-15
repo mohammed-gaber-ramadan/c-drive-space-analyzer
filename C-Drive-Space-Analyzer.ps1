@@ -22,6 +22,7 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Modules\ProgramMaintenance.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Modules\CleanupPolicy.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Modules\HistoryRetention.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Modules\SafeCleanup.psm1')
 
 function Format-Size([Int64]$Bytes) {
     if ($Bytes -ge 1GB) { return ('{0:N2} GB' -f ($Bytes / 1GB)) }
@@ -95,31 +96,10 @@ function Get-CleanupPreview {
 }
 
 function Clear-KnownSafeFolder {
+    # Cleans one approved location in-process. All validation and deletion live in Modules\SafeCleanup.psm1
+    # (shared with the background worker). Returns RemovedBytes/Failed plus the detailed result.
     param([string]$Path)
-    if(-not (Test-KnownSafeCleanupPath $Path)){throw 'This location is not an approved safe-cleanup handler.'}
-    if(-not [IO.Directory]::Exists($Path)){throw 'The selected folder no longer exists.'}
-    # Remove contents, never the selected root. Reparse points are left untouched.
-    $files=@();$dirs=@();$stack=[Collections.Generic.Stack[string]]::new();$stack.Push($Path)
-    while($stack.Count -gt 0){$dir=$stack.Pop();try{foreach($f in [IO.Directory]::EnumerateFiles($dir)){$files+=,$f};foreach($d in [IO.Directory]::EnumerateDirectories($dir)){try{if((([IO.File]::GetAttributes($d)) -band [IO.FileAttributes]::ReparsePoint)-eq 0){$dirs+=,$d;$stack.Push($d)}}catch{}}}catch{}}
-    [int64]$removed=0;$failed=0
-    foreach($file in $files){try{if(-not(Test-NoReparseAncestor $file)){$failed++;continue};$length=([IO.FileInfo]$file).Length;[IO.File]::Delete($file);$removed+=$length}catch{$failed++}}
-    foreach($dir in ($dirs|Sort-Object Length -Descending)){try{[IO.Directory]::Delete($dir,$false)}catch{}}
-    return [pscustomobject]@{RemovedBytes=$removed;Failed=$failed}
-}
-
-function Write-CleanupAudit {
-    param($Before,$After,$DriveFreeBefore,$DriveFreeAfter,$Result,[string]$HistoryDirectory=(Join-Path $PSScriptRoot 'History'))
-    $folder=$HistoryDirectory;New-Item -ItemType Directory -Force -Path $folder|Out-Null
-    $record=[pscustomobject]@{When=(Get-Date).ToString('o');Path=$Before.Path;FilesBefore=$Before.Files;SizeBefore=$Before.Bytes;FilesAfter=$After.Files;SizeAfter=$After.Bytes;DriveFreeBefore=$DriveFreeBefore;DriveFreeAfter=$DriveFreeAfter;ActualReclaimed=($DriveFreeAfter-$DriveFreeBefore);DeletedBytes=$Result.RemovedBytes;Failures=$Result.Failed}
-    # JSONL: exactly one compressed object per line. Rotate at 5 MB, keeping one previous file.
-    $path=Join-Path $folder 'Cleanup-Audit.jsonl'
-    if((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -ge 5MB){
-        $old=Join-Path $folder 'Cleanup-Audit.previous.jsonl'
-        if(Test-Path -LiteralPath $old){[IO.File]::Delete($old)}
-        [IO.File]::Move($path,$old)
-    }
-    [IO.File]::AppendAllText($path,(($record|ConvertTo-Json -Compress)+[Environment]::NewLine),[Text.UTF8Encoding]::new($false))
-    return $record
+    return (Invoke-SafeCleanupLocation -Path $Path)
 }
 
 function Add-Finding {
@@ -391,13 +371,18 @@ function Start-UI {
         $message="Clean this recognized safe location?`r`n`r`nCategory: $($item.Category)`r`nPath: $($before.Path)`r`nFiles: $($before.Files)`r`nCurrent size: $($before.Size)`r`n`r`nAction: delete files and empty subfolders inside this location; keep the selected root folder.$special`r`n`r`nThis cannot be undone."
         if([Windows.Forms.MessageBox]::Show($message,'Confirm Safe Cleanup',[Windows.Forms.MessageBoxButtons]::YesNo,[Windows.Forms.MessageBoxIcon]::Warning) -ne [Windows.Forms.DialogResult]::Yes){return}
         try{
-            $driveBefore=(Get-PSDrive -Name C).Free;$status.Text='Cleaning selected safe location...';$form.Refresh()
-            $result=Clear-KnownSafeFolder $item.Path
-            $after=Get-CleanupPreview $item.Path;$driveAfter=(Get-PSDrive -Name C).Free;$audit=Write-CleanupAudit $before $after $driveBefore $driveAfter $result
+            $status.Text='Cleaning selected safe location...';$form.Refresh()
+            # Same validated run as the WPF worker: audit records before and after, per-location free space.
+            $run=Invoke-SafeCleanupRun -Targets @([pscustomobject]@{Path=$item.Path;EstimatedBytes=$before.Bytes;EstimatedFiles=$before.Files}) -HistoryDirectory (Join-Path $PSScriptRoot 'History') -Mode 'Legacy single location'
+            $location=@($run.Locations)|Select-Object -First 1
+            if(-not $location){throw "Cleanup did not run: $(@($run.Rejected|ForEach-Object Reason) -join ' ')"}
+            $after=Get-CleanupPreview $item.Path;$driveBefore=[int64]$location.FreeBefore;$driveAfter=[int64]$location.FreeAfter
+            $audit=[pscustomobject]@{ActualReclaimed=[int64]$location.FreeSpaceChange}
+            $result=[pscustomobject]@{Failed=[int]$location.FailedFiles}
             $item.Bytes=$after.Bytes;$item.Size=$after.Size;$item.PercentOfC=[Math]::Round($after.Bytes/[Math]::Max(1,[int64]$script:Drive.Size)*100,2)
             $selected=$grid.SelectedRows[0];$selected.Cells['Size'].Value=$after.Size;$selected.Cells['% of C:'].Value=($item.PercentOfC.ToString('N2')+'%');$grid.Refresh()
-            $status.Text="Cleanup verified. Drive space reclaimed: $(Format-Size $audit.ActualReclaimed)"
-            [Windows.Forms.MessageBox]::Show("Cleanup complete.`r`n`r`nC: free before: $(Format-Size $driveBefore)`r`nC: free after: $(Format-Size $driveAfter)`r`nActual reclaimed: $(Format-Size $audit.ActualReclaimed)`r`nFolder before: $($before.Size) / $($before.Files) files`r`nFolder after: $($after.Size) / $($after.Files) files`r`nFiles that could not be removed: $($result.Failed)",'Safe Cleanup complete')
+            $status.Text="Cleanup $($location.Outcome.ToLowerInvariant()). Deleted $(Format-Size ([int64]$location.DeletedBytes)); measured free-space change $(Format-Size $audit.ActualReclaimed)"
+            [Windows.Forms.MessageBox]::Show("Cleanup $($location.Outcome.ToLowerInvariant()).`r`n`r`nDeleted: $(Format-Size ([int64]$location.DeletedBytes)) in $($location.DeletedFiles) files`r`nC: free before: $(Format-Size $driveBefore)`r`nC: free after: $(Format-Size $driveAfter)`r`nMeasured free-space change: $(Format-Size $audit.ActualReclaimed)`r`nFolder before: $($before.Size) / $($before.Files) files`r`nFolder after: $($after.Size) / $($after.Files) files`r`nFiles that could not be removed: $($result.Failed)",'Safe Cleanup complete')
         }catch{[Windows.Forms.MessageBox]::Show($_.Exception.Message,'Safe Cleanup error')}
     })
     [void]$form.ShowDialog()

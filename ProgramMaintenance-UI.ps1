@@ -31,7 +31,7 @@ function Set-MaintenanceStatus([string]$Message,[int]$Percent=-1){
     if($script:activity.Active -and $script:activity.Kind -eq 'Maintenance'){Update-Activity $Message $Percent}
 }
 function Update-MaintenanceActions {
-    $busy=($script:maintenanceProcess -and -not $script:maintenanceProcess.HasExited) -or ($script:scanProcess -and -not $script:scanProcess.HasExited)
+    $busy=Test-AnyOperationActive
     if($busy){return}
     (M 'UninstallProgram').IsEnabled=($null -ne (M 'ProgramsGrid').SelectedItem)
     (M 'OpenProgramFolder').IsEnabled=($null -ne (M 'ProgramsGrid').SelectedItem)
@@ -66,7 +66,7 @@ function Show-MaintenanceReview([string]$Title,[string]$Details,[switch]$ReadOnl
     return ($dialog.ShowDialog() -eq $true)
 }
 function Start-MaintenanceJob([string]$Request='',[string]$Operation='Inventory'){
-    if(($script:maintenanceProcess -and -not $script:maintenanceProcess.HasExited) -or ($script:scanProcess -and -not $script:scanProcess.HasExited) -or ($script:companionProcess -and -not $script:companionProcess.HasExited)){return}
+    if(Test-AnyOperationActive){return}
     try{
         $script:maintenanceMode=if($Request){'Recycle'}else{$Operation}
         $script:maintenanceFolder=Join-Path $PSScriptRoot ('Reports\Maintenance-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
