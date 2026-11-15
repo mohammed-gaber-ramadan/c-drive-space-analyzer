@@ -67,6 +67,7 @@ $T="$env:TEMP\cdsa-tests"
 .\Tests\Test-StorageCompanion.ps1 -TestDirectory "$T\c"
 .\Tests\Test-CompanionWorker.ps1  -TestDirectory "$T\cw"
 .\Tests\Test-ReportsAndRetention.ps1 -TestDirectory "$T\rr"
+.\Tests\Test-SafeCleanup.ps1      -TestDirectory "$T\sc"
 .\Tests\Test-ReleaseConsistency.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -ProgressSelfTest
 
