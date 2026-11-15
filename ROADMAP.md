@@ -116,7 +116,7 @@ These extend `SAFETY-MODEL.md`. They apply to all work below.
    - Differences from current behaviour are recorded as known deviations.
    - A safety-critical difference fails the test.
    - *No production behaviour change.*
-2. **Background Safe Cleanup.** Run the existing handlers in a worker process, following the `Maintenance-Worker -RecycleRequest` pattern:
+2. **Background Safe Cleanup.** *(Implemented on branch `feature/1.6.2-background-safe-cleanup`; awaiting owner acceptance.)* Run the existing handlers in a worker process, following the `Maintenance-Worker -RecycleRequest` pattern:
    - The confirmation dialog stays.
    - The worker re-checks every path at action time (allow-list, reparse ancestors).
    - The audit is written before and after.

@@ -1,5 +1,21 @@
 # Validation - 1.5.1
 
+## Unreleased: 1.6.2 Background Safe Cleanup (November 15, 2026)
+
+These checks ran on Windows PowerShell 5.1 / Windows 11. The Windows session was locked during the run, so the cleanup self-tests start when the window has loaded rather than on first paint, and screenshots are rendered off-screen.
+
+- **Test-SafeCleanup:** 94 checks passed and 0 known deviations remain; all six earlier deviations are now asserted as correct behaviour. One check was skipped locally: the file-symlink scenario, because this account cannot create symlinks. CI runs it as an administrator and fails if it cannot.
+- **Test-SafeCleanupWorker:** 29 checks passed. They cover the read-only preview, the worker refusing unapproved or junction-routed requests, an exact stop at a safe boundary, one cleanup at a time (including direct and legacy callers), stopping when the app disappears, an injected failure, and a killed worker. The test also runs the restart report through the real app (9 checks) and the close-dialog race (4 checks).
+- **-CleanupSelfTest:** 36 checks passed, from both the repository and a freshly extracted release ZIP:
+  - 20,050 files deleted in about 20 s; the longest UI pause was 103–140 ms
+  - declined confirmation, user stop after exactly 200 files, injected failure after 100, worker crash after 50 (reported as interrupted, no resume), window close after 30
+- **Mutation checks:** all three were caught. They were run on scratch copies:
+  - deleting the root folder
+  - listing through junctions
+  - removing the real-location check on the handle
+- **Existing suites:** the fixture suites (36/31/12/38/10/22 checks), release consistency (12) and the package build (39 allow-listed entries) all passed.
+- **Not run locally:** `-ProgressSelfTest`, `-SelfTest`, `-MaintenanceSelfTest`, `-MaintenanceCancelSelfTest` and `-CompanionSelfTest`. They wait for the window's first paint, which does not happen while the session is locked. CI runs `-ProgressSelfTest`.
+
 Windows PowerShell 5.1 on Windows 11, November 8, 2026.
 
 - **22 progress UI checks:** real WPF launch from Today through Start new scan, automatic page change, immediately visible pinned progress/cancel, estimated percentage and current work from a disposable worker, advancing elapsed time, working animation, pinned geometry while scrolling, stale-update warning, global cancellation, action restoration, cancellation without false 100%, dismiss, controlled worker failure, visible failure state, unknown-duration animation, verified completion and no forced cancellation for destructive work.

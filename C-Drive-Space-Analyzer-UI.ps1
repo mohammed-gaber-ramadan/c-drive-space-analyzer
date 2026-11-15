@@ -1,5 +1,5 @@
 #requires -Version 5.1
-param([switch]$SelfTest,[string]$SelfTestTarget,[switch]$MaintenanceSelfTest,[switch]$MaintenanceCancelSelfTest,[switch]$CompanionSelfTest,[switch]$ProgressSelfTest)
+param([switch]$SelfTest,[string]$SelfTestTarget,[switch]$MaintenanceSelfTest,[switch]$MaintenanceCancelSelfTest,[switch]$CompanionSelfTest,[switch]$ProgressSelfTest,[switch]$CleanupSelfTest,[switch]$CleanupRestartSelfTest)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Xaml
@@ -31,7 +31,7 @@ $enginePath=Join-Path $PSScriptRoot 'C-Drive-Space-Analyzer.ps1'
   <Grid Grid.Column="1"><Grid.RowDefinitions><RowDefinition Height="72"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="42"/></Grid.RowDefinitions>
    <Border Background="White" BorderBrush="#E4EAF2" BorderThickness="0,0,0,1"><Grid Margin="26,0"><TextBlock Name="PageTitle" Text="Overview" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"><Button Name="OpenReportsTop" Content="Open reports" Style="{StaticResource SecondaryButton}" Margin="0,0,10,0"/><Button Name="StartScanTop" Content="Start new scan" Style="{StaticResource PrimaryButton}"/></StackPanel></Grid></Border>
    <Border Name="ActivityPanel" Grid.Row="1" Visibility="Collapsed" Background="#EDF4FF" BorderBrush="#CDDDF4" BorderThickness="0,0,0,1" Padding="26,14"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <StackPanel><Grid><TextBlock Name="ActivityTitle" FontSize="17" FontWeight="SemiBold"/><TextBlock Name="ActivityPercent" HorizontalAlignment="Right" Foreground="#1455B3" FontWeight="SemiBold"/></Grid><TextBlock Name="ActivityMessage" TextTrimming="CharacterEllipsis" Margin="0,5,0,8" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/><ProgressBar Name="ActivityProgress" Height="9" Minimum="0" Maximum="100" Foreground="#1769E0"/><ProgressBar Name="ActivityPulse" Height="2" IsIndeterminate="True" Foreground="#7DA9EB" Margin="0,3,0,0"/><Grid Margin="0,6,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Name="ActivityElapsed" FontWeight="SemiBold" Foreground="#526277"/><TextBlock Name="ActivityHealth" Grid.Column="1" Margin="18,0,0,0" Foreground="#627188" TextWrapping="Wrap"/></Grid></StackPanel>
+    <StackPanel><Grid><TextBlock Name="ActivityTitle" FontSize="17" FontWeight="SemiBold"/><TextBlock Name="ActivityPercent" HorizontalAlignment="Right" Foreground="#1455B3" FontWeight="SemiBold"/></Grid><TextBlock Name="ActivityMessage" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="60" Margin="0,5,0,8" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/><ProgressBar Name="ActivityProgress" Height="9" Minimum="0" Maximum="100" Foreground="#1769E0"/><ProgressBar Name="ActivityPulse" Height="2" IsIndeterminate="True" Foreground="#7DA9EB" Margin="0,3,0,0"/><Grid Margin="0,6,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Name="ActivityElapsed" FontWeight="SemiBold" Foreground="#526277"/><TextBlock Name="ActivityHealth" Grid.Column="1" Margin="18,0,0,0" Foreground="#627188" TextWrapping="Wrap"/></Grid></StackPanel>
     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="22,0,0,0"><Button Name="CancelActivity" Content="Cancel scan" Style="{StaticResource SecondaryButton}"/><Button Name="DismissActivity" Content="Dismiss" Visibility="Collapsed" Style="{StaticResource SecondaryButton}"/></StackPanel>
    </Grid></Border>
    <TabControl Name="MainTabs" Grid.Row="2" Background="Transparent" BorderThickness="0"><TabControl.Resources><Style TargetType="TabItem"><Setter Property="Visibility" Value="Collapsed"/></Style></TabControl.Resources>
@@ -62,7 +62,10 @@ function C([string]$name){$control=$window.FindName($name);if($null -eq $control
 
 $mainTabs=C 'MainTabs';$pageTitle=C 'PageTitle';$findingsGrid=C 'FindingsGrid';$cleanupGrid=C 'CleanupGrid';$scanProgress=C 'ScanProgress';$scanStatus=C 'ScanStatus';$footer=C 'FooterStatus';$percentText=C 'PercentText';$heartbeatText=C 'HeartbeatText'
 $script:scanProcess=$null;$script:scanFolder=$null;$script:progressFile=$null;$script:errorFile=$null;$script:outputFile=$null;$script:scanStarted=$null;$script:lastProgressUpdate=$null;$script:maxProgress=0;$script:allRows=@();$script:safeRows=@();$script:reportFolder=$null
-$script:maintenanceControls=@{};$script:maintenanceProcess=$null;$script:companionControls=@{};$script:companionProcess=$null
+$script:maintenanceControls=@{};$script:maintenanceProcess=$null;$script:companionControls=@{};$script:companionProcess=$null;$script:cleanupProcess=$null
+# One shared lock: no new operation starts while any background worker (scan, maintenance, companion, Safe Cleanup) runs.
+$script:cleanupBusy=$false
+function Test-AnyOperationActive {if($script:cleanupBusy){return $true};foreach($process in @($script:scanProcess,$script:maintenanceProcess,$script:companionProcess,$script:cleanupProcess)){if($process -and -not $process.HasExited){return $true}};return $false}
 . (Join-Path $PSScriptRoot 'Activity-UI.ps1')
 
 function Update-DriveCards {
@@ -104,7 +107,7 @@ function Load-ScanResults {
  $script:reportFolder=$script:scanFolder;Refresh-Reports;Update-DriveCards
 }
 function Start-Analysis {
- if(($script:scanProcess -and -not $script:scanProcess.HasExited) -or ($script:maintenanceProcess -and -not $script:maintenanceProcess.HasExited) -or ($script:companionProcess -and -not $script:companionProcess.HasExited)){return}
+ if(Test-AnyOperationActive){return}
  try{
   $stamp=Get-Date -Format 'yyyyMMdd-HHmmss';$script:scanFolder=Join-Path $PSScriptRoot "Reports\Scan-$stamp";New-Item -ItemType Directory -Force -Path $script:scanFolder|Out-Null
   $script:progressFile=Join-Path $script:scanFolder 'Scan-Progress.json';$script:errorFile=Join-Path $script:scanFolder 'Scan-Error.txt';$script:outputFile=Join-Path $script:scanFolder 'Scan-Output.txt';$script:scanStarted=Get-Date;$script:lastProgressUpdate=$script:scanStarted;$script:maxProgress=0
@@ -136,51 +139,24 @@ function Test-FindingMatch($Row,[string]$Query){foreach($field in @($Row.Path,$R
 (C 'OpenReportsTop').Add_Click({$p=if($script:reportFolder){$script:reportFolder}else{Join-Path $PSScriptRoot 'Reports'};if(Test-Path $p){Start-Process explorer.exe $p}})
 (C 'RefreshReports').Add_Click({Refresh-Reports})
 (C 'ReportsList').Add_MouseDoubleClick({$text=(C 'ReportsList').SelectedItem;if($text){$p=($text -replace '^.*?\s{3}','');if(Test-Path $p){Start-Process explorer.exe $p}}})
-function Get-DeduplicatedCleanupItems([object[]]$Items) {
- $result=[Collections.Generic.List[object]]::new()
- foreach($item in @($Items|Sort-Object {$_.Path.Length})){
-  if(-not(Test-KnownSafeCleanupPath $item.Path)){continue};$nested=$false
-  foreach($parent in $result){if($item.Path.StartsWith(($parent.Path.TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)){$nested=$true;break}}
-  if(-not $nested){$result.Add($item)|Out-Null}
- }
- return @($result)
-}
-function Invoke-BatchCleanup([object[]]$Items,[string]$Mode) {
- try{
-  [void]$cleanupGrid.CommitEdit([Windows.Controls.DataGridEditingUnit]::Cell,$true);[void]$cleanupGrid.CommitEdit([Windows.Controls.DataGridEditingUnit]::Row,$true)
-  $chosen=@($Items);if($chosen.Count -eq 0){[Windows.MessageBox]::Show('Tick one or more cleanup-eligible items first.','Safe Cleanup');return}
-  $targets=@(Get-DeduplicatedCleanupItems $chosen);if($targets.Count -eq 0){[Windows.MessageBox]::Show('No approved safe-cleanup paths were selected.','Safe Cleanup');return}
-  $plans=[Collections.Generic.List[object]]::new();[int64]$estimated=0;[int64]$fileCount=0
-  foreach($item in $targets){$preview=Get-CleanupPreview $item.Path;if($preview.Bytes -gt 0 -or $preview.Files -gt 0){$plans.Add([pscustomobject]@{Item=$item;Before=$preview})|Out-Null;$estimated+=$preview.Bytes;$fileCount+=$preview.Files}}
-  if($plans.Count -eq 0){[Windows.MessageBox]::Show('The selected locations are already empty.','Safe Cleanup');return}
-  $shown=@($plans|Select-Object -First 12|ForEach-Object{"$($_.Before.Size)  $($_.Before.Path)"});$more=if($plans.Count -gt 12){"`n...and $($plans.Count-12) more location(s)."}else{''}
-  $message="$Mode`n`nLocations: $($plans.Count)`nFiles: $fileCount`nEstimated reclaimable: $(Format-Size $estimated)`n`n"+($shown -join "`n")+$more+"`n`nEach location uses an approved handler. Root folders are retained; locked files and reparse points are skipped. Continue?"
-  if([Windows.MessageBox]::Show($message,'Confirm Safe Cleanup','YesNo','Warning') -ne 'Yes'){return}
-  Set-ScanningState $true;(C 'CancelScan').IsEnabled=$false
-  Start-Activity 'Cleanup' 'Cleaning reviewed locations' 'Starting approved cleanup handlers...' $false
-  $freeBefore=(Get-PSDrive C).Free;[int64]$deleted=0;$failed=0;$done=0
-  foreach($plan in $plans){$done++;$footer.Text="Cleaning $done of $($plans.Count): $($plan.Before.Path)";Update-Activity $footer.Text ([int](100*($done-1)/$plans.Count));$window.Dispatcher.Invoke([action]{},[Windows.Threading.DispatcherPriority]::Background);$result=Clear-KnownSafeFolder $plan.Before.Path;$after=Get-CleanupPreview $plan.Before.Path;$freeNow=(Get-PSDrive C).Free;[void](Write-CleanupAudit $plan.Before $after $freeBefore $freeNow $result);$deleted+=$result.RemovedBytes;$failed+=$result.Failed;$plan.Item.Size=$after.Size;$plan.Item.Selected=$false}
-  foreach($item in $chosen){$after=Get-CleanupPreview $item.Path;$item.Size=$after.Size;$item.Selected=$false}
-  $freeAfter=(Get-PSDrive C).Free;$actual=$freeAfter-$freeBefore;Update-DriveCards;$cleanupGrid.Items.Refresh();$findingsGrid.Items.Refresh();$footer.Text='Batch cleanup complete'
-  Complete-Activity "Batch cleanup complete; $failed files could not be removed."
-  [Windows.MessageBox]::Show("Batch cleanup verified.`n`nLocations processed: $($plans.Count)`nC: free before: $(Format-Size $freeBefore)`nC: free after: $(Format-Size $freeAfter)`nActual free-space change: $(Format-Size $actual)`nFiles that could not be removed: $failed",'Safe Cleanup complete')
- }catch{Write-UiError $_.Exception.ToString();Complete-Activity $_.Exception.Message 'Failed';[Windows.MessageBox]::Show($_.Exception.Message,'Cleanup error')}
- finally{Set-ScanningState $false}
-}
 (C 'SelectAllCleanup').Add_Click({foreach($item in $script:safeRows){$item.Selected=$true};$cleanupGrid.Items.Refresh()})
 (C 'ClearCleanupSelection').Add_Click({foreach($item in $script:safeRows){$item.Selected=$false};$cleanupGrid.Items.Refresh()})
-(C 'CleanSelected').Add_Click({[void]$cleanupGrid.CommitEdit();$selected=@($script:safeRows|Where-Object Selected);Invoke-BatchCleanup $selected 'Review selected cleanup'})
-(C 'CleanAll').Add_Click({Invoke-BatchCleanup $script:safeRows 'Review all safe cleanup items'})
+# Safe Cleanup itself (preview, confirmation, background worker, stop/close/restart handling) lives in SafeCleanup-UI.ps1.
 $window.Add_Closing({param($sender,$eventArgs);if($script:scanProcess -and -not $script:scanProcess.HasExited){$answer=[Windows.MessageBox]::Show('A scan is still running. Cancel it and close?','C Drive Space Analyzer','YesNo','Question');if($answer -ne 'Yes'){$eventArgs.Cancel=$true}else{Stop-Process -Id $script:scanProcess.Id -Force}}})
 
 . (Join-Path $PSScriptRoot 'ProgramMaintenance-UI.ps1')
 . (Join-Path $PSScriptRoot 'Companion-UI.ps1')
+. (Join-Path $PSScriptRoot 'SafeCleanup-UI.ps1')
 (C 'AboutVersion').Text='Version '+(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
 # Prune old application report folders and snapshots on startup (Companion/Maintenance folders accumulate between scans).
 try{$retentionSettings=Get-AnalyzerSettings;[void](Remove-ExpiredReportFolders -ReportsDirectory (Join-Path $PSScriptRoot 'Reports') -KeepPerKind (Get-RetentionCount $retentionSettings.ReportsRetainedPerKind 30));[void](Remove-ExpiredSnapshots -HistoryDirectory (Join-Path $PSScriptRoot 'History') -Keep (Get-RetentionCount $retentionSettings.SnapshotsRetained 60))}catch{Write-UiError ('Retention skipped: '+$_.Exception.Message)}
 Update-DriveCards;Refresh-Reports
 Show-Page 7 'Today'
+# Report Safe Cleanup runs whose outcome was never shown (app closed, crashed or the PC stopped). Never resumes deletion.
+if(-not($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest -or $ProgressSelfTest -or $CleanupSelfTest -or $CleanupRestartSelfTest)){$window.Add_ContentRendered({Show-UnreportedSafeCleanupRuns})}
+if($CleanupSelfTest -or $CleanupRestartSelfTest){. (Join-Path $PSScriptRoot 'Tests\Cleanup-UI.SelfTest.ps1')}
 if($SelfTest){$window.Add_ContentRendered({(C 'MinSizeText').Text='1';Start-Analysis})}
 if($ProgressSelfTest){. (Join-Path $PSScriptRoot 'Tests\Progress-UI.SelfTest.ps1')}
 [void]$window.ShowDialog()
-if(($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest -or $ProgressSelfTest) -and $window.Tag -ne 'PASS'){exit 1}
+if($CleanupSelfTest -or $CleanupRestartSelfTest){Complete-CleanupSelfTest}
+if(($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest -or $ProgressSelfTest -or $CleanupSelfTest -or $CleanupRestartSelfTest) -and $window.Tag -ne 'PASS'){exit 1}

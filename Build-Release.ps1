@@ -7,13 +7,15 @@ $version=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')
 $runtimeFiles=@(
     'Run C Drive Space Analyzer.cmd','C-Drive-Space-Analyzer-UI.ps1','C-Drive-Space-Analyzer.ps1','Activity-UI.ps1',
     'ProgramMaintenance-UI.ps1','Maintenance-Worker.ps1','Companion-UI.ps1','Companion-Worker.ps1','Quiet-Monitor.ps1',
+    'SafeCleanup-UI.ps1','SafeCleanup-Worker.ps1',
     'Version.json','Settings.json','Maintenance-Settings.json','Sample-Report.html',
     'README.md','RELEASE-NOTES.md','ARCHITECTURE.md','SAFETY-MODEL.md','DAILY-STORAGE.md','CLEANUP-HANDLERS.md',
     'UNINSTALL-AND-LEFTOVERS.md','TEST-RESULTS.md','CONTRIBUTING.md'
 )
 $runtimeFolders=@('Modules','Views')
-# The shipped -ProgressSelfTest switch dot-sources this file, so it is the only test file packaged.
-$runtimeTestFiles=@('Tests\Progress-UI.SelfTest.ps1')
+# The shipped -ProgressSelfTest and -CleanupSelfTest/-CleanupRestartSelfTest switches dot-source these files,
+# so they are the only test files packaged (needed for verification from an extracted release).
+$runtimeTestFiles=@('Tests\Progress-UI.SelfTest.ps1','Tests\Cleanup-UI.SelfTest.ps1')
 # Repository-only files. Every root file must be classified, so a new script cannot be silently left out or shipped.
 $developmentFiles=@('Build-Release.ps1','CLAUDE.md','ROADMAP.md','GALION-REVIEW.md','.gitignore','.gitattributes')
 

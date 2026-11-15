@@ -14,6 +14,8 @@ function Start-Activity([string]$Kind,[string]$Title,[string]$Message,[bool]$Can
     (C 'ActivityMessage').Text=$Message;(C 'ActivityProgress').Value=0;(C 'ActivityProgress').IsIndeterminate=$true
     (C 'ActivityPulse').Visibility='Visible';(C 'ActivityPercent').Text='Working...'
     (C 'CancelActivity').Visibility=$(if($Cancellable){'Visible'}else{'Collapsed'});(C 'CancelActivity').IsEnabled=$Cancellable
+    # Safe Cleanup stops cooperatively between files; read-only work is cancelled immediately.
+    (C 'CancelActivity').Content=$(if($Kind -eq 'Cleanup'){'Stop after current file'}else{'Cancel scan'})
     (C 'DismissActivity').Visibility='Collapsed'
     Refresh-ActivityClock;$activityTimer.Start()
 }
@@ -43,6 +45,7 @@ $activityTimer.Add_Tick({Refresh-ActivityClock})
 (C 'DismissActivity').Add_Click({if(-not $script:activity.Active){(C 'ActivityPanel').Visibility='Collapsed'}})
 (C 'CancelActivity').Add_Click({
     if(-not $script:activity.Active){return}
+    if($script:activity.Kind -eq 'Cleanup'){Request-SafeCleanupStop 'Stopped by user';return}
     $button=switch($script:activity.Kind){'Scan'{C 'CancelScan'}'Companion'{D 'CancelCompanion'}'Maintenance'{M 'CancelLeftovers'}default{$null}}
     if($button -and $button.IsEnabled){$button.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))}
 })

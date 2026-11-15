@@ -46,7 +46,7 @@ function Get-MonitorFormSettings {
     return $settings
 }
 function Start-CompanionJob([string]$Mode='QuickCheck'){
-    if(($script:scanProcess -and -not $script:scanProcess.HasExited) -or ($script:maintenanceProcess -and -not $script:maintenanceProcess.HasExited) -or ($script:companionProcess -and -not $script:companionProcess.HasExited)){return}
+    if(Test-AnyOperationActive){return}
     try{
         $script:companionMode=$Mode;$script:companionFolder=Join-Path $PSScriptRoot ('Reports\Companion-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'));[void][IO.Directory]::CreateDirectory($script:companionFolder)
         $worker=Join-Path $PSScriptRoot 'Companion-Worker.ps1'

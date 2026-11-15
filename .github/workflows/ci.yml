@@ -8,7 +8,7 @@ permissions:
 jobs:
   regression:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Parse every PowerShell file
@@ -31,6 +31,12 @@ jobs:
           & .\Tests\Test-CompanionWorker.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-companion-worker"
           & .\Tests\Test-ReportsAndRetention.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-retention"
           & .\Tests\Test-SafeCleanup.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup"
+          & .\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup-worker"
+      - name: Background Safe Cleanup UI regression (20,000 disposable files)
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -CleanupSelfTest -SelfTestTarget "$env:RUNNER_TEMP\cdsa-cleanup-ui"
+          if ($LASTEXITCODE -ne 0) { Get-ChildItem "$env:RUNNER_TEMP\cdsa-cleanup-ui" -Recurse -Filter SelfTest-Result.txt | Get-Content; throw 'Safe Cleanup UI regression failed.' }
       - name: Release version consistency
         shell: powershell
         run: |

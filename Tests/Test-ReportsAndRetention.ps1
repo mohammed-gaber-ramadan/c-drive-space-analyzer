@@ -9,15 +9,17 @@ $root=Join-Path ([IO.Path]::GetFullPath($TestDirectory)) ([guid]::NewGuid().ToSt
 $history=Join-Path $root 'History';$reports=Join-Path $root 'Reports';[void][IO.Directory]::CreateDirectory($history);[void][IO.Directory]::CreateDirectory($reports)
 
 # --- Cleanup audit is valid JSONL and rotates ---
-$before=[pscustomobject]@{Path='C:\Fixture\Temp';Files=3;Bytes=3072};$after=[pscustomobject]@{Path='C:\Fixture\Temp';Files=0;Bytes=0};$result=[pscustomobject]@{RemovedBytes=3072;Failed=0}
-[void](Write-CleanupAudit $before $after 100 3172 $result -HistoryDirectory $history)
-[void](Write-CleanupAudit $before $after 3172 3172 $result -HistoryDirectory $history)
+# (Safe Cleanup audit writer: Modules\SafeCleanup.psm1, shared by the worker and both UIs.)
+Write-SafeCleanupAudit $history ([pscustomobject]@{Event='LocationFinished';RunId='r1';Seq=1;Path="C:\Fixture\Temp`nwith newline";DeletedBytes=[int64]3072})
+Write-SafeCleanupAudit $history ([pscustomobject]@{Event='LocationFinished';RunId='r1';Seq=2;Path='C:\Fixture\Other';DeletedBytes=[int64]3072})
 $audit=Join-Path $history 'Cleanup-Audit.jsonl';$lines=@([IO.File]::ReadAllLines($audit)|Where-Object{$_})
-Assert ($lines.Count -eq 2) 'Each cleanup audit record occupies exactly one line'
+Assert ($lines.Count -eq 2) 'Each cleanup audit record occupies exactly one line (even with a newline inside a value)'
 Assert ((@($lines|ForEach-Object{($_|ConvertFrom-Json).DeletedBytes}) -join ',') -eq '3072,3072') 'Every audit line parses as a JSON object'
-[IO.File]::WriteAllText($audit,('x'*(5MB+10)))
-[void](Write-CleanupAudit $before $after 1 1 $result -HistoryDirectory $history)
+Write-SafeCleanupAudit $history ([pscustomobject]@{Event='RunStarted';RunId='spans-rotation';Locations=@('C:\Fixture\Temp')})
+[IO.File]::AppendAllText($audit,('x'*(5MB+10)))
+Write-SafeCleanupAudit $history ([pscustomobject]@{Event='RunFinished';RunId='spans-rotation';Outcome='Completed'})
 Assert ([IO.File]::Exists((Join-Path $history 'Cleanup-Audit.previous.jsonl')) -and @([IO.File]::ReadAllLines($audit)).Count -eq 1) 'Audit log rotates at 5 MB keeping one previous file'
+Assert ((@(Read-SafeCleanupAudit $history|Where-Object RunId -eq 'spans-rotation'|ForEach-Object Event) -join ',') -eq 'RunStarted,RunFinished') 'A run that spans a rotation is still read as one complete run'
 
 # --- HTML report encodes hand-built sections ---
 $script:Drive=[pscustomobject]@{Size=[int64]100GB;FreeSpace=[int64]40GB};$script:AccessIssues=0;$script:Anomalies=@();$script:LargeFiles=@()

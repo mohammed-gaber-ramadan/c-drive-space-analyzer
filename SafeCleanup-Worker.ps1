@@ -1,0 +1,119 @@
+#requires -Version 5.1
+# Background Safe Cleanup worker. The UI never deletes files itself.
+#   -Mode Preview : read-only measurement of the requested locations (for the confirmation dialog).
+#   -Mode Clean   : validates every location again and cleans it, writing correlated audit records.
+# Stopping is cooperative: the worker checks for <OutputDirectory>\Stop.request (and whether the app that
+# started it is still running) before every file, and stops at that boundary. It is never force-terminated.
+param(
+    [Parameter(Mandatory)][ValidateSet('Preview','Clean')][string]$Mode,
+    [Parameter(Mandatory)][string]$RequestFile,
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$HistoryDirectory,
+    [int]$ParentProcessId=0,
+    [long]$ParentStartTicks=0,
+    # Test-only hooks (used by fixture tests; never set by the app):
+    [int]$TestHoldAfterFiles=-1,   # after N files, wait for a stop request or a missing parent (max 120 s)
+    [int]$TestFailAfterFiles=-1    # after N files, raise an injected failure
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+Import-Module (Join-Path $PSScriptRoot 'Modules\SafeCleanup.psm1') -Force
+if(-not $HistoryDirectory){$HistoryDirectory=Join-Path $PSScriptRoot 'History'}
+[void][IO.Directory]::CreateDirectory($OutputDirectory)
+$statusPath=Join-Path $OutputDirectory 'Status.json'
+$stopPath=Join-Path $OutputDirectory 'Stop.request'
+$script:lastStatus=[datetime]::MinValue;$script:lastParentCheck=[datetime]::MinValue;$script:parentGone=$false;$script:checks=0
+
+function Write-JsonAtomic([string]$Path,$Value){
+    $temp=$Path+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+    [IO.File]::WriteAllText($temp,(ConvertTo-Json -InputObject $Value -Depth 8),[Text.UTF8Encoding]::new($false))
+    # [NullString]::Value passes a real null; PowerShell would turn $null into "" (an illegal backup path).
+    if([IO.File]::Exists($Path)){[IO.File]::Replace($temp,$Path,[NullString]::Value)}else{[IO.File]::Move($temp,$Path)}
+}
+function Publish-Status([hashtable]$Values,[switch]$Force){
+    $now=[datetime]::UtcNow
+    if(-not $Force -and ($now-$script:lastStatus).TotalMilliseconds -lt 250){return}
+    $script:lastStatus=$now;$Values['Mode']=$Mode;$Values['Updated']=$now.ToString('o')
+    try{Write-JsonAtomic $statusPath ([pscustomobject]$Values)}catch{
+        # Status is advisory; never stop cleanup for it, but keep the first error for diagnosis.
+        $errorPath=Join-Path $OutputDirectory 'Status-Error.txt';if(-not [IO.File]::Exists($errorPath)){try{[IO.File]::WriteAllText($errorPath,$_.Exception.ToString())}catch{}}
+    }
+}
+function Test-ParentGone {
+    if($ParentProcessId -le 0){return $false}
+    if($script:parentGone){return $true}
+    if(([datetime]::UtcNow-$script:lastParentCheck).TotalMilliseconds -lt 500){return $false}
+    $script:lastParentCheck=[datetime]::UtcNow
+    try{$parent=[Diagnostics.Process]::GetProcessById($ParentProcessId);if($ParentStartTicks -gt 0 -and $parent.StartTime.Ticks -ne $ParentStartTicks){$script:parentGone=$true}}catch{$script:parentGone=$true}
+    return $script:parentGone
+}
+function Get-StopReason {
+    if([IO.File]::Exists($stopPath)){$text='';try{$text=([IO.File]::ReadAllText($stopPath)).Trim()}catch{};if($text){return $text};return 'Stop requested'}
+    if($script:parentGone){return 'The app that started this cleanup closed unexpectedly'}
+    return ''
+}
+$shouldStop={param($Kind)
+    if($Kind -ne 'file'){return ([IO.File]::Exists($stopPath) -or (Test-ParentGone))}
+    $script:checks++
+    if($TestFailAfterFiles -ge 0 -and $script:checks -eq $TestFailAfterFiles+1){throw 'Injected test failure (TestFailAfterFiles).'}
+    if($TestHoldAfterFiles -ge 0 -and $script:checks -eq $TestHoldAfterFiles+1){
+        Publish-Status @{Phase='Holding';Message="Test hold after $TestHoldAfterFiles file(s)"} -Force
+        $holdUntil=[datetime]::UtcNow.AddSeconds(120)
+        while([datetime]::UtcNow -lt $holdUntil -and -not [IO.File]::Exists($stopPath)){$script:lastParentCheck=[datetime]::MinValue;if(Test-ParentGone){break};Start-Sleep -Milliseconds 100}
+    }
+    return ([IO.File]::Exists($stopPath) -or (Test-ParentGone))
+}
+
+$mutex=New-Object Threading.Mutex($false,(Get-SafeCleanupMutexName $HistoryDirectory))
+$owned=$false
+try{
+    try{$owned=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
+    if(-not $owned){
+        Write-JsonAtomic (Join-Path $OutputDirectory 'Result.json') ([pscustomobject]@{Mode=$Mode;Outcome='Refused';Error='Another Safe Cleanup is already running. Wait for it to finish.'})
+        exit 2
+    }
+    $request=[IO.File]::ReadAllText($RequestFile)|ConvertFrom-Json
+    if($Mode -eq 'Preview'){
+        $paths=if($request.PSObject.Properties['Paths']){@($request.Paths|ForEach-Object{[string]$_})}else{@()}
+        $selection=Get-SafeCleanupTargets $paths
+        $measured=[Collections.Generic.List[object]]::new();$i=0
+        foreach($target in $selection.Targets){
+            $i++;Publish-Status @{Phase='Preview';Message="Measuring $i of $($selection.Targets.Count): $($target.Path)";Percent=[int](90*($i-1)/[math]::Max(1,$selection.Targets.Count))} -Force
+            $m=Measure-SafeCleanupLocation $target.Path {[IO.File]::Exists($stopPath) -or (Test-ParentGone)}
+            if($m.Stopped){break}
+            $measured.Add($m)
+        }
+        $stopped=([IO.File]::Exists($stopPath) -or $script:parentGone)
+        Write-JsonAtomic (Join-Path $OutputDirectory 'Preview.json') ([pscustomobject]@{Targets=$measured.ToArray();Rejected=$selection.Rejected;Stopped=$stopped})
+        Publish-Status @{Phase='Done';Message='Preview complete.';Percent=100} -Force
+        exit 0
+    }
+    # Clean
+    $targets=if($request.PSObject.Properties['Targets']){@($request.Targets)}else{@()}
+    [int64]$plannedFiles=0;foreach($t in $targets){if($t.PSObject.Properties['EstimatedFiles'] -and $null -ne $t.EstimatedFiles){$plannedFiles+=[int64]$t.EstimatedFiles}}
+    $script:doneBefore=0;$script:currentSeq=0;$script:totals=@{DeletedFiles=0;DeletedBytes=[int64]0;Failed=0}
+    $onProgress={param($state)
+        if($state.Phase -eq 'Listing'){
+            Publish-Status @{Phase='Listing';Message="Location $($state.Seq) of $($state.Count): listing files in $($state.Path) (nothing deleted yet in this location)";Location=$state.Path;Seq=$state.Seq;Count=$state.Count} -Force
+            return
+        }
+        $processed=$script:doneBefore+$state.Processed
+        $percent=if($plannedFiles -gt 0){[int][math]::Min(99,100*$processed/$plannedFiles)}else{-1}
+        Publish-Status @{Phase='Cleaning';Message="Location $($state.Seq) of $($state.Count): deleted $($state.DeletedFiles) file(s) so far in $($state.Path)";Percent=$percent;Location=$state.Path;Seq=$state.Seq;Count=$state.Count;Processed=$processed;Planned=$plannedFiles;LocationDeletedFiles=$state.DeletedFiles;LocationDeletedBytes=$state.DeletedBytes;LocationFailed=$state.Failed}
+        # Advance the overall count once per location, on its final progress call only.
+        if($state.Final){$script:doneBefore+=$state.Processed}
+    }
+    Publish-Status @{Phase='Cleaning';Message='Starting approved cleanup...';Percent=0} -Force
+    $runId=if($request.PSObject.Properties['RunId'] -and $request.RunId){[string]$request.RunId}else{[guid]::NewGuid().ToString('N')}
+    $runMode=if($request.PSObject.Properties['Mode'] -and $request.Mode){[string]$request.Mode}else{'Batch'}
+    $result=Invoke-SafeCleanupRun -Targets $targets -HistoryDirectory $HistoryDirectory -RunId $runId -Mode $runMode -ShouldStop $shouldStop -GetStopReason {Get-StopReason} -OnProgress $onProgress
+    Write-JsonAtomic (Join-Path $OutputDirectory 'Result.json') $result
+    Publish-Status @{Phase='Done';Message="Cleanup $($result.Outcome.ToLowerInvariant()).";Percent=$(if($result.Outcome -eq 'Completed'){100}else{-1})} -Force
+    if($result.Outcome -eq 'Failed'){exit 1}
+    exit 0
+}catch{
+    $detail=$_.Exception.ToString()+[Environment]::NewLine+$_.ScriptStackTrace
+    try{[IO.File]::WriteAllText((Join-Path $OutputDirectory 'Failure.txt'),$detail)}catch{}
+    try{Write-JsonAtomic (Join-Path $OutputDirectory 'Result.json') ([pscustomobject]@{Mode=$Mode;Outcome='Failed';Error=$_.Exception.Message})}catch{}
+    exit 1
+}finally{if($owned){$mutex.ReleaseMutex()};$mutex.Dispose()}

@@ -5,7 +5,10 @@ Windows PowerShell 5.1 and WPF; no downloaded runtime or third-party packages.
 | Component | Responsibility |
 |---|---|
 | Run C Drive Space Analyzer.cmd | One-click STA launcher |
-| C-Drive-Space-Analyzer-UI.ps1 | Existing dashboard, storage worker, results, multi-item cleanup |
+| C-Drive-Space-Analyzer-UI.ps1 | Existing dashboard, storage worker, results, shared operation lock (`Test-AnyOperationActive`) |
+| SafeCleanup-UI.ps1 | Safe Cleanup flow: preview, confirmation, background clean, cooperative stop, window-close handling, startup report of unreported runs |
+| SafeCleanup-Worker.ps1 | Background Safe Cleanup process (Preview/Clean), status JSON, stop request, parent-process check, run mutex |
+| Modules/SafeCleanup.psm1 | Action-time validation, normalization/de-duplication, handle-based deletion (`CdsaSafeDelete`: opened without following a final link, real location verified inside the root, deleted through the same handle), run mutex, correlated audit, interrupted-run summaries |
 | Activity-UI.ps1 | Pinned operation state/progress, elapsed/stale heartbeat, cancellation routing and completion feedback outside scrollable pages |
 | C-Drive-Space-Analyzer.ps1 | Storage analysis, large folders/files, history, HTML/TXT/CSV exports |
 | Modules/CleanupPolicy.psm1 | Exact current-user cleanup roots and reparse-ancestor checks |
@@ -22,7 +25,7 @@ Windows PowerShell 5.1 and WPF; no downloaded runtime or third-party packages.
 | Tests/*.ps1 | Disposable-fixture regression and worker integration tests |
 | Version.json | Release version used by About and storage snapshots |
 
-Storage analysis, Programs/Leftovers discovery and companion checks run in separate background processes with a shared operation lock. Read-only scans can be cancelled. Vendor uninstallers finish/cancel in their own UI; the application never kills them midway. Short-lived processes retain handles so exit codes remain accessible under PowerShell 5.1. Optional scheduled monitoring is separately bounded, read-only and never invokes mutation workers. See DAILY-STORAGE.md for its limits and lifecycle.
+Storage analysis, Programs/Leftovers discovery, companion checks and Safe Cleanup run in separate background processes with a shared operation lock. Read-only scans can be cancelled. Safe Cleanup is stopped cooperatively: the UI writes `Stop.request`, and the worker stops before its next file. The cleanup worker also stops if the app that started it disappears. It is never force-terminated. Runs are correlated in `History\Cleanup-Audit.jsonl` (`RunStarted`, `LocationStarted`, `LocationFinished`, `RunFinished`, and `RunInterrupted`/`RunReported` from the UI). Runs without a finish record are reported once at the next start and never resumed. Vendor uninstallers finish/cancel in their own UI; the application never kills them midway. Short-lived processes retain handles so exit codes remain accessible under PowerShell 5.1. Optional scheduled monitoring is separately bounded, read-only and never invokes mutation workers. See DAILY-STORAGE.md for its limits and lifecycle.
 
 Desktop inventory reads HKLM/HKCU uninstall registrations in 32/64-bit views; Store inventory reads current-user package registrations when available. No Win32_Product, registry editing, service removal, startup-task removal or silent uninstall is used. Incomplete inventory scopes are reported and are not used to infer new uninstall events.
 

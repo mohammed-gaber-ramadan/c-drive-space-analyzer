@@ -40,11 +40,13 @@ Read before changing behaviour: `ARCHITECTURE.md`, `SAFETY-MODEL.md`, `CONTRIBUT
 | `Modules/ProgramMaintenance.psm1` | Registry/Appx inventory, uninstall plans, temp/shortcut candidates, recycling, path helpers |
 | `Modules/ProgramReview.psm1` | Recommendations, sorting, residue discovery, registry backup/remove/restore |
 | `Modules/StorageCompanion.psm1` | Bounded measurement, Today summary, quiet settings/state, scheduled-task lifecycle |
+| `SafeCleanup-UI.ps1` / `SafeCleanup-Worker.ps1` | Safe Cleanup controller (preview → confirm → background clean, cooperative stop, close/restart handling) and its worker process |
+| `Modules/SafeCleanup.psm1` | The only Safe Cleanup deletion path: validation, per-file revalidation, correlated audit, interrupted-run reports (used by the worker and both UIs) |
 | `Modules/HistoryRetention.psm1` | Prunes the app's own timestamped `Reports\*` folders and `History\Snapshot-*.json` (link-safe) |
 | `Build-Release.ps1` | Allow-list packager. Every root file must be classified as runtime or development, and the archive is verified after build. |
 | `Tests/*.ps1` | Script-based fixture/integration tests (not Pester) |
 
-**Process model:** the UI never scans on its own thread. It starts `powershell.exe -File <worker>` with `Start-Process -PassThru`, holds `.Handle` so the exit code survives under PS 5.1, and polls a `Status.json` / `Scan-Progress.json` file with a `DispatcherTimer`. One shared lock covers all operations (`Set-ScanningState`). Cancel means `Stop-Process` on the worker, which is allowed for read-only work only.
+**Process model:** the UI never scans on its own thread. It starts `powershell.exe -File <worker>` with `Start-Process -PassThru`, holds `.Handle` so the exit code survives under PS 5.1, and polls a `Status.json` / `Scan-Progress.json` file with a `DispatcherTimer`. One shared lock covers all operations (`Set-ScanningState`, `Test-AnyOperationActive`). Cancel means `Stop-Process` on the worker, which is allowed for read-only work only. Safe Cleanup is cooperative: write `Stop.request` and the worker stops before its next file. Never force-stop it, and never resume an interrupted run.
 
 ## Build, run, test
 
@@ -68,6 +70,8 @@ $T="$env:TEMP\cdsa-tests"
 .\Tests\Test-CompanionWorker.ps1  -TestDirectory "$T\cw"
 .\Tests\Test-ReportsAndRetention.ps1 -TestDirectory "$T\rr"
 .\Tests\Test-SafeCleanup.ps1      -TestDirectory "$T\sc"
+.\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$T\scw"   # also launches the app with -CleanupRestartSelfTest
+powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -CleanupSelfTest -SelfTestTarget "$T\ui"  # 20k-file UI run, stop/fail/crash/close; screenshots in the fixture
 .\Tests\Test-ReleaseConsistency.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -ProgressSelfTest
 
