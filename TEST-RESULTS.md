@@ -1,5 +1,42 @@
 # Validation - 1.5.1
 
+## Unreleased: 1.6.3 scan benchmark baseline (November 15, 2026)
+
+`Tests/Benchmark-Scan.ps1` (development-only, not packaged) ran the unchanged 1.5.1 scan engine (`main` at `4cb7efc`) the way the dashboard starts it, on Windows PowerShell 5.1 / Windows 11, 16 logical processors. Expected totals come from the generated fixture's manifest.
+
+**Reference fixture** (fingerprint `500A48D92322BD15`): 359 folders, 20,355 readable files, 265.3 MB, 128 expected findings, 1 unreadable folder, 2 junctions, and folders exactly at and one byte below the 1 MB threshold. Depth 3, threshold 1 MB, large-file pass off (as in scoped dashboard scans).
+
+| Median of 3 runs | Value |
+|---|---|
+| Duration | 10.34 s (runs: 9.75, 10.34, 10.83) |
+| Time to first progress update | 1.38 s |
+| Longest time without new progress | 2.46 s (the dashboard warns after 90 s) |
+| Peak working set / peak private memory | 163.6 MB / 135.6 MB |
+| CPU time | 10.64 s |
+| Cancellation (Stop-Process to exit) at 25%, 50%, 75% | 29.0, 22.2, 19.6 ms; no snapshot left behind |
+
+- **Verification:** 44 checks passed, 0 failed. Every finding's path and byte total matched the manifest exactly. No link was followed, the unreadable folder was reported, the fixture was unchanged afterwards, and the engine wrote nothing into the (fake) profile beyond what `powershell.exe` creates at startup.
+- **Known deviation (for 1.6.4):** 1 unreadable folder is reported as 3 access issues, because each overlapping measurement that crosses it counts it again.
+- **Observations:** the drill-down re-reads every file under a drilled folder once per level. From code reading, the large-file pass walks all of `C:\` even when a scan is scoped to `-TargetPaths`.
+- **Mutation checks (all three caught, on scratch copies):**
+  - following junctions in `Get-FolderStats`: totals wrong by about 10 MB
+  - keeping 10 instead of 12 children per level: 8 expected findings missing
+  - `>=` changed to `>` at the threshold: the exactly-1 MB folder went missing
+- **Quick fixture** (CI profile; 149 folders, 3,145 files): about 3.5 s per run, 16 checks per run passed.
+- Timings depend on the machine, disk cache and background load. Compare runs only on the same PC with the same fixture fingerprint; `-BaselineFile` marks other comparisons as not comparable. Run-to-run spread on this PC was up to about 10%.
+
+**Real drive, read-only, numbers only** (one run with the dashboard defaults: depth 3, 100 MB, large-file pass on). These numbers are *not* independently verified, because a real drive has no manifest. The scratch reports and snapshot were deleted afterwards.
+
+| Measure | Value |
+|---|---|
+| Duration | 981.5 s (about 16.4 min) |
+| Time by phase | top-level areas 5.2 min, known locations 3.7 min, drill-down 3.5 min, large-file pass 3.9 min |
+| Longest time without new progress | 145.7 s, while measuring `C:\Users` (longer than the dashboard's 90 s "no recent progress" warning) |
+| Peak working set / peak private memory | 137.3 MB / 111.9 MB |
+| CPU time | 933 s |
+| Findings / access issues reported | 133 / 132 |
+
+The fresh-context review ran while this measurement was in progress, so the real-drive duration may be slightly high.
 ## Unreleased: 1.6.2 Background Safe Cleanup (November 15, 2026)
 
 These checks ran on Windows PowerShell 5.1 / Windows 11. The Windows session was locked during the run, so the cleanup self-tests start when the window has loaded rather than on first paint, and screenshots are rendered off-screen.

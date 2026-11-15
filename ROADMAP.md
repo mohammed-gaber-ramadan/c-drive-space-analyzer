@@ -12,8 +12,8 @@ The plan for turning C Drive Space Analyzer into a professional public Windows a
 ## Where we are (verified 2026-11-15)
 
 Verified facts, checked directly:
-- `main` is at `dc4c5b8`: 1.5.1 plus the merged P0 fixes (PR #1).
-- CI runs on `windows-latest`: parse check, six fixture test scripts, release consistency, the progress UI self-test and the package build. All passed on PR #1.
+- `main` is at `4cb7efc`: 1.5.1 plus the merged P0 fixes (PR #1), this roadmap (PR #2), the Safe Cleanup characterization tests (1.6.1, PR #3) and Background Safe Cleanup (1.6.2, PR #4). The published version is still 1.5.1.
+- CI runs on `windows-latest`: parse check, the fixture test scripts, release consistency, the progress and cleanup UI self-tests and the package build. All passed on PR #4.
 - GitHub:
   - The repository is **private**, owned by the personal account `mohammed-gaber-ramadan` on **GitHub Free**.
   - The plan page lists protected branches, required status checks and required reviewers as *not included*.
@@ -32,8 +32,14 @@ Verified facts, checked directly:
   - For *virtualized* packaged apps, **all HKCU registry writes are copied to a private per-app location.**
   - This conflicts with registry-residue removal and restore, which must change the real registry.
 
+- Scan engine baseline (1.6.3 benchmark, this development PC):
+  - reference fixture (20,355 files): median 10.3 s, peak working set about 164 MB, and a cancelled scan stops in about 20–30 ms
+  - one read-only real-drive scan: about 16 min, with up to 146 s without a progress update, which is longer than the dashboard's 90 s warning
+  - drill-down re-reads nested folders once per level
+  - See `TEST-RESULTS.md`.
+
 Assumptions not yet verified:
-- How fast the scan engine is. There is no benchmark yet; "several times faster" comes from reading the code.
+- How much faster a single-pass engine will be. "Several times faster" comes from reading the code; 1.6.4 measures it against the 1.6.3 baseline.
 - Whether a full-trust MSIX configuration can avoid HKCU/AppData virtualization for this app. Checked in the packaging investigation.
 - The owner's eligibility for each signing option, which depends on country and identity verification.
 
@@ -116,7 +122,8 @@ These extend `SAFETY-MODEL.md`. They apply to all work below.
    - Differences from current behaviour are recorded as known deviations.
    - A safety-critical difference fails the test.
    - *No production behaviour change.*
-2. **Background Safe Cleanup.** *(Implemented on branch `feature/1.6.2-background-safe-cleanup`; awaiting owner acceptance.)* Run the existing handlers in a worker process, following the `Maintenance-Worker -RecycleRequest` pattern:
+   - *Done: PR #3.*
+2. **Background Safe Cleanup.** *(Done: PR #4, merged 2026-11-15 as `4cb7efc` after owner acceptance.)* Run the existing handlers in a worker process, following the `Maintenance-Worker -RecycleRequest` pattern:
    - The confirmation dialog stays.
    - The worker re-checks every path at action time (allow-list, reparse ancestors).
    - The audit is written before and after.
@@ -132,10 +139,12 @@ These extend `SAFETY-MODEL.md`. They apply to all work below.
      - folders that can't be listed are skipped silently → report them as failures
      - deletion uses the raw path string rather than the validated, normalized one → act on the normalized path
      - the same folder selected twice is kept twice → de-duplicate it
-3. **Scan benchmark harness (dev-only).**
+3. **Scan benchmark harness (dev-only).** *(Implemented on branch `feature/1.6.3-scan-benchmark` as `Tests/Benchmark-Scan.ps1`; awaiting owner acceptance.)*
    - **Input:** a generated disposable fixture tree. Optionally, a read-only run on the owner's real profile, recording numbers only.
    - **Measures:** duration, peak memory, UI-responsiveness proxy, cancel latency, and totals/coverage per root.
    - Establishes the baseline.
+   - **Responsiveness proxy:** the dashboard never scans on its own thread, so the user-visible measure is *progress freshness*: the longest time the dashboard shows no new progress (startup and tail included).
+   - **Baseline findings for 1.6.4:** a real-drive scan can go 146 s without a progress update (target: well under the dashboard's 90 s warning); access issues are counted once per overlapping measurement (1 unreadable folder is reported as 3), and the large-file pass walks all of `C:\` even for a scoped scan.
 4. **Single-pass scan engine.** One traversal fills a scan-scoped path→size cache, and findings are derived from it.
    - It must produce **the same totals and coverage** as the baseline on the fixture tree, with no parent/child double counting.
    - Cancellation latency must not get worse.
@@ -161,6 +170,16 @@ These extend `SAFETY-MODEL.md`. They apply to all work below.
 - All increments merged with recorded owner acceptance.
 - CI green.
 - The extracted ZIP runs `-SelfTest`, `-ProgressSelfTest` and the cleanup fixture.
+- The carried-forward UI checks below have been run, or stay explicitly open for the public beta gate.
+
+**Carried-forward UI checks (open; must pass before public release).** These local WPF self-tests wait for the window's first paint, so they could not run while the Windows session was locked during 1.6.2. CI runs only `-ProgressSelfTest`. Run each from the repository *and* from an extracted release ZIP on an unlocked session, and record the result in `TEST-RESULTS.md`:
+- `-ProgressSelfTest`
+- `-SelfTest -SelfTestTarget <fixture of at least 1 MB>`
+- `-MaintenanceSelfTest`
+- `-MaintenanceCancelSelfTest`
+- `-CompanionSelfTest -SelfTestTarget <fixture of at least 1 MB>`
+
+Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it needs symlink rights), and real OneDrive/antivirus behaviour during cleanup is unverified.
 - RELEASE-NOTES and TEST-RESULTS updated with the checks that actually ran.
 
 **You will learn.**
@@ -282,6 +301,7 @@ These extend `SAFETY-MODEL.md`. They apply to all work below.
 - A migration test preserves settings, history, Keep decisions and registry backups.
 - Diagnostics redaction is tested.
 - Every safety workflow runs from the installed build.
+- The carried-forward UI checks from 1.6 (`-ProgressSelfTest`, `-SelfTest`, `-MaintenanceSelfTest`, `-MaintenanceCancelSelfTest`, `-CompanionSelfTest`) pass from the installed build; none may remain open.
 
 **Exit.** Beta issues triaged, no open safety bugs, and the owner accepts the beta evidence.
 **You will learn.**

@@ -37,6 +37,11 @@ jobs:
         run: |
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -CleanupSelfTest -SelfTestTarget "$env:RUNNER_TEMP\cdsa-cleanup-ui"
           if ($LASTEXITCODE -ne 0) { Get-ChildItem "$env:RUNNER_TEMP\cdsa-cleanup-ui" -Recurse -Filter SelfTest-Result.txt | Get-Content; throw 'Safe Cleanup UI regression failed.' }
+      - name: Scan benchmark (Quick fixture; verifies totals, informational timings)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\Tests\Benchmark-Scan.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-benchmark" -FixtureProfile Quick -Iterations 2 -CancelTrials 2
       - name: Release version consistency
         shell: powershell
         run: |
