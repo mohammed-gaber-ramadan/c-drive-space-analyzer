@@ -75,6 +75,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Ana
 .\Tests\Test-ReleaseConsistency.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -ProgressSelfTest
 
+# Scan benchmark (dev-only, read-only; verifies totals against a generated manifest). Quick runs in CI.
+.\Tests\Benchmark-Scan.ps1 -TestDirectory "$T\bench"                       # Reference fixture, 3 runs, 3 cancels
+.\Tests\Benchmark-Scan.ps1 -TestDirectory "$T\bench" -BaselineFile <earlier Benchmark-Results.json>  # before/after table
+
 # Release package -> dist\C-Drive-Space-Analyzer-v<version>.zip
 .\Build-Release.ps1 -StagingDirectory "$env:TEMP\cdsa-stage" -PackageDirectory "$env:TEMP\cdsa-dist"
 ```
@@ -83,7 +87,7 @@ Local-only, pre-release checks (these touch Recycle Bin, test registry keys or T
 
 Note: `-ProgressSelfTest` writes preview images under the repo's `Reports\` folder. That folder is gitignored.
 
-CI (`.github/workflows/ci.yml`, `windows-latest`) runs the parse check, the six fixture test scripts, the release-consistency check, `-ProgressSelfTest` and the build.
+CI (`.github/workflows/ci.yml`, `windows-latest`) runs the parse check, the fixture test scripts, the release-consistency check, `-CleanupSelfTest`, `-ProgressSelfTest`, the Quick scan benchmark and the build.
 
 When adding a root-level file, classify it in `Build-Release.ps1` (`$runtimeFiles` or `$developmentFiles`), or the build fails. When bumping the version, `Test-ReleaseConsistency.ps1` requires `Version.json`, both settings files, the `RELEASE-NOTES.md` top heading, versioned `# ` doc headings and README `Version x.y.z` mentions to agree.
 

@@ -26,6 +26,12 @@
 - **Legacy UI:** the legacy WinForms clean action uses the same shared run.
 - **New tests:** `Tests/Test-SafeCleanupWorker.ps1` and the `-CleanupSelfTest`/`-CleanupRestartSelfTest` UI self-tests. `Tests/Test-SafeCleanup.ps1` now asserts the corrected behaviour.
 
+### Development: scan benchmark harness (roadmap 1.6.3)
+- **Not part of the app:** `Tests/Benchmark-Scan.ps1` is a development-only tool and is not packaged. Production scan behaviour is unchanged.
+- **What it measures:** it runs the real scan process the way the dashboard does, against a generated disposable folder tree. It records duration, startup time, peak memory, CPU time, progress freshness (the longest time with no new progress) and how quickly a cancelled scan stops.
+- **Independent verification:** every finding and byte total is checked against the tree's own manifest. It also checks that links are never followed, unreadable folders are reported, and the tree is unchanged afterwards.
+- **Baseline:** this establishes the numbers that the single-pass engine (1.6.4) must match for totals and beat for speed. See `TEST-RESULTS.md`.
+
 ### Earlier unreleased fixes
 
 - Fixed `History\Cleanup-Audit.jsonl` so it holds one JSON object per line (previously multi-line records). It now rotates at 5 MB with one previous file.
