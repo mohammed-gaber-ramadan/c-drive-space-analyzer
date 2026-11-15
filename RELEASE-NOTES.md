@@ -16,6 +16,13 @@
   - duplicate selections are cleaned once
   - skipped links are counted separately from failures
 - **Run results:** a run that refused part of its request now reports "Partial", and the estimated total covers only accepted locations.
+- **Hardening from the separate review:**
+  - Files and emptied folders are deleted through a verified Windows handle. This closes a window between the safety check and the deletion, and stops an empty folder outside the root being removed through a swapped parent junction.
+  - A stop request is honoured while a large folder is still being listed.
+  - Run totals stay correct even if an audit record cannot be written.
+  - The legacy window takes the same one-at-a-time lock, and its results are not reported twice.
+  - Closing the window right as cleanup finishes no longer raises an error.
+  - Files removed by their own app are counted as vanished, not as link refusals.
 - **Legacy UI:** the legacy WinForms clean action uses the same shared run.
 - **New tests:** `Tests/Test-SafeCleanupWorker.ps1` and the `-CleanupSelfTest`/`-CleanupRestartSelfTest` UI self-tests. `Tests/Test-SafeCleanup.ps1` now asserts the corrected behaviour.
 

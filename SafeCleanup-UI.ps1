@@ -14,6 +14,9 @@ $script:cleanupCloseConfirm={param($Message) ([Windows.MessageBox]::Show($Messag
 $script:cleanupNotify={param($Message,$Title) [void][Windows.MessageBox]::Show($Message,$Title)}
 
 function Test-SafeCleanupWorkerActive {return [bool]($script:cleanupProcess -and -not $script:cleanupProcess.HasExited)}
+# True from the moment a review starts until its result is shown, including while the confirmation dialog is
+# open and no worker is running; part of the shared operation lock (Test-AnyOperationActive).
+$script:cleanupBusy=$false
 
 function Start-SafeCleanupWorker([string]$Phase,$Request){
     $script:cleanupOutput=Join-Path $script:cleanupFolder $Phase
@@ -36,6 +39,7 @@ function Start-SafeCleanupReview([object[]]$Items,[string]$Mode){
         $chosen=@($Items|Where-Object{$_});if($chosen.Count -eq 0){& $script:cleanupNotify 'Tick one or more cleanup-eligible items first.' 'Safe Cleanup';return}
         $script:cleanupMode=$Mode;$script:cleanupRequestedPaths=@($chosen|ForEach-Object{[string]$_.Path});$script:cleanupPreview=$null;$script:cleanupRunId=''
         $script:cleanupFolder=Join-Path $PSScriptRoot ('Reports\Cleanup-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+        $script:cleanupBusy=$true
         Set-ScanningState $true;(C 'CancelScan').IsEnabled=$false
         Start-Activity 'Cleanup' 'Preparing Safe Cleanup review' 'Measuring the selected locations (read-only)...' $true
         $footer.Text='Preparing Safe Cleanup review...'
@@ -53,7 +57,7 @@ function Request-SafeCleanupStop([string]$Reason='Stopped by user'){
 }
 
 function Complete-SafeCleanupUi([string]$Message,[string]$State='Complete',[switch]$ShowDialog,[string]$DialogTitle='Safe Cleanup'){
-    $cleanupTimer.Stop();$script:cleanupProcess=$null;$script:cleanupPhase=''
+    $cleanupTimer.Stop();$script:cleanupProcess=$null;$script:cleanupPhase='';$script:cleanupBusy=$false
     Set-ScanningState $false
     Complete-Activity $Message $State
     $footer.Text=$Message
@@ -100,7 +104,7 @@ function Complete-SafeCleanupPreview {
 function Get-SafeCleanupOutcomeText($Result){
     $deleted="$($Result.DeletedFiles) file(s) deleted ($(Format-Size ([int64]$Result.DeletedBytes)))"
     $estimate=if($null -ne $Result.EstimatedBytes){"Estimated before cleanup: $(Format-Size ([int64]$Result.EstimatedBytes))."}else{'Estimate unavailable.'}
-    $free=if($null -ne $Result.FreeSpaceChange){"Measured C: free-space change: $(Format-Size ([int64]$Result.FreeSpaceChange)) (other activity on this PC can affect it)."}else{'Free-space change unknown.'}
+    $free=if($null -ne $Result.FreeSpaceChange){"Measured free-space change on the drive: $(Format-Size ([int64]$Result.FreeSpaceChange)) (other activity on this PC can affect it)."}else{'Free-space change unknown.'}
     [int]$inaccessible=0;[int]$links=0;foreach($l in @($Result.Locations)){$inaccessible+=[int]$l.InaccessibleFolders;$links+=[int]$l.SkippedLinks}
     $issues="$($Result.FailedFiles) file(s) could not be removed; $inaccessible folder(s) could not be read; $links link(s) skipped."
     switch($Result.Outcome){
@@ -115,7 +119,7 @@ function Update-SafeCleanupRows($Result){
     foreach($location in @($Result.Locations)){
         foreach($row in @($script:safeRows)){
             $rowPath=[string]$row.Path;try{$rowPath=[IO.Path]::GetFullPath($rowPath).TrimEnd('\')}catch{}
-            if($rowPath.Equals(([string]$location.Path).TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)){$row.Size=Format-Size ([int64]$location.RemainingBytes);$row.Selected=$false}
+            if($rowPath.Equals(([string]$location.Path).TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)){$row.Size=$(if($null -eq $location.RemainingBytes){'Not re-measured (stopped)'}else{Format-Size ([int64]$location.RemainingBytes)});$row.Selected=$false}
         }
     }
     foreach($row in @($script:safeRows)){$row.Selected=$false}
@@ -126,6 +130,8 @@ function Complete-SafeCleanupClean {
     $resultPath=Join-Path $script:cleanupOutput 'Result.json';$result=$null
     if([IO.File]::Exists($resultPath)){try{$result=[IO.File]::ReadAllText($resultPath)|ConvertFrom-Json}catch{}}
     if($result -and $result.PSObject.Properties['Outcome'] -and $result.Outcome -eq 'Refused'){Complete-SafeCleanupUi "Safe Cleanup did not start: $($result.Error) Nothing was deleted." 'Failed' -ShowDialog;return}
+    # The worker may assign a fresh RunId (it never reuses one already in the audit); its result is authoritative.
+    if($result -and $result.PSObject.Properties['RunId'] -and $result.RunId){$script:cleanupRunId=[string]$result.RunId}
     $summary=@(Get-SafeCleanupRunSummaries $script:cleanupHistory|Where-Object RunId -eq $script:cleanupRunId)|Select-Object -First 1
     if($result -and $result.PSObject.Properties['RunId']){
         Update-SafeCleanupRows $result;Update-DriveCards
@@ -185,10 +191,13 @@ $window.Add_Closing({param($sender,$e)
         Request-SafeCleanupStop 'Window closing'
         [void]$script:cleanupProcess.WaitForExit(15000);$cleanupTimer.Stop();return
     }
+    $process=$script:cleanupProcess
     if(-not (& $script:cleanupCloseConfirm 'Safe Cleanup is still running. Stop it after the current file and close the app? Files already deleted stay deleted; nothing else will be touched, and the result will be shown the next time you start the app.')){$e.Cancel=$true;return}
+    # The dialog keeps the message loop running, so the worker may have finished (and been processed) meanwhile.
+    if($process.HasExited -or -not(Test-SafeCleanupWorkerActive)){$cleanupTimer.Stop();return}
     $script:cleanupClosing=$true
     Request-SafeCleanupStop 'Window closing'
-    if(-not $script:cleanupProcess.WaitForExit(60000)){
+    if(-not $process.WaitForExit(60000)){
         $e.Cancel=$true;$script:cleanupClosing=$false
         & $script:cleanupNotify 'Safe Cleanup is still finishing the current file. Try closing again in a moment.' 'Safe Cleanup';return
     }

@@ -211,6 +211,28 @@ try{
     if($outsideAfter -ne $outsideBefore){Compare-Object ($outsideBefore -split "`n") ($outsideAfter -split "`n")|ForEach-Object{Write-Output "DIFF $($_.SideIndicator) $($_.InputObject)"}}
     Assert ($outsideAfter -eq $outsideBefore) 'SAFETY: nothing outside the cleaned roots changed'
 
+    # 4d. Review finding S1: a parent folder swapped for a junction before empty-folder removal.
+    # Temp-like root with one file and an empty a\b; after listing, 'a' becomes a junction to OutsideA (which has an empty b).
+    $canva=Join-Path $roaming 'Canva\Cache';New-FixtureFile (Join-Path $canva 'x.tmp') 100;[void][IO.Directory]::CreateDirectory((Join-Path $canva 'a\b'))
+    $outsideA=Join-Path $root 'OutsideA';[void][IO.Directory]::CreateDirectory((Join-Path $outsideA 'b'))
+    $script:parentSwapDone=$false
+    $swapParent={param($Kind) if($Kind -eq 'file' -and -not $script:parentSwapDone){$script:parentSwapDone=$true;[IO.Directory]::Move((Join-Path $canva 'a'),(Join-Path $canva 'a-moved'));[void](New-Item -ItemType Junction -Path (Join-Path $canva 'a') -Value $outsideA)};$false}
+    $parentResult=Invoke-SafeCleanupLocation -Path $canva -ShouldStop $swapParent
+    Assert ($script:parentSwapDone -and [IO.Directory]::Exists((Join-Path $outsideA 'b'))) 'SAFETY: an empty folder outside the root, reached through a swapped parent, is not removed'
+    Assert ([IO.Directory]::Exists((Join-Path $canva 'a')) -and $parentResult.DeletedFiles -eq 1) 'The swapped-in junction is left in place and the real file is still cleaned'
+
+    # 4e. Review finding C2: an app removes its own subfolder mid-run. Those files vanished; they are not link refusals.
+    $gpu=Join-Path $roaming 'Canva\GPUCache';New-FixtureFile (Join-Path $gpu 'keep.tmp') 100;New-FixtureFile (Join-Path $gpu 'z\f1.tmp') 100;New-FixtureFile (Join-Path $gpu 'z\f2.tmp') 100
+    $script:vanishDone=$false
+    $appRemovesFolder={param($Kind) if($Kind -eq 'file' -and -not $script:vanishDone){$script:vanishDone=$true;[IO.Directory]::Delete((Join-Path $gpu 'z'),$true)};$false}
+    $vanishResult=Invoke-SafeCleanupLocation -Path $gpu -ShouldStop $appRemovesFolder
+    Assert ($vanishResult.VanishedFiles -eq 2 -and $vanishResult.Failed -eq 0 -and $vanishResult.DeletedFiles -eq 1 -and $vanishResult.Outcome -eq 'Completed') 'Files whose folder was removed by its app are counted as vanished, not as link refusals'
+
+    # 4f. Review finding C5: a stop request while a location is still being listed ends it before any deletion.
+    $asana=Join-Path $roaming 'Asana\Cache';for($i=0;$i -lt 5;$i++){New-FixtureFile (Join-Path $asana "d$i\f.tmp") 100}
+    $listingStop=Invoke-SafeCleanupLocation -Path $asana -ShouldStop {param($Kind) $Kind -eq 'listing'}
+    Assert ($listingStop.Outcome -eq 'Cancelled' -and $listingStop.StoppedWhileListing -and $listingStop.DeletedFiles -eq 0 -and (Get-ChildItem -LiteralPath $asana -Recurse -File).Count -eq 5) 'A stop during listing cancels the location with nothing deleted'
+
     # === 5. Selection validation and de-duplication (shared module used by the worker) ===
     $selection=Get-SafeCleanupTargets @($userFolders.Documents,$temp,(Join-Path $temp 'sub'),$npm)
     Assert (@($selection.Targets).Count -eq 2 -and @($selection.Targets|Where-Object{$_.Path -eq $temp}).Count -eq 1 -and @($selection.Targets|Where-Object{$_.Path -eq $npm}).Count -eq 1) 'Unapproved selections are dropped; approved roots kept once'
@@ -273,6 +295,29 @@ try{
     $failRun=Invoke-SafeCleanupRun -Targets @($failRoot) -HistoryDirectory $history -RunId 'run-fail' -ShouldStop $failAfterTwo
     $failLocation=@($failRun.Locations)[0]
     Assert ($failRun.Outcome -eq 'Failed' -and $failRun.Error -like '*Injected failure*' -and $failLocation.Outcome -eq 'Failed' -and $failLocation.DeletedFiles -eq 2 -and $failRun.DeletedFiles -eq 2) 'A failure records the 2 deletions that happened before it (no under-reporting)'
+    # Review finding C1: the audit file is locked (antivirus, indexer) exactly when the location's finish record is
+    # written. The run must still count the 4 deletions, and the restart report must not claim fewer.
+    $lockedRoot=Join-Path $roaming 'Televzr Light\Cache';for($i=0;$i -lt 4;$i++){New-FixtureFile (Join-Path $lockedRoot "l$i.bin") 250}
+    $lockHistory=Join-Path $root 'LockHistory';$script:freeCalls=0;$script:auditLock=$null
+    $lockOnFinish={param($p) $script:freeCalls++
+        if($script:freeCalls -eq 3){$script:auditLock=[IO.File]::Open((Join-Path $lockHistory 'Cleanup-Audit.jsonl'),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)}
+        if($script:freeCalls -eq 4 -and $script:auditLock){$script:auditLock.Dispose();$script:auditLock=$null}
+        return [int64]1000}
+    $lockedRun=Invoke-SafeCleanupRun -Targets @($lockedRoot) -HistoryDirectory $lockHistory -RunId 'locked-audit' -GetFreeSpace $lockOnFinish
+    if($script:auditLock){$script:auditLock.Dispose()}
+    $lockedFinish=@(Read-SafeCleanupAudit $lockHistory|Where-Object{$_.RunId -eq 'locked-audit' -and $_.Event -eq 'RunFinished'})[0]
+    Assert ($lockedRun.Outcome -eq 'Failed' -and $lockedFinish.DeletedFiles -eq 4 -and $lockedFinish.DeletedBytes -eq 1000) 'A failed finish-record write still leaves run totals of 4 deleted files (1000 bytes)'
+    $lockedSummary=@(Get-SafeCleanupRunSummaries $lockHistory|Where-Object RunId -eq 'locked-audit')[0]
+    $lockedReport=Get-SafeCleanupRunReport $lockedSummary
+    Assert ($lockedReport -like '*Known: 4 file(s) deleted*' -and $lockedReport -like "*Unknown: no detailed result was recorded for $lockedRoot*") 'The report uses the run totals and labels the location without a recorded result'
+    # Review finding C5 at run level: stop while listing gives a cancelled location with an unknown remaining size.
+    $listingRun=Invoke-SafeCleanupRun -Targets @($asana) -HistoryDirectory $history -RunId 'run-listing-stop' -ShouldStop {param($Kind) $Kind -eq 'listing'} -GetStopReason {'Test stop while listing'}
+    $listingLocation=@($listingRun.Locations)[0]
+    Assert ($listingRun.Outcome -eq 'Cancelled' -and $listingLocation.DeletedFiles -eq 0 -and $null -eq $listingLocation.RemainingBytes) 'A run stopped while listing deletes nothing and does not re-measure (remaining size unknown)'
+    # Review finding C3 (same thread is re-entrant; other callers are tested in Test-SafeCleanupWorker): a RunId that
+    # already exists in the audit is never reused, so a new run cannot be hidden behind an earlier report.
+    $reuse=Invoke-SafeCleanupRun -Targets @($asana) -HistoryDirectory $history -RunId 'run-order' -ShouldStop {param($Kind) $Kind -eq 'listing'}
+    Assert ($reuse.RunId -ne 'run-order') 'An existing RunId is replaced with a fresh one'
 
     # === 7. Audit format and interrupted-run reporting ===
     $lines=@([IO.File]::ReadAllLines((Join-Path $history 'Cleanup-Audit.jsonl'))|Where-Object{$_})

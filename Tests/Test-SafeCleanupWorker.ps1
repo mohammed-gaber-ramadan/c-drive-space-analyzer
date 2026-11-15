@@ -67,6 +67,9 @@ try{
     Assert (Test-SafeCleanupRunning $history) 'The run lock is visible while a worker runs'
     $b=Start-Worker 'Clean' (Write-Request 'exB' @{RunId='exB';Targets=@(@{Path=$temp;EstimatedFiles=180})}) $outB;$b.WaitForExit()
     Assert ($b.ExitCode -eq 2 -and (Read-Result $outB).Outcome -eq 'Refused' -and @(Get-RunEvents 'exB').Count -eq 0) 'A second cleanup is refused and writes no run'
+    # Review finding C3: callers that run the shared module directly (the legacy WinForms window) take the same lock.
+    $refused='';try{[void](Invoke-SafeCleanupRun -Targets @($temp) -HistoryDirectory $history -RunId 'in-process')}catch{$refused=$_.Exception.Message}
+    Assert ($refused -like '*already running*' -and @(Get-RunEvents 'in-process').Count -eq 0 -and (Get-FileCount $temp) -eq 180-10) 'A direct (legacy-path) run is refused while a worker runs, and writes nothing'
     [IO.File]::WriteAllText((Join-Path $outA 'Stop.request'),'Stopped by user');$a.WaitForExit()
     Assert ((Read-Result $outA).DeletedFiles -eq 10 -and (Get-FileCount $temp) -eq 170) 'Only the first worker deleted files (10)'
 
@@ -100,7 +103,14 @@ try{
     Assert ($unreportedBefore -ge 5) "Runs not shown to a user are pending a startup report ($unreportedBefore)"
 
     # 8. Restart: the real app reports these runs once, labels unknowns and never resumes deletion.
-    if($SkipRestartUi){Write-Output 'SKIPPED: restart UI check (-SkipRestartUi).'}else{
+    #    Then (review finding C4) the close-race mode: the worker finishes while the close dialog is open.
+    if($SkipRestartUi){Write-Output 'SKIPPED: restart and close-race UI checks (-SkipRestartUi).'}else{
+        $raceRoot=Join-Path $root 'CloseRace';[void][IO.Directory]::CreateDirectory($raceRoot)
+        $env:CDSA_CLEANUP_CLOSE_RACE='1'
+        try{$race=Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -File `"$(Join-Path $app 'C-Drive-Space-Analyzer-UI.ps1')`" -CleanupSelfTest -SelfTestTarget `"$raceRoot`"" -PassThru -WindowStyle Normal -RedirectStandardOutput (Join-Path $root 'race-ui.out') -RedirectStandardError (Join-Path $root 'race-ui.err');[void]$race.Handle}
+        finally{Remove-Item Env:CDSA_CLEANUP_CLOSE_RACE -ErrorAction SilentlyContinue}
+        $raceDone=$race.WaitForExit(180000);if(-not $raceDone){try{Stop-Process -Id $race.Id -Force}catch{}}
+        Assert ($raceDone -and $race.ExitCode -eq 0) "Close-race UI self-test passed (see $raceRoot)"
         $ui=Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -File `"$(Join-Path $app 'C-Drive-Space-Analyzer-UI.ps1')`" -CleanupRestartSelfTest -SelfTestTarget `"$root`"" -PassThru -WindowStyle Normal -RedirectStandardOutput (Join-Path $root 'restart-ui.out') -RedirectStandardError (Join-Path $root 'restart-ui.err')
         [void]$ui.Handle
         $finished=$ui.WaitForExit(180000)

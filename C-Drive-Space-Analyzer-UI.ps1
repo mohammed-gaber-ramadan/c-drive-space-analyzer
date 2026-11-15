@@ -64,7 +64,8 @@ $mainTabs=C 'MainTabs';$pageTitle=C 'PageTitle';$findingsGrid=C 'FindingsGrid';$
 $script:scanProcess=$null;$script:scanFolder=$null;$script:progressFile=$null;$script:errorFile=$null;$script:outputFile=$null;$script:scanStarted=$null;$script:lastProgressUpdate=$null;$script:maxProgress=0;$script:allRows=@();$script:safeRows=@();$script:reportFolder=$null
 $script:maintenanceControls=@{};$script:maintenanceProcess=$null;$script:companionControls=@{};$script:companionProcess=$null;$script:cleanupProcess=$null
 # One shared lock: no new operation starts while any background worker (scan, maintenance, companion, Safe Cleanup) runs.
-function Test-AnyOperationActive {foreach($process in @($script:scanProcess,$script:maintenanceProcess,$script:companionProcess,$script:cleanupProcess)){if($process -and -not $process.HasExited){return $true}};return $false}
+$script:cleanupBusy=$false
+function Test-AnyOperationActive {if($script:cleanupBusy){return $true};foreach($process in @($script:scanProcess,$script:maintenanceProcess,$script:companionProcess,$script:cleanupProcess)){if($process -and -not $process.HasExited){return $true}};return $false}
 . (Join-Path $PSScriptRoot 'Activity-UI.ps1')
 
 function Update-DriveCards {

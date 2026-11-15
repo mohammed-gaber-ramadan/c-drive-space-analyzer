@@ -93,11 +93,15 @@ try{
     [int64]$plannedFiles=0;foreach($t in $targets){if($t.PSObject.Properties['EstimatedFiles'] -and $null -ne $t.EstimatedFiles){$plannedFiles+=[int64]$t.EstimatedFiles}}
     $script:doneBefore=0;$script:currentSeq=0;$script:totals=@{DeletedFiles=0;DeletedBytes=[int64]0;Failed=0}
     $onProgress={param($state)
-        if($state.Seq -ne $script:currentSeq){$script:currentSeq=$state.Seq}
+        if($state.Phase -eq 'Listing'){
+            Publish-Status @{Phase='Listing';Message="Location $($state.Seq) of $($state.Count): listing files in $($state.Path) (nothing deleted yet in this location)";Location=$state.Path;Seq=$state.Seq;Count=$state.Count} -Force
+            return
+        }
         $processed=$script:doneBefore+$state.Processed
         $percent=if($plannedFiles -gt 0){[int][math]::Min(99,100*$processed/$plannedFiles)}else{-1}
         Publish-Status @{Phase='Cleaning';Message="Location $($state.Seq) of $($state.Count): deleted $($state.DeletedFiles) file(s) so far in $($state.Path)";Percent=$percent;Location=$state.Path;Seq=$state.Seq;Count=$state.Count;Processed=$processed;Planned=$plannedFiles;LocationDeletedFiles=$state.DeletedFiles;LocationDeletedBytes=$state.DeletedBytes;LocationFailed=$state.Failed}
-        if($state.Processed -eq $state.Planned){$script:doneBefore+=$state.Planned}
+        # Advance the overall count once per location, on its final progress call only.
+        if($state.Final){$script:doneBefore+=$state.Processed}
     }
     Publish-Status @{Phase='Cleaning';Message='Starting approved cleanup...';Percent=0} -Force
     $runId=if($request.PSObject.Properties['RunId'] -and $request.RunId){[string]$request.RunId}else{[guid]::NewGuid().ToString('N')}

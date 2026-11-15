@@ -373,7 +373,12 @@ function Start-UI {
         try{
             $status.Text='Cleaning selected safe location...';$form.Refresh()
             # Same validated run as the WPF worker: audit records before and after, per-location free space.
-            $run=Invoke-SafeCleanupRun -Targets @([pscustomobject]@{Path=$item.Path;EstimatedBytes=$before.Bytes;EstimatedFiles=$before.Files}) -HistoryDirectory (Join-Path $PSScriptRoot 'History') -Mode 'Legacy single location'
+            $historyDirectory=Join-Path $PSScriptRoot 'History'
+            # Takes the same one-at-a-time lock as the background worker (refuses if another cleanup is running).
+            $run=Invoke-SafeCleanupRun -Targets @([pscustomobject]@{Path=$item.Path;EstimatedBytes=$before.Bytes;EstimatedFiles=$before.Files}) -HistoryDirectory $historyDirectory -Mode 'Legacy single location'
+            # This window shows the result now, so the next WPF start must not report it again.
+            $runSummary=@(Get-SafeCleanupRunSummaries $historyDirectory|Where-Object RunId -eq $run.RunId)|Select-Object -First 1
+            if($runSummary){Complete-SafeCleanupRunReport $historyDirectory $runSummary 'Shown in the legacy window'}
             $location=@($run.Locations)|Select-Object -First 1
             if(-not $location){throw "Cleanup did not run: $(@($run.Rejected|ForEach-Object Reason) -join ' ')"}
             $after=Get-CleanupPreview $item.Path;$driveBefore=[int64]$location.FreeBefore;$driveAfter=[int64]$location.FreeAfter

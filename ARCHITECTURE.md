@@ -8,7 +8,7 @@ Windows PowerShell 5.1 and WPF; no downloaded runtime or third-party packages.
 | C-Drive-Space-Analyzer-UI.ps1 | Existing dashboard, storage worker, results, shared operation lock (`Test-AnyOperationActive`) |
 | SafeCleanup-UI.ps1 | Safe Cleanup flow: preview, confirmation, background clean, cooperative stop, window-close handling, startup report of unreported runs |
 | SafeCleanup-Worker.ps1 | Background Safe Cleanup process (Preview/Clean), status JSON, stop request, parent-process check, run mutex |
-| Modules/SafeCleanup.psm1 | Action-time validation, normalization/de-duplication, per-file revalidation, deletion, correlated audit, interrupted-run summaries |
+| Modules/SafeCleanup.psm1 | Action-time validation, normalization/de-duplication, handle-based deletion (`CdsaSafeDelete`: opened without following a final link, real location verified inside the root, deleted through the same handle), run mutex, correlated audit, interrupted-run summaries |
 | Activity-UI.ps1 | Pinned operation state/progress, elapsed/stale heartbeat, cancellation routing and completion feedback outside scrollable pages |
 | C-Drive-Space-Analyzer.ps1 | Storage analysis, large folders/files, history, HTML/TXT/CSV exports |
 | Modules/CleanupPolicy.psm1 | Exact current-user cleanup roots and reparse-ancestor checks |

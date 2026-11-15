@@ -9,6 +9,71 @@ Import-Module (Join-Path $PSScriptRoot 'CleanupPolicy.psm1')
 $script:RefusedNotApproved='This location is not an approved safe-cleanup handler.'
 $script:RefusedMissing='The selected folder no longer exists.'
 
+# Handle-based deletion (built-in Windows APIs only). The item is opened WITHOUT following a link in its last
+# path element, its real final location is read from the open handle and must lie inside the approved root,
+# and it is deleted through that same handle. Nothing can be swapped between the check and the deletion:
+# a junction placed in the path is detected because the final location then lies outside the root.
+if(-not ('CdsaSafeDelete' -as [type])){
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class CdsaSafeDelete {
+    const uint DELETE = 0x00010000, FILE_READ_ATTRIBUTES = 0x80, SHARE_ALL = 0x7, OPEN_EXISTING = 3;
+    const uint FLAG_OPEN_REPARSE_POINT = 0x00200000, FLAG_BACKUP_SEMANTICS = 0x02000000, ATTR_REPARSE = 0x400, ATTR_DIRECTORY = 0x10;
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetFinalPathNameByHandleW(SafeFileHandle h, StringBuilder buffer, uint size, uint flags);
+    // BY_HANDLE_FILE_INFORMATION: FILETIME members are 4-byte aligned, so Pack = 4 keeps every offset exact.
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct INFO { public uint Attributes; public long Created, Accessed, Written; public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle h, out INFO info);
+    [StructLayout(LayoutKind.Sequential)]
+    struct DISPOSITION { [MarshalAs(UnmanagedType.U1)] public bool DeleteFile; }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle h, int infoClass, ref DISPOSITION info, uint size);
+    static string Final(SafeFileHandle h) {
+        var sb = new StringBuilder(1024);
+        uint n = GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0);
+        if (n == 0 || n >= sb.Capacity) return null;
+        string p = sb.ToString();
+        if (p.StartsWith(@"\\?\UNC\")) return null;
+        if (p.StartsWith(@"\\?\")) p = p.Substring(4);
+        return p.TrimEnd('\\');
+    }
+    // Real final location of an existing folder (links followed), used once per approved root.
+    public static string FinalPath(string path) {
+        using (var h = CreateFileW(path, FILE_READ_ATTRIBUTES, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, FLAG_BACKUP_SEMANTICS, IntPtr.Zero)) {
+            if (h.IsInvalid) return null;
+            return Final(h);
+        }
+    }
+    // Result codes: 0 deleted, 1 not found, 2 the item itself is a link, 3 real location is outside the root,
+    // 4 Windows refused (see win32Error: locked, read-only, folder not empty, access denied), 5 wrong kind.
+    public static int TryDelete(string path, string rootFinal, bool directory, out long length, out int win32Error, out string finalPath) {
+        length = 0; win32Error = 0; finalPath = null;
+        uint flags = FLAG_OPEN_REPARSE_POINT | (directory ? FLAG_BACKUP_SEMANTICS : 0);
+        using (var h = CreateFileW(path, DELETE | FILE_READ_ATTRIBUTES, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, flags, IntPtr.Zero)) {
+            if (h.IsInvalid) { win32Error = Marshal.GetLastWin32Error(); return (win32Error == 2 || win32Error == 3) ? 1 : 4; }
+            INFO info;
+            if (!GetFileInformationByHandle(h, out info)) { win32Error = Marshal.GetLastWin32Error(); return 4; }
+            if ((info.Attributes & ATTR_REPARSE) != 0) return 2;
+            if (((info.Attributes & ATTR_DIRECTORY) != 0) != directory) return 5;
+            finalPath = Final(h);
+            if (finalPath == null || rootFinal == null || !finalPath.StartsWith(rootFinal.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) return 3;
+            length = ((long)info.SizeHigh << 32) | info.SizeLow;
+            var d = new DISPOSITION { DeleteFile = true };
+            if (!SetFileInformationByHandle(h, 4, ref d, (uint)Marshal.SizeOf(typeof(DISPOSITION)))) { win32Error = Marshal.GetLastWin32Error(); return 4; }
+            return 0;
+        }
+    }
+}
+'@
+}
+
 function Test-IsLink([IO.FileAttributes]$Attributes){return (($Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)}
 
 function Test-NoLinkInChain([string]$Path){
@@ -76,48 +141,64 @@ function Measure-SafeCleanupLocation([string]$Path,[scriptblock]$ShouldStop={$fa
     return [pscustomobject]@{Path=$target.Path;Requested=$Path;Approved=$true;Reason='';Bytes=$inventory.Bytes;Files=$inventory.FileCount;SkippedLinks=$inventory.SkippedLinks;InaccessibleFolders=$inventory.InaccessibleFolders;Stopped=$inventory.Stopped}
 }
 
+function Get-MissingItemCause([string]$Path,[string]$Root){
+    # A listed item that no longer exists either vanished (the owning app removed it) or sits behind a folder
+    # that was replaced by a link. Only a link actually found in the existing part of the path is called a link.
+    $parent=[IO.Path]::GetDirectoryName($Path)
+    while($parent -and -not [IO.Directory]::Exists($parent)){$parent=[IO.Path]::GetDirectoryName($parent)}
+    if($parent -and (Test-NoLinkInChain $parent)){return 'Vanished'}
+    return 'Link'
+}
+
 function Invoke-SafeCleanupLocation {
     # Deletes the contents of one approved root and keeps the root itself.
-    # Safe boundaries: $ShouldStop is checked before every file; returning $true stops before the next deletion.
-    # Every file is re-checked at deletion time: still inside the root, and no link anywhere in its path.
+    # Safe boundaries: $ShouldStop is checked while listing folders and before every file; returning $true stops
+    # before the next deletion. Every file and folder is deleted through a handle whose real final location is
+    # verified to be inside the root (CdsaSafeDelete), so links are never followed, removed or unlinked.
     [CmdletBinding()]param([Parameter(Mandatory)][string]$Path,[scriptblock]$ShouldStop={$false},[scriptblock]$OnProgress={param($state)},[int]$SampleLimit=20)
     $target=Resolve-SafeCleanupTarget $Path
     if(-not $target.Approved){throw $target.Reason}
     $root=$target.Path
-    # Listing is read-only and runs to completion; stop requests are honoured from the first deletion onward.
-    $inventory=Get-SafeCleanupInventory $root
-    [int64]$deletedBytes=0;$deletedFiles=0;$failed=0;$vanished=0;$processed=0;$stopped=$false
+    $rootFinal=[CdsaSafeDelete]::FinalPath($root)
+    if(-not $rootFinal){throw $script:RefusedMissing}
+    & $OnProgress ([pscustomobject]@{Phase='Listing';Final=$false;Path=$root;Processed=0;Planned=0;DeletedFiles=0;DeletedBytes=[int64]0;Failed=0})
+    $inventory=Get-SafeCleanupInventory $root $ShouldStop
+    [int64]$deletedBytes=0;$deletedFiles=0;$failed=0;$vanished=0;$processed=0;$stopped=[bool]$inventory.Stopped
     $failures=[Collections.Generic.List[string]]::new();$fatal=''
     $planned=$inventory.FileCount
+    $length=[int64]0;$win32=0;$finalPath=''
     # An unexpected error (for example from the stop check) ends the location but keeps the counts of what
     # was already deleted, so the audit never under-reports a partial deletion.
-    try{foreach($file in $inventory.Files){
+    if(-not $stopped){try{foreach($file in $inventory.Files){
         if(& $ShouldStop 'file'){$stopped=$true;break}
         $processed++
-        try{
-            $full=[IO.Path]::GetFullPath($file.Path)
-            if(-not(Test-PathInside $full $root)){throw 'Outside the approved location.'}
-            if(-not [IO.File]::Exists($full)){
-                # A folder in the path may have been replaced by a link after listing; that is a refusal, not a vanish.
-                if(-not(Test-NoLinkInChain ([IO.Path]::GetDirectoryName($full)))){throw 'A link appeared in the path after listing; not followed.'}
-                $vanished++;continue
+        $full=[IO.Path]::GetFullPath($file.Path)
+        $reason=''
+        if(-not(Test-PathInside $full $root)){$reason='Outside the approved location; not deleted.'}
+        else{
+            $code=[CdsaSafeDelete]::TryDelete($full,$rootFinal,$false,[ref]$length,[ref]$win32,[ref]$finalPath)
+            switch($code){
+                0{$deletedBytes+=$length;$deletedFiles++}
+                1{if((Get-MissingItemCause $full $root) -eq 'Vanished'){$vanished++}else{$reason='A folder in the path was replaced by a link after listing; not followed.'}}
+                2{$reason='The item became a link after listing; not followed.'}
+                3{$reason='Its real location is outside the approved folder (a link in the path); not followed.'}
+                5{$reason='The item changed type after listing; not deleted.'}
+                default{$reason="Windows refused the deletion: $((New-Object ComponentModel.Win32Exception $win32).Message)"}
             }
-            if(-not(Test-NoLinkInChain $full)){throw 'A link appeared in the path after listing; not followed.'}
-            $length=([IO.FileInfo]$full).Length
-            [IO.File]::Delete($full)
-            $deletedBytes+=$length;$deletedFiles++
-        }catch{$failed++;if($failures.Count -lt $SampleLimit){$failures.Add("$($file.Path) : $($_.Exception.Message)")}}
-        if(($processed % 200) -eq 0){& $OnProgress ([pscustomobject]@{Path=$root;Processed=$processed;Planned=$planned;DeletedFiles=$deletedFiles;DeletedBytes=$deletedBytes;Failed=$failed})}
-    }}catch{$fatal=$_.Exception.Message}
+        }
+        if($reason){$failed++;if($failures.Count -lt $SampleLimit){$failures.Add("$($file.Path) : $reason")}}
+        if(($processed % 200) -eq 0){& $OnProgress ([pscustomobject]@{Phase='Deleting';Final=$false;Path=$root;Processed=$processed;Planned=$planned;DeletedFiles=$deletedFiles;DeletedBytes=$deletedBytes;Failed=$failed})}
+    }}catch{$fatal=$_.Exception.Message}}
     if(-not $stopped -and -not $fatal){
-        # Remove folders emptied by this cleanup, deepest first. Never the root, never a link.
+        # Remove folders emptied by this cleanup, deepest first, through the same verified handle.
+        # Never the root (must be strictly inside), never a link, never a folder that still has content.
         foreach($dir in @($inventory.Directories|Sort-Object Length -Descending)){
-            try{if([IO.Directory]::Exists($dir) -and (Test-PathInside $dir $root) -and -not (Test-IsLink ([IO.File]::GetAttributes($dir))) -and -not [IO.Directory]::EnumerateFileSystemEntries($dir).GetEnumerator().MoveNext()){[IO.Directory]::Delete($dir,$false)}}catch{}
+            try{[void][CdsaSafeDelete]::TryDelete($dir,$rootFinal,$true,[ref]$length,[ref]$win32,[ref]$finalPath)}catch{}
         }
     }
-    & $OnProgress ([pscustomobject]@{Path=$root;Processed=$processed;Planned=$planned;DeletedFiles=$deletedFiles;DeletedBytes=$deletedBytes;Failed=$failed})
+    & $OnProgress ([pscustomobject]@{Phase='Done';Final=$true;Path=$root;Processed=$processed;Planned=$planned;DeletedFiles=$deletedFiles;DeletedBytes=$deletedBytes;Failed=$failed})
     $outcome=if($fatal){'Failed'}elseif($stopped){'Cancelled'}elseif($failed -gt 0 -or $inventory.InaccessibleFolders -gt 0){'Partial'}else{'Completed'}
-    return [pscustomobject]@{Path=$root;Outcome=$outcome;Error=$fatal;PlannedFiles=$planned;ProcessedFiles=$processed;DeletedFiles=$deletedFiles;DeletedBytes=$deletedBytes;RemovedBytes=$deletedBytes;Failed=$failed;FailureSamples=$failures.ToArray();SkippedLinks=$inventory.SkippedLinks;InaccessibleFolders=$inventory.InaccessibleFolders;InaccessibleSamples=$inventory.InaccessibleSamples;VanishedFiles=$vanished}
+    return [pscustomobject]@{Path=$root;Outcome=$outcome;Error=$fatal;PlannedFiles=$planned;ProcessedFiles=$processed;DeletedFiles=$deletedFiles;DeletedBytes=$deletedBytes;RemovedBytes=$deletedBytes;Failed=$failed;FailureSamples=$failures.ToArray();SkippedLinks=$inventory.SkippedLinks;InaccessibleFolders=$inventory.InaccessibleFolders;InaccessibleSamples=$inventory.InaccessibleSamples;VanishedFiles=$vanished;StoppedWhileListing=[bool]$inventory.Stopped}
 }
 
 # ---------------- Audit ----------------
@@ -171,8 +252,16 @@ function Invoke-SafeCleanupRun {
         [scriptblock]$OnProgress={param($state)},
         [scriptblock]$GetFreeSpace={param($p) Get-DefaultFreeSpace $p}
     )
-    $requested=@($Targets|ForEach-Object{if($_ -is [string]){[pscustomobject]@{Path=$_;EstimatedBytes=$null;EstimatedFiles=$null}}else{$_}})
-    $estimates=@{};foreach($t in $requested){$key=$t.Path;try{$key=Get-LocalPath $t.Path}catch{};$estimates[$key.ToLowerInvariant()]=$t}
+    $requested=@($Targets|Where-Object{$null -ne $_}|ForEach-Object{if($_ -is [string]){[pscustomobject]@{Path=$_;EstimatedBytes=$null;EstimatedFiles=$null}}else{$_}}|Where-Object{$_.PSObject.Properties['Path'] -and -not [string]::IsNullOrWhiteSpace([string]$_.Path)})
+    # One cleanup at a time per history folder, for every caller (worker, WPF UI, legacy UI). The mutex is
+    # re-entrant, so the worker, which already holds it on the same thread, passes straight through.
+    $mutex=New-Object Threading.Mutex($false,(Get-SafeCleanupMutexName $HistoryDirectory));$ownsMutex=$false
+    try{$ownsMutex=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$ownsMutex=$true}
+    if(-not $ownsMutex){$mutex.Dispose();throw 'Another Safe Cleanup is already running. Wait for it to finish.'}
+    try{
+    # A RunId that already exists in the audit would hide this run from reports; use a fresh one instead.
+    if(Test-SafeCleanupRunIdUsed $HistoryDirectory $RunId){$RunId=[guid]::NewGuid().ToString('N')}
+    $estimates=@{};foreach($t in $requested){$key=[string]$t.Path;try{$key=Get-LocalPath $t.Path}catch{};$estimates[$key.ToLowerInvariant()]=$t}
     $selection=Get-SafeCleanupTargets @($requested|ForEach-Object{[string]$_.Path})
     $locations=[Collections.Generic.List[object]]::new()
     $runOutcome='Completed';$stopReason='';$errorText=''
@@ -190,10 +279,11 @@ function Invoke-SafeCleanupRun {
             Write-SafeCleanupAudit $HistoryDirectory ([pscustomobject]@{Event='LocationStarted';RunId=$RunId;Seq=$seq;Path=$target.Path;EstimatedBytes=$estimatedBytes;EstimatedFiles=$estimatedFiles;FreeBefore=$freeBefore})
             $location=$null;$locationError=''
             $index=$seq;$count=$selection.Targets.Count
-            $progress={param($state) & $OnProgress ([pscustomobject]@{Seq=$index;Count=$count;Path=$state.Path;Processed=$state.Processed;Planned=$state.Planned;DeletedFiles=$state.DeletedFiles;DeletedBytes=$state.DeletedBytes;Failed=$state.Failed})}.GetNewClosure()
+            $progress={param($state) & $OnProgress ([pscustomobject]@{Seq=$index;Count=$count;Phase=$state.Phase;Final=$state.Final;Path=$state.Path;Processed=$state.Processed;Planned=$state.Planned;DeletedFiles=$state.DeletedFiles;DeletedBytes=$state.DeletedBytes;Failed=$state.Failed})}.GetNewClosure()
             try{$location=Invoke-SafeCleanupLocation -Path $target.Path -ShouldStop $ShouldStop -OnProgress $progress;if($location.Error){$locationError=$location.Error}}
             catch{$locationError=$_.Exception.Message}
-            $after=Measure-SafeCleanupLocation $target.Path
+            # After a stop, do not re-list the whole folder (that could take long); the remaining size is unknown.
+            $after=if($location -and $location.Outcome -eq 'Cancelled'){[pscustomobject]@{Bytes=$null;Files=$null}}else{Measure-SafeCleanupLocation $target.Path}
             $freeAfter=& $GetFreeSpace $target.Path
             $record=[pscustomobject]@{Event='LocationFinished';RunId=$RunId;Seq=$seq;Path=$target.Path
                 Outcome=$(if($location){$location.Outcome}elseif($locationError -in @($script:RefusedNotApproved,$script:RefusedMissing)){'Refused'}else{'Failed'})
@@ -203,8 +293,10 @@ function Invoke-SafeCleanupRun {
                 SkippedLinks=$(if($location){$location.SkippedLinks}else{0});InaccessibleFolders=$(if($location){$location.InaccessibleFolders}else{0})
                 VanishedFiles=$(if($location){$location.VanishedFiles}else{0});RemainingBytes=$after.Bytes;RemainingFiles=$after.Files
                 FreeBefore=$freeBefore;FreeAfter=$freeAfter;FreeSpaceChange=$(if($null -ne $freeBefore -and $null -ne $freeAfter){[int64]$freeAfter-[int64]$freeBefore}else{$null});Error=$locationError}
-            Write-SafeCleanupAudit $HistoryDirectory $record
+            # Count the location before writing its record: if the audit write fails, the run totals still
+            # include what was deleted (never under-reported).
             $locations.Add($record)
+            Write-SafeCleanupAudit $HistoryDirectory $record
             if($record.Outcome -eq 'Failed'){throw "Cleanup of $($target.Path) failed: $locationError"}
             if($record.Outcome -eq 'Cancelled'){$runOutcome='Cancelled';$stopReason=[string](& $GetStopReason);break}
             if($record.Outcome -in @('Partial','Refused') -and $runOutcome -eq 'Completed'){$runOutcome='Partial'}
@@ -226,6 +318,14 @@ function Invoke-SafeCleanupRun {
     $summary|Add-Member -NotePropertyName Locations -NotePropertyValue $locations.ToArray()
     $summary|Add-Member -NotePropertyName Rejected -NotePropertyValue $selection.Rejected
     return $summary
+    }finally{$mutex.ReleaseMutex();$mutex.Dispose()}
+}
+
+function Test-SafeCleanupRunIdUsed([string]$HistoryDirectory,[string]$RunId){
+    # Cheap text check (no JSON parsing) across the current and previous audit files.
+    $needle='"RunId":"'+$RunId+'"'
+    foreach($name in @('Cleanup-Audit.jsonl','Cleanup-Audit.previous.jsonl')){$p=Join-Path $HistoryDirectory $name;if([IO.File]::Exists($p) -and [IO.File]::ReadAllText($p).Contains($needle)){return $true}}
+    return $false
 }
 
 # ---------------- Exclusivity and interrupted runs ----------------
@@ -278,7 +378,10 @@ function Get-SafeCleanupRunReport($Summary){
     if($Summary.Finished){
         $reason=if($Summary.Finished.StopReason){" ($($Summary.Finished.StopReason))"}else{''}
         $lines.Add("Safe Cleanup started $when ended while the app was not showing it: $($Summary.Finished.Outcome)$reason.")
-        $lines.Add("Known: $files file(s) deleted ($(Format-SafeCleanupSize $deleted)) across $(@($Summary.LocationsFinished).Count) location(s).")
+        # The finish record carries the run's own totals, which include a location whose record could not be written.
+        if($Summary.Finished.PSObject.Properties['DeletedFiles']){$files=[int]$Summary.Finished.DeletedFiles;$deleted=[int64]$Summary.Finished.DeletedBytes}
+        $lines.Add("Known: $files file(s) deleted ($(Format-SafeCleanupSize $deleted)) in this run.")
+        foreach($open in $Summary.OpenLocations){$lines.Add("Unknown: no detailed result was recorded for $($open.Path).")}
     }else{
         $lines.Add("Safe Cleanup started $when was interrupted before it could record its result (the app or computer may have stopped). Nothing resumes automatically.")
         foreach($open in $Summary.OpenLocations){$lines.Add("Unknown: how much of $($open.Path) was deleted; it was in progress when the run stopped.")}
@@ -306,4 +409,4 @@ function Complete-SafeCleanupRunReport([string]$HistoryDirectory,$Summary,[strin
     Write-SafeCleanupAudit $HistoryDirectory ([pscustomobject]@{Event='RunReported';RunId=$Summary.RunId})
 }
 
-Export-ModuleMember -Function Test-NoLinkInChain,Resolve-SafeCleanupTarget,Get-SafeCleanupTargets,Get-SafeCleanupInventory,Measure-SafeCleanupLocation,Invoke-SafeCleanupLocation,Write-SafeCleanupAudit,Read-SafeCleanupAudit,Invoke-SafeCleanupRun,Get-SafeCleanupMutexName,Test-SafeCleanupRunning,Get-SafeCleanupRunSummaries,Format-SafeCleanupSize,Get-SafeCleanupRunReport,Get-UnreportedSafeCleanupRuns,Complete-SafeCleanupRunReport,Get-SafeCleanupAuditPath
+Export-ModuleMember -Function Test-SafeCleanupRunIdUsed,Test-NoLinkInChain,Resolve-SafeCleanupTarget,Get-SafeCleanupTargets,Get-SafeCleanupInventory,Measure-SafeCleanupLocation,Invoke-SafeCleanupLocation,Write-SafeCleanupAudit,Read-SafeCleanupAudit,Invoke-SafeCleanupRun,Get-SafeCleanupMutexName,Test-SafeCleanupRunning,Get-SafeCleanupRunSummaries,Format-SafeCleanupSize,Get-SafeCleanupRunReport,Get-UnreportedSafeCleanupRuns,Complete-SafeCleanupRunReport,Get-SafeCleanupAuditPath

@@ -83,8 +83,18 @@ if($CleanupRestartSelfTest){
     return
 }
 
+# Quick close-race mode (CDSA_CLEANUP_CLOSE_RACE=1, used by Test-SafeCleanupWorker): the worker finishes while the
+# "close the app?" dialog is open, as can happen with a real dialog. Closing must still succeed without errors.
+$script:closeRace=($env:CDSA_CLEANUP_CLOSE_RACE -eq '1')
+function Invoke-PendingUiWork {
+    # Same effect as a modal dialog's message loop: lets timers (including the cleanup timer) run.
+    $frame=New-Object Windows.Threading.DispatcherFrame
+    [void][Windows.Threading.Dispatcher]::CurrentDispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background,[Windows.Threading.DispatcherOperationCallback]{param($f) $f.Continue=$false;$null},$frame)
+    [Windows.Threading.Dispatcher]::PushFrame($frame)
+}
+
 # --- -CleanupSelfTest fixture: 20,000 files in an approved Temp root plus a small npm cache. ---
-New-CleanupFiles $script:cst.Temp 20000
+New-CleanupFiles $script:cst.Temp $(if($script:closeRace){300}else{20000})
 New-CleanupFiles $script:cst.Npm 50 2048
 $script:cst.TempFiles=Get-FileCount $script:cst.Temp
 $row={param($Path,$Category) [pscustomobject]@{Selected=$false;Size='fixture';PercentOfC=0;Safety='Safe to clean';Source='Self-test fixture';Category=$Category;Path=$Path;Recommendation='Fixture';CleanupEligible='Yes'}}
@@ -211,6 +221,17 @@ $cleanupSelfTestTimer.Add_Tick({
 function Complete-CleanupSelfTest {
     # Runs after the window has closed (phase 5).
     if($window.Tag -eq 'FAIL'){return}
+    if($script:closeRace){
+        try{
+            $events=@(Get-AuditRun $script:closeRunId)
+            $finished=@($events|Where-Object Event -eq 'RunFinished')[0]
+            Assert-Cleanup ($script:closeRaceConfirmed -and $script:closeWorker.HasExited) 'The close dialog was answered after the worker had already finished'
+            Assert-Cleanup ($finished.Outcome -eq 'Cancelled' -and $finished.StopReason -eq 'Window closing' -and $finished.DeletedFiles -eq 30) 'The stop requested from the close dialog ended the run after 30 deletions'
+            Assert-Cleanup (@($events|Where-Object Event -eq 'RunReported').Count -eq 1) 'The result processed while the dialog was open is reported once'
+            Stop-CleanupSelfTest 'PASS';Write-Host "$($script:cst.Checks) cleanup close-race checks passed. Evidence: $($script:cst.Root)";$window.Tag='PASS'
+        }catch{Stop-CleanupSelfTest ('FAIL '+$_.Exception.Message);Write-Host $_.Exception.Message;$window.Tag='FAIL'}
+        return
+    }
     try{
         Assert-Cleanup ($script:cst.Phase -eq 5 -and $script:closeWorker.HasExited) 'Closing the window waited for the cleanup worker to stop.'
         $events=@(Get-AuditRun $script:closeRunId)
@@ -228,7 +249,18 @@ Register-CleanupSelfTestStart {
     try{
         Show-Page 2 'Safe Cleanup'
         $responsivenessTimer.Start()
-        Start-CleanupPhase 0 '' $false
+        if($script:closeRace){
+            $script:closeRaceConfirmed=$false
+            $script:cleanupCloseConfirm={param($Message)
+                # While "the dialog is open": the stop is requested and the worker finishes and is processed.
+                [IO.File]::WriteAllText((Join-Path $script:cleanupOutput 'Stop.request'),'Window closing')
+                $wait=[Diagnostics.Stopwatch]::StartNew()
+                while($null -ne $script:cleanupProcess -and $wait.Elapsed.TotalSeconds -lt 60){Invoke-PendingUiWork;Start-Sleep -Milliseconds 50}
+                $script:closeRaceConfirmed=($null -eq $script:cleanupProcess)
+                return $true
+            }
+            Start-CleanupPhase 5 '-TestHoldAfterFiles 30' $true
+        }else{Start-CleanupPhase 0 '' $false}
         $cleanupSelfTestTimer.Start()
     }catch{Stop-CleanupSelfTest ('FAIL '+$_.Exception.Message);Write-UiError ($_.Exception.ToString()+$_.ScriptStackTrace);$window.Tag='FAIL';$window.Close()}
 }
