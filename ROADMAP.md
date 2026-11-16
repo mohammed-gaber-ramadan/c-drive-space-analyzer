@@ -153,11 +153,18 @@ These extend `SAFETY-MODEL.md`. They apply to all work below.
    - Establishes the baseline.
    - **Responsiveness proxy:** the dashboard never scans on its own thread, so the user-visible measure is *progress freshness*: the longest time the dashboard shows no new progress (startup and tail included).
    - **Baseline findings for 1.6.4:** a real-drive scan can go 146 s without a progress update (target: well under the dashboard's 90 s warning); access issues are counted once per overlapping measurement (1 unreadable folder is reported as 3), and the large-file pass walks all of `C:\` even for a scoped scan.
-4. **Single-pass scan engine.** One traversal fills a scan-scoped path→size cache, and findings are derived from it. *(Implemented on branch `feature/1.6.4-single-pass-scan` as `Modules/ScanInventory.psm1`; awaiting owner acceptance. Results in `TEST-RESULTS.md`.)*
+4. **Single-pass scan engine.** One traversal fills a scan-scoped path→size cache, and findings are derived from it. *(Done: PR #6, merged as `c4a3238` after owner acceptance. Results in `TEST-RESULTS.md`.)*
    - It must produce **the same totals and coverage** as the baseline on the fixture tree, with no parent/child double counting.
    - Cancellation latency must not get worse.
    - **Target:** 3× faster on the reference fixture, a target to measure, not a promise.
-5. **Essential settings page.** Minimum folder size, large-file size, log/cache/growth thresholds, low-free-space budget, and retention. Inputs are validated, `Settings.json` is written atomically, and the file is never overwritten when unreadable.
+5. **Faster Safe Cleanup (1.6.5).** *(Implemented on branch `feature/1.6.5-faster-safe-cleanup`; awaiting owner acceptance. Results in `TEST-RESULTS.md`.)* After 1.6.4, cleanup (about 1,340 files/s on a 20,000-file fixture, about 500 files/s on a real Temp folder) became the slow step. Option B of the owner-approved brief:
+   - The per-file loop and the per-folder listing move into C# in `Modules/SafeCleanup.psm1`. Every file still goes through the **unchanged** `CdsaSafeDelete.TryDelete` (open without following the last link, real final location inside the root, delete through the same handle).
+   - The worker's stop signal (`Stop.request` and the starting app) is checked **before every file** inside the C# loop. No polling interval.
+   - The same progress fields (fast mode may report more often; the worker still writes status at most every 250 ms), the correlated audit records, the three separate byte numbers and interrupted-run reporting (never resumed) are unchanged.
+   - **Targets (measured, not promised):** 20,000-file fixture at most 9.5 s in-process; stop seen within 100 ms of `Stop.request`; parent loss within 1 s.
+   - **Not in scope (held):** opening children relative to a parent handle, POSIX delete semantics, parallel deletion, and any antivirus setting.
+   - `safety-review` label, adversarial fast-mode fixtures, mutation checks, fresh-context review, owner reads the risky diff.
+6. **Essential settings page (1.6.6).** Minimum folder size, large-file size, log/cache/growth thresholds, low-free-space budget, and retention. Inputs are validated, `Settings.json` is written atomically, and the file is never overwritten when unreadable.
    - **Before implementation, the owner decides threshold scope.** Today there are three separate sets:
      - `Settings.json` (full scans)
      - `History\Quiet-Settings.json` (Today and monitoring)
@@ -166,12 +173,13 @@ These extend `SAFETY-MODEL.md`. They apply to all work below.
    - Claude brings a short options note with a recommendation first.
 
 **Exclusions.** Themes, onboarding tours, new cleanup roots, treemap, drive selection.
-**Dependencies and risks.** Increment 2 touches a destructive path, so it carries the `safety-review` label and needs owner approval. Increment 4 risks silently changing totals, which the benchmark comparison guards against.
+**Dependencies and risks.** Increments 2 and 5 touch a destructive path, so they carry the `safety-review` label and need owner approval. Increment 4 risks silently changing totals, which the benchmark comparison guards against.
 **Acceptance criteria.**
 - The window stays responsive during cleanup of a ≥20,000-file disposable fixture.
 - Cancelling mid-cleanup leaves a consistent audit and a correct partial summary.
 - The scan engine matches baseline totals and coverage exactly on the fixture.
 - Its speed-up, memory and cancel latency are reported against the baseline.
+- Faster Safe Cleanup keeps every existing cleanup check passing unchanged and reports its speed-up and stop latency against the 1.6.4 baseline.
 - The settings page is keyboard-operable and survives an invalid or unreadable `Settings.json`.
 
 **Exit conditions.**

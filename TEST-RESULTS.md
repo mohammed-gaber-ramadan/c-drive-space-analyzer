@@ -1,5 +1,54 @@
 # Validation - 1.5.1
 
+## Unreleased: 1.6.5 Faster Safe Cleanup (November 16, 2026)
+
+These checks ran on Windows PowerShell 5.1 / Windows 11 (16 logical processors). Old = `main` at `c4a3238` (1.6.4), extracted to a scratch folder. New = branch `feature/1.6.5-faster-safe-cleanup`. Both were measured with the same `Tests/Benchmark-Cleanup.ps1`, one after the other on the same PC. Antivirus settings were not changed. Only generated files in disposable fixtures were deleted.
+
+**Fixture.** 20,000 files (46,019,760 bytes; 256–4,351 bytes each) in 200 folders of 100, under a redirected `LOCALAPPDATA\Temp`, plus a junction to an outside folder of 25 files. Each run builds a fresh fixture and checks afterwards that the deleted counts and bytes equal the spec, the root and junction are kept, and the outside folder is unchanged.
+
+| Median of 5 (min–max) | 1.6.4 | 1.6.5 | Change |
+|---|---|---|---|
+| `Invoke-SafeCleanupLocation`, configured like the worker | 17.45 s (17.03–21.14) | **10.50 s** (9.74–10.95) | 1.66× faster |
+| Files per second | 1,146 | 1,904 | |
+| Listing only (read-only) | 2.83 s (2.71–3.70) | 0.22 s (0.18–0.23) | 12.9× faster |
+| Worker process, start to exit | 20.66 s (19.84–25.07) | **11.65 s** (11.43–13.29) | 1.77× faster |
+| Stop seen after `Stop.request` (5 trials, at 15–75% of the files) | 3.66 ms (3.13–3.79) | **2.67 ms** (2.01–3.16) | within the 100 ms target |
+| Worker exit after its starting app is killed (2 trials) | 127 ms (86–168) | 250 ms (133–366) | within the 1 s target; the parent is checked every 500 ms in both |
+
+- **Speed target missed:** the brief's target was at most 9.5 s for the location cleanup; the median is 10.50 s (best run 9.74 s). Where the time goes (same fixture, 2 runs each): the unchanged `TryDelete` alone in a tight loop takes 7.8–8.2 s; the new C# loop without a stop source takes 7.5–7.8 s (no measurable overhead); with the required stop check before every file it takes 9.2–9.8 s. So the per-file `Stop.request` existence check costs about 1.7–2.0 s per 20,000 files (about 90 µs each, likely file-system filter drivers). It was kept, as the owner required; no polling interval was added.
+- The earlier profile (14.9 s for 1.6.4) used a different fixture, so it is not compared here.
+- Stop latency is an upper bound: it is measured from just before `Stop.request` is created to the moment the C# loop sees it. In every trial no file was handled after the stop was seen.
+- **Benchmark checks:** 90 (1.6.4) and 95 (1.6.5) checks passed, 0 failed, 0 inconclusive.
+
+**Existing checks, unchanged files:**
+- `Tests/Test-SafeCleanup.ps1`: 94 passed, 1 skipped locally (file symlink needs admin rights; CI runs it).
+- `Tests/Test-SafeCleanupWorker.ps1`: 29 passed, including the restart and close-race UI checks. The worker now runs fast mode, so its exact-stop (120), parent-loss (20), injected-failure (25) and crash (15) checks exercise the production loop.
+- `-CleanupSelfTest`: 36 passed. 20,050 files deleted in about 10 s (about 20 s in 1.6.2); longest UI gap 405 ms.
+
+**New: `Tests/Test-SafeCleanupFastMode.ps1`** (fast mode, with `-StopSignal`): 34 passed, 1 skipped locally (the same symlink case; CI must run it). It covers:
+- a junction swapped in for a folder whose file sits part-way through a chunk; a parent swapped before empty-folder removal; an app removing its own folder mid-chunk (vanished, not failures); a file replaced by a symlink mid-chunk
+- stops through the C# signal only: exactly 250 files (inside the second chunk), before the first file, while listing, a reused parent id
+- **a stop arriving while one single chunk is running** (chunk limits raised so PowerShell never gets control): Stop.request seen after 0.8 ms; parent loss seen after 447 ms
+- failures part-way through a chunk: the caller's check failing at file 250 (audit and run totals keep 250), and an exception inside the C# loop at the 4th file (3 deletions kept, nothing after it touched)
+- audit order, the three separate numbers and a stopped run in fast mode
+- per-file vs fast mode on the same spec (300 files, a locked file, a read-only file, a junction, empty folders): identical counts, failure reasons and remaining tree
+- fast mode really works in chunks
+
+**Mutation checks** (each on a scratch copy, run in its own `powershell.exe` with `-AppDirectory` against `Test-SafeCleanup.ps1` and `Test-SafeCleanupFastMode.ps1`). An unmutated copy passed both (control). All six mutants were caught by a named assertion:
+  - deleting the root (containment allows the root itself, root added to the folder pass): "Ordinary approved root ends empty but present"
+  - listing through junctions (C# listing no longer skips folder links): failure counts and the per-file/fast equivalence spec
+  - removing the real-location check on the handle: the SAFETY junction-swap checks in both suites
+  - the C# loop ignoring the stop signal: "stops before file 251" (400 deleted instead of 250)
+  - the stop checked only once per chunk: "A Stop.request written while one chunk runs stops it part-way" (all 10,000 deleted)
+  - vanished files counted as deleted: the vanished-count checks in both suites
+- A first mutation run was **not valid** evidence for three mutants: `if (false)` mutants do not compile under `Add-Type` (warnings are errors), so the suites failed for the wrong reason. They were rewritten as conditions that compile but never hold, and the runner now marks a compile failure as invalid. The run also showed that fast-mode case 1 did not exercise the real-location check (its junction target had no same-named file); the fixture now holds one, and mutant c is caught there too.
+
+**Full local suite** (repository, after the review fixes): parse check clean; Test-Maintenance 37, Test-ProgramReview 31, Test-Worker 12, Test-StorageCompanion 38, Test-CompanionWorker 10, Test-ReportsAndRetention 22, Test-SafeCleanup 94 (+1 skip), Test-SafeCleanupWorker 29, Test-SafeCleanupFastMode 34 (+1 skip), release consistency 12, small cleanup benchmark 39 checks, Quick scan benchmark 62 checks, `-ProgressSelfTest` passed, `-CleanupSelfTest` 36 (20,050 files in about 11 s; longest UI gap 385 ms).
+
+**Packaged app.** Built with `Build-Release.ps1` from a `git archive HEAD` export (inside a git worktree the build refuses `.git`, which is a file there; issue #8). 38 files; the benchmark and the fast-mode tests are not packaged; the packaged `SafeCleanup.psm1` is byte-identical to the commit. From the freshly extracted ZIP (`-AppDirectory` for the Safe Cleanup suites and both benchmarks; the UI self-tests launched from the extracted folder): every suite above passed with the same counts and the same two local symlink skips; `-CleanupSelfTest` 36 checks (20,050 files in about 13 s; longest UI gap 384 ms; screenshots Running, Stopping, Cancelled after exactly 200 files, Failed, Interrupted, Complete); full 20,000-file benchmark from the ZIP (3 runs): 9.53 s median (9.24–9.87), worker 10.79 s, stop seen after 1.88 ms, parent loss to exit 139 ms, 56 checks passed. The 3-run ZIP median is close to the target, but the 5-run comparison above is the reported result.
+
+**Fresh-context review** (AI, not independent human assurance): no safety blockers. Two should-fix findings were fixed: no test proved the stop is checked inside a running chunk (added 5e/5f and mutation f), and the benchmark's stop and parent trials could flake on a fast machine (stops now trigger after a share of the files is gone; a parent trial that finishes first is reported as inconclusive). Nits fixed: clearer error text from the C# loop, robust chunk-count bound, mutation-process note, roadmap wording. Accepted as is: `Get-SafeCleanupInventory.Files` now holds paths (sizes in `.Lengths`; no caller used the old objects), and the `PauseAt` test seam lives in the shipped `CdsaStopSignal` (inactive unless the worker's test switches are set).
+
 ## Unreleased: 1.6.4 single-pass scan engine (November 16, 2026)
 
 These checks ran on Windows PowerShell 5.1 / Windows 11 (16 logical processors). Old engine = `main` at `1e00e44`. New engine = branch `feature/1.6.4-single-pass-scan`. Both were run through the same `Tests/Benchmark-Scan.ps1`, one after the other, on the same PC.

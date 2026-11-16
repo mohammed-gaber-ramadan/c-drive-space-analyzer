@@ -13,9 +13,18 @@ $script:RefusedMissing='The selected folder no longer exists.'
 # path element, its real final location is read from the open handle and must lie inside the approved root,
 # and it is deleted through that same handle. Nothing can be swapped between the check and the deletion:
 # a junction placed in the path is detected because the final location then lies outside the root.
-if(-not ('CdsaSafeDelete' -as [type])){
+#
+# 1.6.5: the per-file loop and the per-folder listing also run in C# (CdsaCleanupListing, CdsaCleanupLoop), so the
+# PowerShell cost per file is gone. Every file still goes through the unchanged TryDelete above, and the stop signal
+# (CdsaStopSignal: Stop.request and the starting app) is checked before every file. A process that already loaded
+# an older CdsaSafeDelete cannot load this one; run each app version in its own powershell.exe.
+if(-not ('CdsaCleanupLoop' -as [type])){
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -71,6 +80,139 @@ public static class CdsaSafeDelete {
         }
     }
 }
+
+// Cooperative stop source checked by the C# loop before every file: the worker's Stop.request file (one existence
+// check per file, no polling interval) and the app that started the worker (same rule as the worker's
+// Test-ParentGone: gone, or a different process with the same id; checked at most every 500 ms).
+// FilesStarted counts files that passed the stop check, across all locations of a run. PauseAt lists file counts at
+// which the loop hands control back to PowerShell so a caller's own boundary check runs at exactly that file.
+public sealed class CdsaStopSignal {
+    public string StopFile;
+    public int ParentId;
+    public long ParentStartTicks;
+    public long[] PauseAt = new long[0];
+    public long FilesStarted;
+    public long StopObservedTimestamp;   // Stopwatch timestamp when the stop was first seen (diagnostics/benchmark)
+    public long LastFileTimestamp;       // Stopwatch timestamp after the last file was handled (diagnostics/benchmark)
+    bool stopSeen, parentGone; long lastParentCheck; long lastPause = -1;
+    public bool StopSeen { get { return stopSeen; } }
+    public bool ParentGone { get { return parentGone; } }
+    public bool ShouldStop() {
+        if (stopSeen) return true;
+        if (!string.IsNullOrEmpty(StopFile) && File.Exists(StopFile)) return MarkStop();
+        if (ParentId > 0) {
+            long now = Stopwatch.GetTimestamp();
+            if (lastParentCheck == 0 || now - lastParentCheck >= Stopwatch.Frequency / 2) {
+                lastParentCheck = now;
+                try { using (var p = Process.GetProcessById(ParentId)) { if (ParentStartTicks > 0 && p.StartTime.Ticks != ParentStartTicks) parentGone = true; } }
+                catch { parentGone = true; }
+            }
+            if (parentGone) return MarkStop();
+        }
+        return false;
+    }
+    bool MarkStop() { stopSeen = true; StopObservedTimestamp = Stopwatch.GetTimestamp(); return true; }
+    internal bool TakePause() {
+        if (PauseAt == null || lastPause == FilesStarted) return false;
+        if (Array.IndexOf(PauseAt, FilesStarted) < 0) return false;
+        lastPause = FilesStarted; return true;
+    }
+}
+
+// Read-only listing of one approved root, one folder per call so PowerShell can check its stop condition before
+// every folder (as before). Links are counted and never entered; an unreadable folder is reported with a sample.
+public sealed class CdsaCleanupListing {
+    public readonly List<string> Files = new List<string>();
+    public readonly List<long> Lengths = new List<long>();
+    public readonly List<string> Directories = new List<string>();
+    public readonly List<string> InaccessibleSamples = new List<string>();
+    public long Bytes; public int SkippedLinks, InaccessibleFolders, SampleLimit;
+    readonly Stack<string> pending = new Stack<string>();
+    public CdsaCleanupListing(string root, int sampleLimit) { SampleLimit = sampleLimit; pending.Push(root); }
+    public int Pending { get { return pending.Count; } }
+    public void ListNext() {
+        string dir = pending.Pop();
+        try {
+            var info = new DirectoryInfo(dir);
+            foreach (var file in info.EnumerateFiles()) {
+                if ((file.Attributes & FileAttributes.ReparsePoint) != 0) { SkippedLinks++; continue; }
+                long length = file.Length; Files.Add(file.FullName); Lengths.Add(length); Bytes += length;
+            }
+            foreach (var child in info.EnumerateDirectories()) {
+                if ((child.Attributes & FileAttributes.ReparsePoint) != 0) { SkippedLinks++; continue; }
+                Directories.Add(child.FullName); pending.Push(child.FullName);
+            }
+        } catch (Exception e) {
+            InaccessibleFolders++;
+            if (InaccessibleSamples.Count < SampleLimit) InaccessibleSamples.Add(dir + " : " + e.Message);
+        }
+    }
+}
+
+// Counters for one location. They are updated file by file, so an exception part-way through a chunk still leaves
+// every deletion that already happened counted (never under-reported).
+public sealed class CdsaCleanupState {
+    public string Root, RootFinal;
+    public int Next, SampleLimit;
+    public long Processed, DeletedFiles, DeletedBytes, Failed, Vanished;
+    public readonly List<string> FailureSamples = new List<string>();
+    public CdsaCleanupState(string root, string rootFinal, int sampleLimit) { Root = root; RootFinal = rootFinal; SampleLimit = sampleLimit; }
+}
+
+public static class CdsaCleanupLoop {
+    public const int Done = 0, ChunkEnd = 1, Stopped = 2, Paused = 3;
+    // Deletes listed files from state.Next on, at most maxFiles files and (after the first file) about maxMs
+    // milliseconds per call. Before every file it checks the stop signal (when given). Each file gets the same
+    // checks as before 1.6.5: a lexical check that the normalized path is inside the root, then TryDelete.
+    public static int DeleteChunk(CdsaCleanupListing listing, CdsaCleanupState state, int maxFiles, int maxMs, CdsaStopSignal signal) {
+        var watch = Stopwatch.StartNew(); int done = 0;
+        string rootPrefix = state.Root.TrimEnd('\\') + "\\";
+        long length; int win32; string finalPath;
+        while (state.Next < listing.Files.Count) {
+            if (done >= maxFiles || (done > 0 && watch.ElapsedMilliseconds >= maxMs)) return ChunkEnd;
+            if (signal != null) {
+                if (signal.TakePause()) return Paused;
+                if (signal.ShouldStop()) return Stopped;
+                signal.FilesStarted++;
+            }
+            string listed = listing.Files[state.Next];
+            state.Next++; state.Processed++; done++;
+            string full = Path.GetFullPath(listed);
+            string reason = null;
+            if (!full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) reason = "Outside the approved location; not deleted.";
+            else {
+                int code = CdsaSafeDelete.TryDelete(full, state.RootFinal, false, out length, out win32, out finalPath);
+                switch (code) {
+                    case 0: state.DeletedBytes += length; state.DeletedFiles++; break;
+                    case 1: if (IsVanished(full)) state.Vanished++; else reason = "A folder in the path was replaced by a link after listing; not followed."; break;
+                    case 2: reason = "The item became a link after listing; not followed."; break;
+                    case 3: reason = "Its real location is outside the approved folder (a link in the path); not followed."; break;
+                    case 5: reason = "The item changed type after listing; not deleted."; break;
+                    default: reason = "Windows refused the deletion: " + new Win32Exception(win32).Message; break;
+                }
+            }
+            if (reason != null) { state.Failed++; if (state.FailureSamples.Count < state.SampleLimit) state.FailureSamples.Add(listed + " : " + reason); }
+            if (signal != null) signal.LastFileTimestamp = Stopwatch.GetTimestamp();
+        }
+        return Done;
+    }
+    // A listed item that no longer exists either vanished (its own app removed it) or sits behind a folder that was
+    // replaced by a link. Only a link actually found in the existing part of the path is called a link.
+    public static bool IsVanished(string path) {
+        string parent = Path.GetDirectoryName(path);
+        while (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent)) parent = Path.GetDirectoryName(parent);
+        return !string.IsNullOrEmpty(parent) && NoLinkInChain(parent);
+    }
+    // Every existing element from the item up to the drive root must be a real file or folder, not a link.
+    public static bool NoLinkInChain(string path) {
+        string current = path;
+        while (!string.IsNullOrEmpty(current) && current.Length > 3) {
+            try { if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return false; } catch { return false; }
+            current = Path.GetDirectoryName(current);
+        }
+        return true;
+    }
+}
 '@
 }
 
@@ -116,22 +258,34 @@ function Get-SafeCleanupTargets([string[]]$Paths){
     return [pscustomobject]@{Targets=$targets;Rejected=$rejected.ToArray()}
 }
 
-function Get-SafeCleanupInventory([string]$Root,[scriptblock]$ShouldStop={$false},[int]$SampleLimit=20){
-    # Read-only listing of a validated root. Links are never followed. Folders that cannot be listed are reported.
-    $files=[Collections.Generic.List[object]]::new();$dirs=[Collections.Generic.List[string]]::new()
-    $links=0;$inaccessible=0;$samples=[Collections.Generic.List[string]]::new();$stopped=$false
-    $stack=[Collections.Generic.Stack[string]]::new();$stack.Push($Root)
-    while($stack.Count){
-        if(& $ShouldStop 'listing'){$stopped=$true;break}
-        $dir=$stack.Pop()
-        try{
-            $info=New-Object IO.DirectoryInfo $dir
-            foreach($file in $info.EnumerateFiles()){if(Test-IsLink $file.Attributes){$links++;continue};$files.Add([pscustomobject]@{Path=$file.FullName;Length=[int64]$file.Length})}
-            foreach($child in $info.EnumerateDirectories()){if(Test-IsLink $child.Attributes){$links++;continue};$dirs.Add($child.FullName);$stack.Push($child.FullName)}
-        }catch{$inaccessible++;if($samples.Count -lt $SampleLimit){$samples.Add("$dir : $($_.Exception.Message)")}}
+function New-SafeCleanupStopSignal([string]$StopFile,[int]$ParentProcessId=0,[long]$ParentStartTicks=0,[long[]]$PauseAt=@()){
+    # The stop source the C# loop checks before every file (fast mode). See CdsaStopSignal.
+    $signal=New-Object CdsaStopSignal
+    $signal.StopFile=$StopFile;$signal.ParentId=$ParentProcessId;$signal.ParentStartTicks=$ParentStartTicks;$signal.PauseAt=[long[]]@($PauseAt)
+    return $signal
+}
+
+function Test-SafeCleanupStopRequested([scriptblock]$ShouldStop,[string]$Kind,$StopSignal){
+    # The caller's own check runs first (tests use it as a seam), then the C# stop signal when one is given.
+    if(& $ShouldStop $Kind){return $true}
+    return ($null -ne $StopSignal -and $StopSignal.ShouldStop())
+}
+
+function Get-SafeCleanupListing([string]$Root,[scriptblock]$ShouldStop={$false},$StopSignal=$null,[int]$SampleLimit=20){
+    # Read-only listing of a validated root (C#, one folder per call). The stop check runs before every folder.
+    $listing=New-Object CdsaCleanupListing($Root,$SampleLimit);$stopped=$false
+    while($listing.Pending){
+        if(Test-SafeCleanupStopRequested $ShouldStop 'listing' $StopSignal){$stopped=$true;break}
+        $listing.ListNext()
     }
-    [int64]$bytes=0;foreach($f in $files){$bytes+=$f.Length}
-    return [pscustomobject]@{Root=$Root;Files=$files;Directories=$dirs;FileCount=$files.Count;Bytes=$bytes;SkippedLinks=$links;InaccessibleFolders=$inaccessible;InaccessibleSamples=$samples.ToArray();Stopped=$stopped}
+    return [pscustomobject]@{Listing=$listing;Stopped=$stopped}
+}
+
+function Get-SafeCleanupInventory([string]$Root,[scriptblock]$ShouldStop={$false},[int]$SampleLimit=20,$StopSignal=$null){
+    # Read-only listing of a validated root. Links are never followed. Folders that cannot be listed are reported.
+    # Files holds the listed paths (Lengths holds their sizes in the same order).
+    $result=Get-SafeCleanupListing $Root $ShouldStop $StopSignal $SampleLimit;$l=$result.Listing
+    return [pscustomobject]@{Root=$Root;Files=$l.Files;Lengths=$l.Lengths;Directories=$l.Directories;FileCount=$l.Files.Count;Bytes=[int64]$l.Bytes;SkippedLinks=$l.SkippedLinks;InaccessibleFolders=$l.InaccessibleFolders;InaccessibleSamples=$l.InaccessibleSamples.ToArray();Stopped=$result.Stopped}
 }
 
 function Measure-SafeCleanupLocation([string]$Path,[scriptblock]$ShouldStop={$false}){
@@ -141,64 +295,49 @@ function Measure-SafeCleanupLocation([string]$Path,[scriptblock]$ShouldStop={$fa
     return [pscustomobject]@{Path=$target.Path;Requested=$Path;Approved=$true;Reason='';Bytes=$inventory.Bytes;Files=$inventory.FileCount;SkippedLinks=$inventory.SkippedLinks;InaccessibleFolders=$inventory.InaccessibleFolders;Stopped=$inventory.Stopped}
 }
 
-function Get-MissingItemCause([string]$Path,[string]$Root){
-    # A listed item that no longer exists either vanished (the owning app removed it) or sits behind a folder
-    # that was replaced by a link. Only a link actually found in the existing part of the path is called a link.
-    $parent=[IO.Path]::GetDirectoryName($Path)
-    while($parent -and -not [IO.Directory]::Exists($parent)){$parent=[IO.Path]::GetDirectoryName($parent)}
-    if($parent -and (Test-NoLinkInChain $parent)){return 'Vanished'}
-    return 'Link'
-}
-
 function Invoke-SafeCleanupLocation {
     # Deletes the contents of one approved root and keeps the root itself.
-    # Safe boundaries: $ShouldStop is checked while listing folders and before every file; returning $true stops
-    # before the next deletion. Every file and folder is deleted through a handle whose real final location is
-    # verified to be inside the root (CdsaSafeDelete), so links are never followed, removed or unlinked.
-    [CmdletBinding()]param([Parameter(Mandatory)][string]$Path,[scriptblock]$ShouldStop={$false},[scriptblock]$OnProgress={param($state)},[int]$SampleLimit=20)
+    # Safe boundaries: the stop check runs before every folder while listing and before every file; a stop
+    # prevents the next deletion. Every file and folder is deleted through a handle whose real final location is
+    # verified to be inside the root (CdsaSafeDelete.TryDelete), so links are never followed, removed or unlinked.
+    # Two modes share one C# loop (CdsaCleanupLoop) and the same per-file checks:
+    #   - per-file mode (no -StopSignal): $ShouldStop runs before every file, exactly as before 1.6.5.
+    #   - fast mode (-StopSignal, used by the worker): C# checks the signal before every file; $ShouldStop and
+    #     $OnProgress run between chunks of at most -ChunkFiles files or about -ChunkMilliseconds.
+    [CmdletBinding()]param([Parameter(Mandatory)][string]$Path,[scriptblock]$ShouldStop={$false},[scriptblock]$OnProgress={param($state)},[int]$SampleLimit=20,
+        $StopSignal=$null,[ValidateRange(1,100000)][int]$ChunkFiles=200,[ValidateRange(1,60000)][int]$ChunkMilliseconds=100)
     $target=Resolve-SafeCleanupTarget $Path
     if(-not $target.Approved){throw $target.Reason}
     $root=$target.Path
     $rootFinal=[CdsaSafeDelete]::FinalPath($root)
     if(-not $rootFinal){throw $script:RefusedMissing}
     & $OnProgress ([pscustomobject]@{Phase='Listing';Final=$false;Path=$root;Processed=0;Planned=0;DeletedFiles=0;DeletedBytes=[int64]0;Failed=0})
-    $inventory=Get-SafeCleanupInventory $root $ShouldStop
-    [int64]$deletedBytes=0;$deletedFiles=0;$failed=0;$vanished=0;$processed=0;$stopped=[bool]$inventory.Stopped
-    $failures=[Collections.Generic.List[string]]::new();$fatal=''
-    $planned=$inventory.FileCount
-    $length=[int64]0;$win32=0;$finalPath=''
-    # An unexpected error (for example from the stop check) ends the location but keeps the counts of what
-    # was already deleted, so the audit never under-reports a partial deletion.
-    if(-not $stopped){try{foreach($file in $inventory.Files){
+    $listed=Get-SafeCleanupListing $root $ShouldStop $StopSignal $SampleLimit;$listing=$listed.Listing
+    $state=New-Object CdsaCleanupState($root,$rootFinal,$SampleLimit)
+    $stopped=[bool]$listed.Stopped;$fatal='';$planned=$listing.Files.Count
+    $fast=($null -ne $StopSignal);$maxFiles=if($fast){$ChunkFiles}else{1}
+    $progress={param($phase,$final) & $OnProgress ([pscustomobject]@{Phase=$phase;Final=$final;Path=$root;Processed=[int]$state.Processed;Planned=$planned;DeletedFiles=[int]$state.DeletedFiles;DeletedBytes=[int64]$state.DeletedBytes;Failed=[int]$state.Failed})}
+    # An unexpected error (from the stop check or part-way through a chunk) ends the location but keeps the counts
+    # of what was already deleted (the C# state is updated file by file), so the audit never under-reports.
+    if(-not $stopped){try{while($state.Next -lt $planned){
         if(& $ShouldStop 'file'){$stopped=$true;break}
-        $processed++
-        $full=[IO.Path]::GetFullPath($file.Path)
-        $reason=''
-        if(-not(Test-PathInside $full $root)){$reason='Outside the approved location; not deleted.'}
-        else{
-            $code=[CdsaSafeDelete]::TryDelete($full,$rootFinal,$false,[ref]$length,[ref]$win32,[ref]$finalPath)
-            switch($code){
-                0{$deletedBytes+=$length;$deletedFiles++}
-                1{if((Get-MissingItemCause $full $root) -eq 'Vanished'){$vanished++}else{$reason='A folder in the path was replaced by a link after listing; not followed.'}}
-                2{$reason='The item became a link after listing; not followed.'}
-                3{$reason='Its real location is outside the approved folder (a link in the path); not followed.'}
-                5{$reason='The item changed type after listing; not deleted.'}
-                default{$reason="Windows refused the deletion: $((New-Object ComponentModel.Win32Exception $win32).Message)"}
-            }
-        }
-        if($reason){$failed++;if($failures.Count -lt $SampleLimit){$failures.Add("$($file.Path) : $reason")}}
-        if(($processed % 200) -eq 0){& $OnProgress ([pscustomobject]@{Phase='Deleting';Final=$false;Path=$root;Processed=$processed;Planned=$planned;DeletedFiles=$deletedFiles;DeletedBytes=$deletedBytes;Failed=$failed})}
-    }}catch{$fatal=$_.Exception.Message}}
+        $before=$state.Processed
+        $code=[CdsaCleanupLoop]::DeleteChunk($listing,$state,$maxFiles,$ChunkMilliseconds,$StopSignal)
+        if($code -eq [CdsaCleanupLoop]::Stopped){$stopped=$true;break}
+        # Progress every 200 files as before; in fast mode also after a chunk cut short by time.
+        if([math]::Floor($state.Processed/200) -gt [math]::Floor($before/200) -or ($fast -and $state.Processed -gt $before -and $code -eq [CdsaCleanupLoop]::ChunkEnd)){& $progress 'Deleting' $false}
+    }}catch{$e=$_.Exception;if($e -is [Management.Automation.MethodInvocationException] -and $e.InnerException){$e=$e.InnerException};$fatal=$e.Message}}
     if(-not $stopped -and -not $fatal){
         # Remove folders emptied by this cleanup, deepest first, through the same verified handle.
         # Never the root (must be strictly inside), never a link, never a folder that still has content.
-        foreach($dir in @($inventory.Directories|Sort-Object Length -Descending)){
+        $length=[int64]0;$win32=0;$finalPath=''
+        foreach($dir in @($listing.Directories|Sort-Object Length -Descending)){
             try{[void][CdsaSafeDelete]::TryDelete($dir,$rootFinal,$true,[ref]$length,[ref]$win32,[ref]$finalPath)}catch{}
         }
     }
-    & $OnProgress ([pscustomobject]@{Phase='Done';Final=$true;Path=$root;Processed=$processed;Planned=$planned;DeletedFiles=$deletedFiles;DeletedBytes=$deletedBytes;Failed=$failed})
-    $outcome=if($fatal){'Failed'}elseif($stopped){'Cancelled'}elseif($failed -gt 0 -or $inventory.InaccessibleFolders -gt 0){'Partial'}else{'Completed'}
-    return [pscustomobject]@{Path=$root;Outcome=$outcome;Error=$fatal;PlannedFiles=$planned;ProcessedFiles=$processed;DeletedFiles=$deletedFiles;DeletedBytes=$deletedBytes;RemovedBytes=$deletedBytes;Failed=$failed;FailureSamples=$failures.ToArray();SkippedLinks=$inventory.SkippedLinks;InaccessibleFolders=$inventory.InaccessibleFolders;InaccessibleSamples=$inventory.InaccessibleSamples;VanishedFiles=$vanished;StoppedWhileListing=[bool]$inventory.Stopped}
+    & $progress 'Done' $true
+    $outcome=if($fatal){'Failed'}elseif($stopped){'Cancelled'}elseif($state.Failed -gt 0 -or $listing.InaccessibleFolders -gt 0){'Partial'}else{'Completed'}
+    return [pscustomobject]@{Path=$root;Outcome=$outcome;Error=$fatal;PlannedFiles=$planned;ProcessedFiles=[int]$state.Processed;DeletedFiles=[int]$state.DeletedFiles;DeletedBytes=[int64]$state.DeletedBytes;RemovedBytes=[int64]$state.DeletedBytes;Failed=[int]$state.Failed;FailureSamples=$state.FailureSamples.ToArray();SkippedLinks=$listing.SkippedLinks;InaccessibleFolders=$listing.InaccessibleFolders;InaccessibleSamples=$listing.InaccessibleSamples.ToArray();VanishedFiles=[int]$state.Vanished;StoppedWhileListing=[bool]$listed.Stopped;Mode=$(if($fast){'Fast'}else{'PerFile'})}
 }
 
 # ---------------- Audit ----------------
@@ -250,7 +389,9 @@ function Invoke-SafeCleanupRun {
         [scriptblock]$ShouldStop={$false},
         [scriptblock]$GetStopReason={'Stop requested'},
         [scriptblock]$OnProgress={param($state)},
-        [scriptblock]$GetFreeSpace={param($p) Get-DefaultFreeSpace $p}
+        [scriptblock]$GetFreeSpace={param($p) Get-DefaultFreeSpace $p},
+        # Fast mode (see Invoke-SafeCleanupLocation): the C# loop checks this signal before every file.
+        $StopSignal=$null
     )
     $requested=@($Targets|Where-Object{$null -ne $_}|ForEach-Object{if($_ -is [string]){[pscustomobject]@{Path=$_;EstimatedBytes=$null;EstimatedFiles=$null}}else{$_}}|Where-Object{$_.PSObject.Properties['Path'] -and -not [string]::IsNullOrWhiteSpace([string]$_.Path)})
     # One cleanup at a time per history folder, for every caller (worker, WPF UI, legacy UI). The mutex is
@@ -271,7 +412,7 @@ function Invoke-SafeCleanupRun {
         $seq=0
         foreach($target in $selection.Targets){
             $seq++
-            if(& $ShouldStop 'location'){$runOutcome='Cancelled';$stopReason=[string](& $GetStopReason);break}
+            if(Test-SafeCleanupStopRequested $ShouldStop 'location' $StopSignal){$runOutcome='Cancelled';$stopReason=[string](& $GetStopReason);break}
             $estimate=$estimates[$target.Path.ToLowerInvariant()]
             $estimatedBytes=$null;$estimatedFiles=$null
             if($estimate){if($estimate.PSObject.Properties['EstimatedBytes']){$estimatedBytes=$estimate.EstimatedBytes};if($estimate.PSObject.Properties['EstimatedFiles']){$estimatedFiles=$estimate.EstimatedFiles}}
@@ -280,7 +421,7 @@ function Invoke-SafeCleanupRun {
             $location=$null;$locationError=''
             $index=$seq;$count=$selection.Targets.Count
             $progress={param($state) & $OnProgress ([pscustomobject]@{Seq=$index;Count=$count;Phase=$state.Phase;Final=$state.Final;Path=$state.Path;Processed=$state.Processed;Planned=$state.Planned;DeletedFiles=$state.DeletedFiles;DeletedBytes=$state.DeletedBytes;Failed=$state.Failed})}.GetNewClosure()
-            try{$location=Invoke-SafeCleanupLocation -Path $target.Path -ShouldStop $ShouldStop -OnProgress $progress;if($location.Error){$locationError=$location.Error}}
+            try{$location=Invoke-SafeCleanupLocation -Path $target.Path -ShouldStop $ShouldStop -OnProgress $progress -StopSignal $StopSignal;if($location.Error){$locationError=$location.Error}}
             catch{$locationError=$_.Exception.Message}
             # After a stop, do not re-list the whole folder (that could take long); the remaining size is unknown.
             $after=if($location -and $location.Outcome -eq 'Cancelled'){[pscustomobject]@{Bytes=$null;Files=$null}}else{Measure-SafeCleanupLocation $target.Path}
@@ -409,4 +550,4 @@ function Complete-SafeCleanupRunReport([string]$HistoryDirectory,$Summary,[strin
     Write-SafeCleanupAudit $HistoryDirectory ([pscustomobject]@{Event='RunReported';RunId=$Summary.RunId})
 }
 
-Export-ModuleMember -Function Test-SafeCleanupRunIdUsed,Test-NoLinkInChain,Resolve-SafeCleanupTarget,Get-SafeCleanupTargets,Get-SafeCleanupInventory,Measure-SafeCleanupLocation,Invoke-SafeCleanupLocation,Write-SafeCleanupAudit,Read-SafeCleanupAudit,Invoke-SafeCleanupRun,Get-SafeCleanupMutexName,Test-SafeCleanupRunning,Get-SafeCleanupRunSummaries,Format-SafeCleanupSize,Get-SafeCleanupRunReport,Get-UnreportedSafeCleanupRuns,Complete-SafeCleanupRunReport,Get-SafeCleanupAuditPath
+Export-ModuleMember -Function New-SafeCleanupStopSignal,Test-SafeCleanupRunIdUsed,Test-NoLinkInChain,Resolve-SafeCleanupTarget,Get-SafeCleanupTargets,Get-SafeCleanupInventory,Measure-SafeCleanupLocation,Invoke-SafeCleanupLocation,Write-SafeCleanupAudit,Read-SafeCleanupAudit,Invoke-SafeCleanupRun,Get-SafeCleanupMutexName,Test-SafeCleanupRunning,Get-SafeCleanupRunSummaries,Format-SafeCleanupSize,Get-SafeCleanupRunReport,Get-UnreportedSafeCleanupRuns,Complete-SafeCleanupRunReport,Get-SafeCleanupAuditPath

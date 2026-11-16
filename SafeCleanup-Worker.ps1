@@ -4,6 +4,8 @@
 #   -Mode Clean   : validates every location again and cleans it, writing correlated audit records.
 # Stopping is cooperative: the worker checks for <OutputDirectory>\Stop.request (and whether the app that
 # started it is still running) before every file, and stops at that boundary. It is never force-terminated.
+# Clean mode runs the shared module in fast mode: the C# loop checks a stop signal for the same two conditions
+# before every file, and this script's own check runs between chunks and at the test-hook file counts.
 param(
     [Parameter(Mandatory)][ValidateSet('Preview','Clean')][string]$Mode,
     [Parameter(Mandatory)][string]$RequestFile,
@@ -22,7 +24,7 @@ if(-not $HistoryDirectory){$HistoryDirectory=Join-Path $PSScriptRoot 'History'}
 [void][IO.Directory]::CreateDirectory($OutputDirectory)
 $statusPath=Join-Path $OutputDirectory 'Status.json'
 $stopPath=Join-Path $OutputDirectory 'Stop.request'
-$script:lastStatus=[datetime]::MinValue;$script:lastParentCheck=[datetime]::MinValue;$script:parentGone=$false;$script:checks=0
+$script:lastStatus=[datetime]::MinValue;$script:lastParentCheck=[datetime]::MinValue;$script:parentGone=$false
 
 function Write-JsonAtomic([string]$Path,$Value){
     $temp=$Path+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
@@ -49,14 +51,18 @@ function Test-ParentGone {
 }
 function Get-StopReason {
     if([IO.File]::Exists($stopPath)){$text='';try{$text=([IO.File]::ReadAllText($stopPath)).Trim()}catch{};if($text){return $text};return 'Stop requested'}
-    if($script:parentGone){return 'The app that started this cleanup closed unexpectedly'}
+    if($script:parentGone -or ($script:signal -and $script:signal.ParentGone)){return 'The app that started this cleanup closed unexpectedly'}
     return ''
 }
+# The C# stop signal used in Clean mode. It counts files that passed the stop check (FilesStarted) and hands
+# control back at the test-hook counts, so the hooks below fire before exactly file N+1, as they did before 1.6.5.
+$script:signal=$null;$script:failFired=$false;$script:holdFired=$false
 $shouldStop={param($Kind)
     if($Kind -ne 'file'){return ([IO.File]::Exists($stopPath) -or (Test-ParentGone))}
-    $script:checks++
-    if($TestFailAfterFiles -ge 0 -and $script:checks -eq $TestFailAfterFiles+1){throw 'Injected test failure (TestFailAfterFiles).'}
-    if($TestHoldAfterFiles -ge 0 -and $script:checks -eq $TestHoldAfterFiles+1){
+    $done=$script:signal.FilesStarted
+    if($TestFailAfterFiles -ge 0 -and $done -eq $TestFailAfterFiles -and -not $script:failFired){$script:failFired=$true;throw 'Injected test failure (TestFailAfterFiles).'}
+    if($TestHoldAfterFiles -ge 0 -and $done -eq $TestHoldAfterFiles -and -not $script:holdFired){
+        $script:holdFired=$true
         Publish-Status @{Phase='Holding';Message="Test hold after $TestHoldAfterFiles file(s)"} -Force
         $holdUntil=[datetime]::UtcNow.AddSeconds(120)
         while([datetime]::UtcNow -lt $holdUntil -and -not [IO.File]::Exists($stopPath)){$script:lastParentCheck=[datetime]::MinValue;if(Test-ParentGone){break};Start-Sleep -Milliseconds 100}
@@ -106,7 +112,9 @@ try{
     Publish-Status @{Phase='Cleaning';Message='Starting approved cleanup...';Percent=0} -Force
     $runId=if($request.PSObject.Properties['RunId'] -and $request.RunId){[string]$request.RunId}else{[guid]::NewGuid().ToString('N')}
     $runMode=if($request.PSObject.Properties['Mode'] -and $request.Mode){[string]$request.Mode}else{'Batch'}
-    $result=Invoke-SafeCleanupRun -Targets $targets -HistoryDirectory $HistoryDirectory -RunId $runId -Mode $runMode -ShouldStop $shouldStop -GetStopReason {Get-StopReason} -OnProgress $onProgress
+    $pauseAt=@($TestFailAfterFiles,$TestHoldAfterFiles|Where-Object{$_ -ge 0}|ForEach-Object{[long]$_})
+    $script:signal=New-SafeCleanupStopSignal -StopFile $stopPath -ParentProcessId $ParentProcessId -ParentStartTicks $ParentStartTicks -PauseAt $pauseAt
+    $result=Invoke-SafeCleanupRun -Targets $targets -HistoryDirectory $HistoryDirectory -RunId $runId -Mode $runMode -ShouldStop $shouldStop -GetStopReason {Get-StopReason} -OnProgress $onProgress -StopSignal $script:signal
     Write-JsonAtomic (Join-Path $OutputDirectory 'Result.json') $result
     Publish-Status @{Phase='Done';Message="Cleanup $($result.Outcome.ToLowerInvariant()).";Percent=$(if($result.Outcome -eq 'Completed'){100}else{-1})} -Force
     if($result.Outcome -eq 'Failed'){exit 1}

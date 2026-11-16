@@ -32,6 +32,7 @@ jobs:
           & .\Tests\Test-ReportsAndRetention.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-retention"
           & .\Tests\Test-SafeCleanup.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup"
           & .\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup-worker"
+          & .\Tests\Test-SafeCleanupFastMode.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup-fast"
       - name: Background Safe Cleanup UI regression (20,000 disposable files)
         shell: powershell
         run: |
@@ -42,6 +43,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           & .\Tests\Benchmark-Scan.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-benchmark" -FixtureProfile Quick -Iterations 2 -CancelTrials 2
+      - name: Cleanup benchmark (small disposable fixture; verifies totals and stops, informational timings)
+        shell: powershell
+        run: |
+          & .\Tests\Benchmark-Cleanup.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-cleanup-benchmark" -FileCount 3000 -Iterations 2 -StopTrials 2 -ParentTrials 1
+          if ($LASTEXITCODE -ne 0) { throw 'Cleanup benchmark checks failed.' }
       - name: Release version consistency
         shell: powershell
         run: |
