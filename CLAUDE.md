@@ -158,14 +158,14 @@ Refactor only where it helps the current task. Don't add frameworks, process or 
 ### Bug lifecycle (GitHub Issues)
 GitHub Issues hold the detailed bug history. The why is in `ROADMAP.md` (*Bug tracking*). File bugs with `.github/ISSUE_TEMPLATE/bug_report.yml`.
 - **When to open an issue:** confirmed app bugs, regressions, safety defects, persistent tooling problems, and known deviations not fixed in the PR that found them. A mistake caught and fixed inside the same unmerged PR stays in that PR's review notes.
-- **Before opening:** search open *and* closed issues. One issue per underlying defect; close a duplicate as "not planned" with the `duplicate` label and a link to the original, never as fixed.
+- **Before opening:** search open *and* closed issues. One issue per underlying defect; close a duplicate with GitHub's "Close as duplicate" (or "not planned") plus the `duplicate` label and a link to the original, never as completed.
 - **Contents:** reproduction steps, expected vs actual, impact (data loss? safety?), Windows version, app version and commit. Label suspected causes as *suspected* until confirmed. No credentials, tokens or unneeded personal data; redact user names and profile paths in logs.
 - **Fixing:** name the issue in the branch or PR, add a regression test with independently known expected results, and list any issue the PR leaves unresolved under *Remaining uncertainty*.
-- **Closing keywords:** write `Fixes #N` only when the PR fully resolves #N and targets `main`. Otherwise use a non-closing reference (`Refs #N`, `Part of #N`). GitHub closes the issue when the PR merges; a fix that exists only on a branch keeps the issue open.
+- **Closing keywords:** write `Fixes #N` only when the PR fully resolves #N and targets `main`. Otherwise use a non-closing reference (`Refs #N`, `Part of #N`). GitHub closes #N only when a PR containing `Fixes #N` merges into the default branch; a fix that exists only on a branch keeps the issue open.
 - **Merge** only after the required tests, review and the owner's explicit acceptance.
 - **After merge:** confirm post-merge CI and re-run the affected workflow. If the fix fails or the bug returns, reopen the issue with the new evidence. Never close unreproduced, duplicate or abandoned reports as fixed.
 - **Release status:** a closed issue means *fixed on `main`, unreleased* until a release ships it. When it ships, comment on the issue: `Released in vX.Y.Z: <release link>`. Do this as part of the release, not before.
-- Claude may open or comment on an issue for a bug found during work the owner authorized, and names each one in its report. Closing or reopening an issue by hand needs the owner's request (a merge's automatic close is covered by the owner's merge decision).
+- Opening, commenting on, closing or reopening issues needs the owner's request, like commits and PRs. Otherwise Claude drafts the issue text in its report for the owner to file. A merge's automatic close is covered by the owner's merge decision.
 
 ### Pre-merge check (local)
 1. Parse check.

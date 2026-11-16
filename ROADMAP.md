@@ -90,12 +90,7 @@ To get enforcement later, either make the repository public, which also makes st
 
 **Why.** Bugs found in one PR and fixed in another, or never fixed, get lost in PR comments. One issue per defect gives a single place for the evidence, the fix and the release that shipped it. No project boards, status systems or automation services: Issues, closing keywords and labels are enough for one owner.
 
-**The lifecycle in short** (operational rules: `CLAUDE.md`, *Bug lifecycle*):
-1. **Discover.** Search existing issues first. Open one for confirmed bugs, regressions, safety defects, persistent tooling problems and unresolved known deviations, using the bug report form. A mistake caught and fixed inside the same unmerged PR stays in that PR's review notes.
-2. **Investigate.** Reproduction, expected vs actual, impact, environment, version and commit. A *suspected* cause is not a confirmed root cause.
-3. **Fix.** A branch and PR linked to the issue, with a regression test whose expected result is independently known. `Fixes #N` only for a complete fix targeting `main`; otherwise a non-closing reference.
-4. **Resolve.** Merge after tests, review and owner acceptance; GitHub then closes the issue. Check post-merge CI and the affected workflow, and reopen if the fix fails.
-5. **Release.** A closed issue means *fixed on `main`, unreleased*. When a release ships it, the issue gets a `Released in vX.Y.Z` comment with the release link.
+**The lifecycle in short:** discover (search first, one issue per defect) → investigate (evidence, honest about suspected causes) → fix (linked PR plus regression test) → resolve (merge after acceptance, GitHub closes the issue, verify post-merge, reopen if it fails) → release (*fixed on `main`, unreleased* until a release ships it, then a `Released in vX.Y.Z` comment). The operational rules are in `CLAUDE.md`, *Bug lifecycle*.
 
 **This roadmap links to issues instead of repeating them.** When a release section depends on a bug, write `#N` there and keep the details in the issue.
 

@@ -29,8 +29,8 @@ body:
     id: version
     attributes:
       label: App version and commit/build
-      description: Version from `Version.json` (or the ZIP name), plus the commit hash for a source checkout or the release ZIP name.
-      placeholder: "1.6.4, commit c4a3238  /  C-Drive-Space-Analyzer-v1.5.1.zip"
+      description: Version from `Version.json`, plus the commit hash (source checkout) or the release ZIP name.
+      placeholder: "1.x.y, commit abc1234"
     validations:
       required: true
   - type: input
