@@ -26,6 +26,13 @@
 - **Legacy UI:** the legacy WinForms clean action uses the same shared run.
 - **New tests:** `Tests/Test-SafeCleanupWorker.ps1` and the `-CleanupSelfTest`/`-CleanupRestartSelfTest` UI self-tests. `Tests/Test-SafeCleanup.ps1` now asserts the corrected behaviour.
 
+### Faster Safe Cleanup (roadmap 1.6.5)
+- **Faster deletion loop:** the cleanup worker now lists and deletes in compiled C# instead of running PowerShell code for every file. Measured on disposable fixtures on the owner's PC (see `TEST-RESULTS.md`): a 20,000-file cleanup took 10.5 s instead of 17.4 s inside the cleanup code (1.7× faster), and 11.7 s instead of 20.7 s for the whole background worker run (median of 5). Listing the files before deleting went from 2.8 s to 0.2 s. Folders full of locked files, antivirus scanning and slower disks limit how much of this shows on a real Temp folder.
+- **Same checks for every file:** each file is still opened without following a link, its real location is verified inside the approved folder from the open handle, and it is deleted through that same handle. That code (`TryDelete`) is unchanged.
+- **Stopping:** the stop request is checked before every file, as before, now inside the C# loop. Stop after current file, closing the window and the app disappearing behave as before.
+- **Unchanged:** progress in the activity panel, the correlated audit records, the three separate byte numbers (estimate, deleted, free-space change), the interrupted-run report and "never resumes".
+- **New development checks:** `Tests/Test-SafeCleanupFastMode.ps1` runs the safety cases against the worker's fast mode, with the tricky item part-way through a batch of files, and `Tests/Benchmark-Cleanup.ps1` measures speed and stop latency on generated disposable files only.
+
 ### Faster single-pass scans (roadmap 1.6.4)
 - **One walk:** each area of a scan is now walked once (`Modules/ScanInventory.psm1`). Folder totals, known locations, drill-down levels, the exhaustive folder tree and the largest files all come from that single listing, instead of re-reading overlapping folders for each step. On the owner's PC:
   - the 20,355-file reference fixture: 9.25 s → 2.18 s (median of 5)

@@ -72,6 +72,7 @@ $T="$env:TEMP\cdsa-tests"
 .\Tests\Test-ReportsAndRetention.ps1 -TestDirectory "$T\rr"
 .\Tests\Test-SafeCleanup.ps1      -TestDirectory "$T\sc"
 .\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$T\scw"   # also launches the app with -CleanupRestartSelfTest
+.\Tests\Test-SafeCleanupFastMode.ps1 -TestDirectory "$T\scf"  # the worker's fast mode (C# loop, stop signal before every file)
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -CleanupSelfTest -SelfTestTarget "$T\ui"  # 20k-file UI run, stop/fail/crash/close; screenshots in the fixture
 .\Tests\Test-ReleaseConsistency.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -ProgressSelfTest
@@ -79,6 +80,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Ana
 # Scan benchmark (dev-only, read-only; verifies totals against a generated manifest). Quick runs in CI.
 .\Tests\Benchmark-Scan.ps1 -TestDirectory "$T\bench"                       # Reference fixture, 3 runs, 3 cancels
 .\Tests\Benchmark-Scan.ps1 -TestDirectory "$T\bench" -BaselineFile <earlier Benchmark-Results.json>  # before/after table
+
+# Cleanup benchmark (dev-only; deletes only the files it generates in a disposable fixture, never real caches).
+# -AppDirectory benchmarks another copy (an older checkout or an extracted ZIP). A small run is in CI.
+.\Tests\Benchmark-Cleanup.ps1 -TestDirectory "$T\cbench"                    # 20,000 files, 3 runs, 5 stop and 2 parent-loss trials
+.\Tests\Benchmark-Cleanup.ps1 -TestDirectory "$T\cbench" -BaselineFile <earlier Benchmark-Cleanup-Results.json>
 
 # Release package -> dist\C-Drive-Space-Analyzer-v<version>.zip
 .\Build-Release.ps1 -StagingDirectory "$env:TEMP\cdsa-stage" -PackageDirectory "$env:TEMP\cdsa-dist"
