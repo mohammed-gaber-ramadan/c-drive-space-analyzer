@@ -2,7 +2,8 @@
 # Runs only in an isolated data folder (the UI gives every self-test a disposable CDSA_DATA_ROOT unless one is set) and
 # never opens real dialogs or Explorer. Expected values come from the documented defaults and the inputs typed here.
 # Evidence (screenshots, Result.txt) is written to <data folder>\SettingsSelfTest.
-$script:sst=[pscustomobject]@{Checks=0;Root=(Join-Path $script:DataPaths.DataRoot 'SettingsSelfTest');ConfirmAnswer=$true;Opened=$null;Picked=$null}
+$script:sst=[pscustomobject]@{Checks=0;Root=(Join-Path $script:DataPaths.DataRoot 'SettingsSelfTest');ConfirmAnswer=$true;Opened=$null;Picked=$null;Notes=''}
+$script:settingsTabContent=$mainTabs.Items[$script:settingsTabIndex].Content
 [void][IO.Directory]::CreateDirectory($script:sst.Root)
 if($script:DataPaths.DataRoot -ieq (Join-Path $env:LOCALAPPDATA 'CDriveSpaceAnalyzer')){throw 'Refusing to run the Settings self-test against the real data folder.'}
 function Assert-Settings([bool]$Condition,[string]$Message){if(-not $Condition){throw "FAILED: $Message"};$script:sst.Checks++}
@@ -128,15 +129,23 @@ $window.Add_Loaded({[void]$window.Dispatcher.BeginInvoke([Windows.Threading.Disp
         $content=$window.Content
         foreach($scale in @(1.5,2.0)){
             $content.LayoutTransform=New-Object Windows.Media.ScaleTransform($scale,$scale);$window.Width=[math]::Min(2400,1380*$scale/1.25);$window.Height=[math]::Min(1600,900*$scale/1.25);$window.UpdateLayout()
-            Assert-Settings (Test-InWindow (S 'SettingsSave') -and (S 'SettingsScroll').ActualWidth -gt 0) "At $([int]($scale*100))% scaling the action bar stays visible"
+            # What the page itself controls, on any screen: the bar stays docked at the bottom of the page and the content
+            # reflows without horizontal scrolling. A window cannot be larger than the screen, so the whole-window check
+            # needs a screen that can show a realistic scaled window (at least 540 logical pixels high, i.e. 1080p at 200%).
+            $pct=[int]($scale*100);$pageView=$script:settingsTabContent
+            $bar=(S 'SettingsSave').TranslatePoint((New-Object Windows.Point(0,0)),$pageView)
+            Assert-Settings ($bar.Y -ge 0 -and ($bar.Y+(S 'SettingsSave').ActualHeight) -le ($pageView.ActualHeight+1)) "At $pct% scaling the action bar stays docked at the bottom of the Settings page"
+            Assert-Settings ((S 'SettingsScroll').ExtentWidth -le ((S 'SettingsScroll').ViewportWidth+1)) "At $pct% scaling the page reflows without horizontal scrolling"
+            if(($window.ActualHeight/$scale) -ge 540){Assert-Settings (Test-InWindow (S 'SettingsSave')) "At $pct% scaling the action bar is visible in the window"}
+            else{$script:sst.Notes+="NOTE: whole-window check at $pct% skipped: this screen allows only $([int]($window.ActualHeight/$scale)) logical pixels of height (needs 540).`r`n"}
             Save-SettingsShot ("Settings-Scale-{0}" -f [int]($scale*100))
         }
         $content.LayoutTransform=[Windows.Media.Transform]::Identity;$window.Width=1080;$window.Height=700;$window.UpdateLayout()
         Assert-Settings (Test-InWindow (S 'SettingsSave')) 'At the minimum window size the action bar stays visible'
         Save-SettingsShot 'Settings-MinimumSize'
 
-        [IO.File]::WriteAllText((Join-Path $script:sst.Root 'Result.txt'),"PASS`r`nChecks: $($script:sst.Checks)`r`nData folder: $($script:DataPaths.DataRoot)")
-        Write-Host "$($script:sst.Checks) settings page checks passed. Evidence: $($script:sst.Root)"
+        [IO.File]::WriteAllText((Join-Path $script:sst.Root 'Result.txt'),"PASS`r`nChecks: $($script:sst.Checks)`r`nData folder: $($script:DataPaths.DataRoot)`r`n$($script:sst.Notes)")
+        Write-Host "$($script:sst.Checks) settings page checks passed. Evidence: $($script:sst.Root)";if($script:sst.Notes){Write-Host $script:sst.Notes}
         $window.Tag='PASS';$window.Close()
     }catch{
         [IO.File]::WriteAllText((Join-Path $script:sst.Root 'Result.txt'),"FAIL $($_.Exception.Message)`r`n$($_.ScriptStackTrace)")

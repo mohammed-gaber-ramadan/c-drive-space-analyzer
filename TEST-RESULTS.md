@@ -16,7 +16,7 @@ These checks ran on Windows PowerShell 5.1 / Windows 11 on branch `feature/1.6.6
   - **Conflict choice:** choosing a critical value above the warning value raises the warning value (20 to 50 GB) and says so.
   - **Portable layout:** a data folder that is the app folder imports nothing.
   - **Real processes, from a scratch app copy:** CLI engine (also runs first-time migration), companion worker, monitor with `-DataRoot` and without it (as an older task would run it), Safe Cleanup worker (an unapproved folder is refused, nothing deleted, audit in the data folder), and the maintenance worker inventory.
-- **`-SettingsSelfTest` (new): 37 checks passed, from the repository and a fresh ZIP.** It covers:
+- **`-SettingsSelfTest` (new): 40 checks passed, from the repository and a fresh ZIP.** It covers:
   - three sections with the documented defaults, data folder and migration status shown, action bar visible
   - field errors and disabled Save, valid unsaved changes, Save
   - shared values used by the drive cards, Today and monitoring
@@ -24,7 +24,8 @@ These checks ran on Windows PowerShell 5.1 / Windows 11 on branch `feature/1.6.6
   - monitoring thresholds read-only with links both ways; Discard; declined and confirmed Reset; Open folder
   - every field and enabled button reachable with Tab, with a visible focus border
   - import with a one-time choice (earlier folder unchanged)
-  - 150% and 200% scaling and the minimum window size
+  - 150% and 200% scaling (bar docked at the bottom of the page, no horizontal scrolling) and the minimum window size
+  - **Not run at 200%:** the whole-window check, because Windows will not make a window larger than the screen. This PC allows 441 logical pixels of height at 200% and the CI runner even less, while a realistic check needs 540 (a 1080p screen at 200%). The 200% screenshot is still taken, and the check is recorded as skipped in `Result.txt`.
 
   Screenshots: Normal, Invalid, Unsaved, KeyboardFocus, Choice, Scale-150, Scale-200, MinimumSize.
 - **Upgrade from the fresh ZIP extracted over an earlier folder:**
