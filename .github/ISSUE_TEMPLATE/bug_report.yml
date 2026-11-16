@@ -10,7 +10,7 @@ body:
 
         **Do not include** passwords, tokens, API keys or unnecessary personal data. Redact your Windows user name and profile paths (for example `C:\Users\<name>`) in logs and screenshots.
 
-        If this involves deleted, recycled or changed files or registry entries, say so under *Impact*. Safety defects are triaged first.
+        If this involves deleted, recycled or changed files or registry entries, say so under *Impact*. Safety defects get the `safety-review` label and are triaged first.
   - type: checkboxes
     id: duplicates
     attributes:
