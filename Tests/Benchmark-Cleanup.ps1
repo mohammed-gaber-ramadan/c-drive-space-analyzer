@@ -100,8 +100,12 @@ if($StopAtPermille -gt 0){
     # stop always lands part-way through deletion whatever the machine speed, then writes Stop.request. The time is
     # taken just BEFORE the file is created, so the measured latency is an upper bound.
     $at=[int][math]::Floor($inv.Files.Count*$StopAtPermille/1000);$watch=$inv.Files[$at];if($watch -isnot [string]){$watch=$watch.Path}
-    $writer=[powershell]::Create();[void]$writer.AddScript({param($f,$w) $limit=[Diagnostics.Stopwatch]::StartNew();while([IO.File]::Exists($w) -and $limit.Elapsed.TotalSeconds -lt 300){[Threading.Thread]::Sleep(1)};$t=[Diagnostics.Stopwatch]::GetTimestamp();[IO.File]::WriteAllText($f,'Benchmark stop');$t}).AddArgument($StopFile).AddArgument($watch)
+    # The writer signals once it is watching, and deletion starts only then: on a slow machine (CI) starting the
+    # writer's runspace could otherwise take longer than the whole cleanup, so the stop would land after the end.
+    $ready=[Threading.ManualResetEventSlim]::new($false)
+    $writer=[powershell]::Create();[void]$writer.AddScript({param($f,$w,$r) $r.Set();$limit=[Diagnostics.Stopwatch]::StartNew();while([IO.File]::Exists($w) -and $limit.Elapsed.TotalSeconds -lt 300){[Threading.Thread]::Sleep(1)};$t=[Diagnostics.Stopwatch]::GetTimestamp();[IO.File]::WriteAllText($f,'Benchmark stop');$t}).AddArgument($StopFile).AddArgument($watch).AddArgument($ready)
     $handle=$writer.BeginInvoke()
+    if(-not $ready.Wait(60000)){throw 'The stop writer did not start within 60 s.'}
 }
 $sw=[Diagnostics.Stopwatch]::StartNew()
 $r=if($fast){Invoke-SafeCleanupLocation -Path $Temp -ShouldStop $shouldStop -StopSignal $signal}else{Invoke-SafeCleanupLocation -Path $Temp -ShouldStop $shouldStop}
@@ -111,7 +115,9 @@ $observed=if($fast){$signal.StopObservedTimestamp}else{$script:stopTs}
 $latencyMs=$null;$lastAfterStop=$null
 if($written -and $observed){$latencyMs=($observed-$written)*1000.0/[Diagnostics.Stopwatch]::Frequency}
 if($fast -and $observed){$lastAfterStop=($signal.LastFileTimestamp -gt $observed)}
-[IO.File]::WriteAllText($Out,(ConvertTo-Json -Depth 4 -InputObject ([pscustomobject]@{Fast=$fast;Seconds=$seconds;ListingSeconds=$listing;Outcome=$r.Outcome;DeletedFiles=$r.DeletedFiles;DeletedBytes=[int64]$r.DeletedBytes;Failed=$r.Failed;SkippedLinks=$r.SkippedLinks;StopLatencyMs=$latencyMs;FileHandledAfterStop=$lastAfterStop})))
+# A stop written only after the last file was handled arrived too late to test anything (the run had nothing left to do).
+$stopAfterEnd=$false;if($fast -and $written -and -not $observed -and $signal.LastFileTimestamp -gt 0){$stopAfterEnd=($written -ge $signal.LastFileTimestamp)}
+[IO.File]::WriteAllText($Out,(ConvertTo-Json -Depth 4 -InputObject ([pscustomobject]@{Fast=$fast;Seconds=$seconds;ListingSeconds=$listing;Outcome=$r.Outcome;DeletedFiles=$r.DeletedFiles;DeletedBytes=[int64]$r.DeletedBytes;Failed=$r.Failed;SkippedLinks=$r.SkippedLinks;StopLatencyMs=$latencyMs;FileHandledAfterStop=$lastAfterStop;StopAfterEnd=$stopAfterEnd})))
 '@,[Text.UTF8Encoding]::new($false))
 
 function Invoke-Child([string]$Arguments){
@@ -181,11 +187,17 @@ $medianSeconds=Get-Median @($location|ForEach-Object Seconds)
 for($i=1;$i -le $StopTrials;$i++){
     # Spread the stop requests across the deletion (after 15% to 75% of the listed files are gone).
     $permille=[int](150+600*($i-1)/[math]::Max(1,$StopTrials-1))
-    $r=Invoke-LocationTrial "Stop trial $i" $permille;$stops.Add($r)
+    $r=Invoke-LocationTrial "Stop trial $i" $permille
+    if($r.Outcome -eq 'Completed' -and $r.PSObject.Properties['StopAfterEnd'] -and $r.StopAfterEnd){
+        # Only when the request was written after the last file: nothing was left to stop, so nothing was tested.
+        $script:inconclusive.Add("INCONCLUSIVE: Stop trial $i : the request was written after the last file was handled");continue
+    }
+    $stops.Add($r)
     Assert ($r.Outcome -eq 'Cancelled' -and $null -ne $r.StopLatencyMs) "Stop trial $i : the location stopped on the request ($($r.Outcome))"
     if($r.Fast){Assert ($r.FileHandledAfterStop -eq $false) "Stop trial $i : no file handled after the stop was seen"}
     Write-Output ("Stop trial {0}: request after {1:N1}% of the files, seen after {2:N2} ms, {3} files deleted before it" -f $i,($permille/10),$r.StopLatencyMs,$r.DeletedFiles)
 }
+if($StopTrials -gt 0){Assert ($stops.Count -gt 0) 'At least one stop trial actually tested a stop (not all inconclusive)'}
 if(-not $SkipWorker){for($i=1;$i -le $ParentTrials;$i++){$r=Invoke-WorkerTrial "Parent trial $i" -KillParent;if(-not $r){continue};$parents.Add($r);Write-Output ("Parent trial {0}: worker exited {1:N0} ms after the starting process was killed ({2} files deleted)" -f $i,$r.KillToExitMs,$r.DeletedFiles)}}
 
 $summary=[pscustomobject]@{
