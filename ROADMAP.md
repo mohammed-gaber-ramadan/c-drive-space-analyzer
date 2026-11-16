@@ -81,10 +81,23 @@ GitHub doesn't let you approve your own PR, and a second account you control wou
 Branch protection and required checks are not available on this private repo. The practical fallback is discipline plus visibility:
 - Never push directly to `main`; always merge through a PR.
 - Merge only when the PR shows CI green, and never with failing or pending checks.
-- Use a PR template with the summary, evidence and acceptance sections, so nothing is forgotten.
+- Use the PR template (`.github/PULL_REQUEST_TEMPLATE.md`) with the summary, evidence and acceptance sections, so nothing is forgotten.
 - Keep the local *pre-merge check* in `CLAUDE.md` (parse, tests, build).
 
 To get enforcement later, either make the repository public, which also makes standard Actions runners free, or upgrade the owner account to GitHub Pro. Both are owner decisions, listed below.
+
+### Bug tracking (GitHub Issues)
+
+**Why.** Bugs found in one PR and fixed in another, or never fixed, get lost in PR comments. One issue per defect gives a single place for the evidence, the fix and the release that shipped it. No project boards, status systems or automation services: Issues, closing keywords and labels are enough for one owner.
+
+**The lifecycle in short** (operational rules: `CLAUDE.md`, *Bug lifecycle*):
+1. **Discover.** Search existing issues first. Open one for confirmed bugs, regressions, safety defects, persistent tooling problems and unresolved known deviations, using the bug report form. A mistake caught and fixed inside the same unmerged PR stays in that PR's review notes.
+2. **Investigate.** Reproduction, expected vs actual, impact, environment, version and commit. A *suspected* cause is not a confirmed root cause.
+3. **Fix.** A branch and PR linked to the issue, with a regression test whose expected result is independently known. `Fixes #N` only for a complete fix targeting `main`; otherwise a non-closing reference.
+4. **Resolve.** Merge after tests, review and owner acceptance; GitHub then closes the issue. Check post-merge CI and the affected workflow, and reopen if the fix fails.
+5. **Release.** A closed issue means *fixed on `main`, unreleased*. When a release ships it, the issue gets a `Released in vX.Y.Z` comment with the release link.
+
+**This roadmap links to issues instead of repeating them.** When a release section depends on a bug, write `#N` there and keep the details in the issue.
 
 ### Decisions vs routine choices
 
