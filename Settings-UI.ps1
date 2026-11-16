@@ -2,7 +2,7 @@
 # One authoritative model (Modules\AppData.psm1): fields are generated from its definitions, validated with its rules and
 # saved atomically to the per-user data folder. Saving or resetting writes only Settings.json: it never starts a cleanup,
 # never changes monitoring, and never touches history, backups or Keep decisions.
-$script:settingsControls=@{};$script:settingsFields=[ordered]@{};$script:settingsSaved=$null;$script:settingsLoading=$false
+$script:settingsControls=@{};$script:settingsFields=[ordered]@{};$script:settingsSaved=$null;$script:settingsLoading=$false;$script:settingsHold=$false
 $settingsXml=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Views\Settings.xaml'))
 $settingsView=[Windows.Markup.XamlReader]::Parse($settingsXml)
 $settingsTab=New-Object Windows.Controls.TabItem;$settingsTab.Content=$settingsView;[void]$mainTabs.Items.Add($settingsTab)
@@ -67,7 +67,9 @@ function Update-SettingsState {
     $dirty=Test-SettingsDirty
     (S 'SettingsDirtyText').Visibility=$(if($dirty){'Visible'}else{'Collapsed'})
     if($dirty -and -not $check.Valid){(S 'SettingsDirtyText').Text="Unsaved changes - fix $(@($check.Errors).Count) field(s) to save"}else{(S 'SettingsDirtyText').Text='Unsaved changes'}
-    (S 'SettingsSave').IsEnabled=($dirty -and $check.Valid);(S 'SettingsDiscard').IsEnabled=$dirty
+    # While retention is paused, saving the shown values (even unchanged) is the owner's explicit decision to resume it.
+    if($script:settingsHold -and -not $dirty){(S 'SettingsDirtyText').Visibility='Visible';(S 'SettingsDirtyText').Text='Retention is paused - Save to confirm the limits shown'}
+    (S 'SettingsSave').IsEnabled=(($dirty -or $script:settingsHold) -and $check.Valid);(S 'SettingsDiscard').IsEnabled=$dirty
     return $check
 }
 function Set-SettingsFeedback([string]$Text,[string]$Kind='Success'){(S 'SettingsFeedback').Text=$Text;(S 'SettingsFeedback').Foreground=$(if($Kind -eq 'Success'){'#18864B'}else{'#B42318'})}
@@ -97,6 +99,9 @@ function Load-SettingsPage {
     $script:settingsLoading=$true
     try{foreach($f in $script:settingsFields.Values){$f.Box.Text=Format-SettingValue $state.Values.($f.Definition.Key)}}finally{$script:settingsLoading=$false}
     $issues=@($state.Issues);if($script:DataPaths.PSObject.Properties['MigrationError'] -and $script:DataPaths.MigrationError){$issues=@($script:DataPaths.MigrationError)+$issues}
+    $hold=(Get-CdsaMigrationStatus).Hold;$script:settingsHold=[bool]$hold
+    if($hold){$issues=@("Automatic removal of old snapshots and report folders is paused. $($hold.Reason) Until your earlier retention settings are read, nothing imported is removed. Close the program using the file and choose Retry, or save the values shown to use them.")+$issues}
+    (S 'SettingsRetry').Visibility=$(if($hold){'Visible'}else{'Collapsed'})
     (S 'SettingsIssueText').Text=($issues -join "`n");(S 'SettingsIssueBanner').Visibility=$(if($issues.Count){'Visible'}else{'Collapsed'})
     Update-SettingsMigrationView
     [void](Update-SettingsState)
@@ -144,9 +149,18 @@ function Import-SettingsFromFolder {
     try{[void](Invoke-CdsaMigration -SourceRoot $source -AppVersion $script:AppVersion)}catch{Set-SettingsFeedback "Import failed: $($_.Exception.Message)" 'Error';return}
     Publish-SharedSettings;Load-SettingsPage;Set-SettingsFeedback 'Import finished. See Migration for what was copied.'
 }
+function Retry-SettingsMigration {
+    # Reads the earlier Settings.json again (after the program that held it was closed). Same steps as the start-up retry.
+    if(Test-AnyOperationActive){Set-SettingsFeedback 'Wait for the running operation to finish before retrying.' 'Error';return}
+    $hold=(Get-CdsaMigrationStatus).Hold;if(-not $hold){return}
+    try{[void](Invoke-CdsaMigration -SourceRoot ([string]$hold.Source) -AppVersion $script:AppVersion -SettingsRetry)}catch{Set-SettingsFeedback "Retry failed: $($_.Exception.Message)" 'Error';return}
+    Publish-SharedSettings;Load-SettingsPage
+    if((Get-CdsaMigrationStatus).Hold){Set-SettingsFeedback 'The earlier settings still could not be read. Nothing was removed; try again after closing the program that uses the file.' 'Error'}else{Set-SettingsFeedback 'Earlier settings recovered. Retention now follows them.'}
+}
 function Show-SettingsPage {if(-not (Test-SettingsDirty)){Load-SettingsPage};Show-Page $script:settingsTabIndex 'Settings'}
 function Show-PendingSettingsChoice {
     # One clear prompt at start while migrated settings still need the owner's choice; the choice itself is on the page.
+    if((Get-CdsaMigrationStatus).Hold){[void][Windows.MessageBox]::Show('Your earlier settings file could not be read, so automatic removal of old snapshots and reports is paused and nothing imported is lost. Close the program that uses the file and choose Retry on the Settings page, or save the values shown there.','Earlier settings not read yet','OK','Warning');Show-SettingsPage;return}
     if($script:DataPaths.MigrationError){[void][Windows.MessageBox]::Show($script:DataPaths.MigrationError,'Earlier data not copied yet','OK','Warning');Show-SettingsPage;return}
     if(@((Get-CdsaMigrationStatus).Pending).Count){
         [void][Windows.MessageBox]::Show('Your earlier full-scan and monitoring settings used different values for the same warning. Both were kept. Choose which to use on the Settings page.','Settings need your choice','OK','Information')
@@ -161,6 +175,7 @@ function Show-PendingSettingsChoice {
 (S 'SettingsOpenDataFolder').Add_Click({& $script:settingsOpenFolder $script:DataPaths.DataRoot})
 (S 'SettingsOpenMonitoring').Add_Click({Load-MonitorSettings;Show-Page 8 'Quiet monitoring'})
 (S 'SettingsImport').Add_Click({Import-SettingsFromFolder})
+(S 'SettingsRetry').Add_Click({Retry-SettingsMigration})
 (D 'MonitorOpenSettings').Add_Click({Show-SettingsPage})
 function Confirm-CloseWithUnsavedSettings {
     # Called first by the window's Closing handler (before any running work is stopped), so answering No keeps everything running.

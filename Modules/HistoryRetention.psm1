@@ -40,11 +40,19 @@ function Remove-AppOwnedTree([string]$Path){
     for($i=$directories.Count-1;$i -ge 0;$i--){[IO.Directory]::Delete($directories[$i],$false)}
 }
 
+function Test-RetentionHold([string]$Directory){
+    # A retention hold (Migration\Retention-Hold.json in the data folder that holds this History or Reports folder) means
+    # the user's retention preference could not be recovered from an earlier version; nothing is pruned until it is
+    # (Modules\AppData.psm1). Every pruning caller (start-up, scans, reports) goes through the two functions below.
+    try{$parent=Split-Path ([IO.Path]::GetFullPath($Directory)) -Parent;return [IO.File]::Exists((Join-Path (Join-Path $parent 'Migration') 'Retention-Hold.json'))}catch{return $false}
+}
+
 function Remove-ExpiredReportFolders {
     [CmdletBinding(SupportsShouldProcess)]
     param([Parameter(Mandatory)][string]$ReportsDirectory,[int]$KeepPerKind=30,[string[]]$Exclude=@())
     $removed=0;$failed=0
-    if($KeepPerKind -le 0 -or -not [IO.Directory]::Exists($ReportsDirectory) -or (Test-IsReparsePoint $ReportsDirectory)){return [pscustomobject]@{Removed=0;Failed=0}}
+    if($KeepPerKind -le 0 -or -not [IO.Directory]::Exists($ReportsDirectory) -or (Test-IsReparsePoint $ReportsDirectory)){return [pscustomobject]@{Removed=0;Failed=0;Held=$false}}
+    if(Test-RetentionHold $ReportsDirectory){return [pscustomobject]@{Removed=0;Failed=0;Held=$true}}
     $excluded=@($Exclude|Where-Object{$_}|ForEach-Object{[IO.Path]::GetFullPath($_).TrimEnd('\')})
     $folders=@([IO.Directory]::GetDirectories($ReportsDirectory))
     foreach($kind in $script:ReportFolderKinds.Keys){
@@ -58,19 +66,20 @@ function Remove-ExpiredReportFolders {
             }catch{$failed++}
         }
     }
-    return [pscustomobject]@{Removed=$removed;Failed=$failed}
+    return [pscustomobject]@{Removed=$removed;Failed=$failed;Held=$false}
 }
 
 function Remove-ExpiredSnapshots {
     [CmdletBinding(SupportsShouldProcess)]
     param([Parameter(Mandatory)][string]$HistoryDirectory,[int]$Keep=60)
     $removed=0;$failed=0
-    if($Keep -le 0 -or -not [IO.Directory]::Exists($HistoryDirectory)){return [pscustomobject]@{Removed=0;Failed=0}}
+    if($Keep -le 0 -or -not [IO.Directory]::Exists($HistoryDirectory)){return [pscustomobject]@{Removed=0;Failed=0;Held=$false}}
+    if(Test-RetentionHold $HistoryDirectory){return [pscustomobject]@{Removed=0;Failed=0;Held=$true}}
     $snapshots=@([IO.Directory]::GetFiles($HistoryDirectory)|Where-Object{[IO.Path]::GetFileName($_) -match $script:SnapshotPattern}|Sort-Object {[IO.Path]::GetFileName($_)} -Descending)
     foreach($file in @($snapshots|Select-Object -Skip $Keep)){
         try{if($PSCmdlet.ShouldProcess($file,'Remove expired scan snapshot')){[IO.File]::Delete($file);$removed++}}catch{$failed++}
     }
-    return [pscustomobject]@{Removed=$removed;Failed=$failed}
+    return [pscustomobject]@{Removed=$removed;Failed=$failed;Held=$false}
 }
 
-Export-ModuleMember -Function Get-RetentionCount,Remove-ExpiredReportFolders,Remove-ExpiredSnapshots
+Export-ModuleMember -Function Get-RetentionCount,Test-RetentionHold,Remove-ExpiredReportFolders,Remove-ExpiredSnapshots

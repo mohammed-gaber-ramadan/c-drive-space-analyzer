@@ -125,6 +125,24 @@ $window.Add_Loaded({[void]$window.Dispatcher.BeginInvoke([Windows.Threading.Disp
         Assert-Settings ((S 'SettingsConflictBanner').Visibility -ne 'Visible' -and (([IO.File]::ReadAllText($script:DataPaths.Settings)|ConvertFrom-Json).LowFreeSpaceGB) -eq 15 -and $script:SharedSettings.LowFreeSpaceGB -eq 15) 'The choice is applied once and the banner closes'
         Assert-Settings ([IO.File]::ReadAllText((Join-Path $legacy 'Settings.json')) -like '*"LowFreeSpaceGB":12*') 'The earlier folder is not changed by the import'
 
+        # Paused retention: an earlier copy whose Settings.json is locked, imported into a data folder with no settings of its
+        # own (the earlier preference is unknown). The page explains it, offers Retry, and lets the owner confirm the values.
+        [IO.File]::Delete($script:DataPaths.Settings)
+        $lockedCopy=$script:DataPaths.DataRoot+'-LockedCopy';[void][IO.Directory]::CreateDirectory((Join-Path $lockedCopy 'History'))
+        [IO.File]::WriteAllText((Join-Path $lockedCopy 'Settings.json'),'{"Version":"1.5.1","SnapshotsRetained":0,"ReportsRetainedPerKind":0}')
+        $settingsLock=[IO.File]::Open((Join-Path $lockedCopy 'Settings.json'),'Open','Read','None')
+        try{
+            $script:sst.Picked=$lockedCopy;Invoke-SettingsButton 'SettingsImport'
+            Assert-Settings ((S 'SettingsIssueBanner').Visibility -eq 'Visible' -and (S 'SettingsIssueText').Text -like '*removal of old snapshots and report folders is paused*' -and (S 'SettingsRetry').Visibility -eq 'Visible') 'A locked earlier Settings.json shows that pruning is paused and offers Retry'
+            Assert-Settings ((S 'SettingsSave').IsEnabled -and (S 'SettingsDirtyText').Text -like '*Save to confirm*') 'While paused, the values shown can be confirmed with Save'
+            Save-SettingsShot 'Settings-Paused'
+            Invoke-SettingsButton 'SettingsRetry'
+            Assert-Settings ((S 'SettingsRetry').Visibility -eq 'Visible' -and (S 'SettingsFeedback').Text -like '*still could not be read*') 'Retry while the file is still locked keeps the pause and says so'
+        }finally{$settingsLock.Dispose()}
+        Invoke-SettingsButton 'SettingsRetry'
+        $recovered=[IO.File]::ReadAllText($script:DataPaths.Settings)|ConvertFrom-Json
+        Assert-Settings ($recovered.SnapshotsRetained -eq 0 -and $recovered.ReportsRetainedPerKind -eq 0 -and (S 'SettingsRetry').Visibility -ne 'Visible' -and (S 'SettingsIssueBanner').Visibility -ne 'Visible') 'After unlocking, Retry recovers the earlier keep-everything preference and the pause ends'
+
         # Resizing and 150% / 200% display scaling: the action bar stays on screen and the page reflows.
         $content=$window.Content
         foreach($scale in @(1.5,2.0)){

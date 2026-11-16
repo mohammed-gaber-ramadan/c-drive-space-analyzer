@@ -126,11 +126,13 @@ try{
     try{Resolve-CdsaSettingConflict -Key 'LowFreeSpaceGB' -Value 99 -DataRoot (Join-Path $root 'Data2')}catch{$threw=$true}
     Assert $threw 'Only an offered value can be chosen'
 
-    # An unreadable earlier Settings.json is kept in the backup and not imported.
+    # A malformed earlier Settings.json is kept in the backup and not imported. Its preferences are unknown, so no settings
+    # are saved in their place and pruning is held (issue: unreadable settings led to default retention pruning imports).
     $broken=Join-Path $root 'BrokenApp';Write-Text (Join-Path $broken 'Settings.json') '{broken';Write-Text (Join-Path $broken 'History\Kept-Items.json') '[]'
     $b=Invoke-CdsaMigration -SourceRoot $broken -DataRoot (Join-Path $root 'Data3') -Automatic
     $bRun=@($b.Runs)[0]
-    Assert ((Read-CdsaSettings (Join-Path $root 'Data3\Settings.json')).Values.LowFreeSpaceGB -eq 10 -and [IO.File]::ReadAllText((Join-Path $bRun.Backup 'Settings.json')) -eq '{broken' -and @($bRun.Notes|Where-Object{$_ -like '*could not be read*'}).Count -eq 1) 'An unreadable earlier Settings.json is kept in the backup, not imported, and reported'
+    Assert ([IO.File]::ReadAllText((Join-Path $bRun.Backup 'Settings.json')) -eq '{broken' -and @($bRun.Notes|Where-Object{$_ -like '*not valid settings data*verified copy is in the migration backup*'}).Count -eq 1) 'A malformed earlier Settings.json is kept as a verified backup, not imported, and reported truthfully'
+    Assert (-not [IO.File]::Exists((Join-Path $root 'Data3\Settings.json')) -and [IO.File]::Exists((Join-Path $root 'Data3\Migration\Retention-Hold.json')) -and -not $bRun.Complete) 'No settings are saved in place of unknown preferences; pruning is held and the run is recorded as incomplete'
     # A fresh install (only the shipped defaults) imports nothing customized.
     $fresh=Join-Path $root 'FreshApp';Copy-Item (Join-Path $app 'Settings.json') $fresh -Force -ErrorAction SilentlyContinue;if(-not [IO.File]::Exists($fresh)){[void][IO.Directory]::CreateDirectory($fresh);Copy-Item (Join-Path $app 'Settings.json') (Join-Path $fresh 'Settings.json')}
     $f=Invoke-CdsaMigration -SourceRoot $fresh -DataRoot (Join-Path $root 'Data4') -Automatic
