@@ -14,6 +14,8 @@ try{
     if($task.Definition.Principal.RunLevel -ne 0){throw 'Task unexpectedly requests elevated privileges.'}
     $arguments=$task.Definition.Actions.Item(1).Arguments
     if($arguments -notlike '*-Scheduled*' -or $arguments -notlike ('*'+$root+'*')){throw 'Task action is not bound to this installation.'}
+    # 1.6.6: the task names its data folder (here the folder that holds the test History) explicitly.
+    if($arguments -notlike ('*-DataRoot "'+$root+'"*')){throw "Task action does not name its data folder: $arguments"}
     if(-not (Read-QuietSettings $history).Enabled){throw 'Enable did not persist.'}
     [void]$task.Run($null)
     $deadline=[datetime]::UtcNow.AddSeconds(30)

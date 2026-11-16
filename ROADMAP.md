@@ -157,21 +157,22 @@ These extend `SAFETY-MODEL.md`. They apply to all work below.
    - It must produce **the same totals and coverage** as the baseline on the fixture tree, with no parent/child double counting.
    - Cancellation latency must not get worse.
    - **Target:** 3× faster on the reference fixture, a target to measure, not a promise.
-5. **Faster Safe Cleanup (1.6.5).** *(Implemented on branch `feature/1.6.5-faster-safe-cleanup`; awaiting owner acceptance. Results in `TEST-RESULTS.md`.)* After 1.6.4, cleanup (about 1,340 files/s on a 20,000-file fixture, about 500 files/s on a real Temp folder) became the slow step. Option B of the owner-approved brief:
+5. **Faster Safe Cleanup (1.6.5).** *(Done: PR #9, merged 2026-11-16 as `9c4a70a` after owner acceptance; a benchmark race found by post-merge CI was fixed in PR #10, `f50836c`. Results in `TEST-RESULTS.md`.)* After 1.6.4, cleanup (about 1,340 files/s on a 20,000-file fixture, about 500 files/s on a real Temp folder) became the slow step. Option B of the owner-approved brief:
    - The per-file loop and the per-folder listing move into C# in `Modules/SafeCleanup.psm1`. Every file still goes through the **unchanged** `CdsaSafeDelete.TryDelete` (open without following the last link, real final location inside the root, delete through the same handle).
    - The worker's stop signal (`Stop.request` and the starting app) is checked **before every file** inside the C# loop. No polling interval.
    - The same progress fields (fast mode may report more often; the worker still writes status at most every 250 ms), the correlated audit records, the three separate byte numbers and interrupted-run reporting (never resumed) are unchanged.
    - **Targets (measured, not promised):** 20,000-file fixture at most 9.5 s in-process; stop seen within 100 ms of `Stop.request`; parent loss within 1 s.
    - **Not in scope (held):** opening children relative to a parent handle, POSIX delete semantics, parallel deletion, and any antivirus setting.
    - `safety-review` label, adversarial fast-mode fixtures, mutation checks, fresh-context review, owner reads the risky diff.
-6. **Essential settings page (1.6.6).** Minimum folder size, large-file size, log/cache/growth thresholds, low-free-space budget, and retention. Inputs are validated, `Settings.json` is written atomically, and the file is never overwritten when unreadable.
-   - **Before implementation, the owner decides threshold scope.** Today there are three separate sets:
-     - `Settings.json` (full scans)
-     - `History\Quiet-Settings.json` (Today and monitoring)
-     - hard-coded 10/20 GB health colours in `Update-DriveCards`
-   - **The owner also decides the data location:** portable beside the app (today), or per-user `%LOCALAPPDATA%` (needed for installed mode). The ZIP currently ships `Settings.json`, so extracting over an old copy replaces the user's settings.
-   - Claude brings a short options note with a recommendation first.
-
+6. **Essential settings page and per-user data folder (1.6.6).** *(Implemented on branch `feature/1.6.6-essential-settings`; awaiting owner acceptance. Brief, acceptance criteria and results in the PR and `TEST-RESULTS.md`.)*
+   - **Owner decisions (2026-11-16):**
+     - One shared set of warning thresholds for full scans, Today, quiet monitoring and the drive cards. Scan-display filters, monitoring schedules, watched locations and notification preferences stay separate.
+     - Persistent user data lives in `%LOCALAPPDATA%\CDriveSpaceAnalyzer`, separate from the app files.
+   - **One settings model** (`Modules/AppData.psm1`): validated, atomic, never silently overwrites an unreadable file. The Settings page has three sections (scan preferences, shared warnings, data and retention), a sticky Save/Discard/Reset bar, field-level errors, keyboard access, and has been checked at 150% and 200% scaling.
+   - **Copy-only, verified migration** with a backup. The source is never changed. Conflicting customized thresholds are kept for a one-time choice. Every entry point and the scheduled monitor resolve the same data folder.
+   - `safety-review`: it moves registry backups, audits and Keep decisions, and changes the scheduled-task arguments.
+7. **Release-build fix (issue #8, queued; separate PR before the 1.6 release).** `Build-Release.ps1` fails inside a git worktree because `.git` is a file there.
+8. **Before the 1.6 release candidate:** complete the carried-forward UI checks below (repository and extracted ZIP), then prepare a release candidate ZIP for the owner's own testing. No tags or publishing without the owner's approval. The real Temp folder is never cleaned automatically for benchmarking.
 **Exclusions.** Themes, onboarding tours, new cleanup roots, treemap, drive selection.
 **Dependencies and risks.** Increments 2 and 5 touch a destructive path, so they carry the `safety-review` label and need owner approval. Increment 4 risks silently changing totals, which the benchmark comparison guards against.
 **Acceptance criteria.**
@@ -188,7 +189,7 @@ These extend `SAFETY-MODEL.md`. They apply to all work below.
 - The extracted ZIP runs `-SelfTest`, `-ProgressSelfTest` and the cleanup fixture.
 - The carried-forward UI checks below have been run, or stay explicitly open for the public beta gate.
 
-**Carried-forward UI checks (open; must pass before public release).** These local WPF self-tests wait for the window's first paint, so they could not run while the Windows session was locked during 1.6.2. CI runs only `-ProgressSelfTest`. Run each from the repository *and* from an extracted release ZIP on an unlocked session, and record the result in `TEST-RESULTS.md`:
+**Carried-forward UI checks.** *(Run 2026-11-16 on the 1.6.6 branch, each with an isolated data folder: all passed from the repository and from a freshly extracted ZIP. Re-run them on the release candidate and on a clean VM before the public beta.)* These local WPF self-tests wait for the window's first paint, so they could not run while the Windows session was locked during 1.6.2. CI runs only `-ProgressSelfTest`. Run each from the repository *and* from an extracted release ZIP on an unlocked session, and record the result in `TEST-RESULTS.md`:
 - `-ProgressSelfTest`
 - `-SelfTest -SelfTestTarget <fixture of at least 1 MB>`
 - `-MaintenanceSelfTest`

@@ -33,6 +33,7 @@ jobs:
           & .\Tests\Test-SafeCleanup.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup"
           & .\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup-worker"
           & .\Tests\Test-SafeCleanupFastMode.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup-fast"
+          & .\Tests\Test-AppData.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-appdata"
       - name: Background Safe Cleanup UI regression (20,000 disposable files)
         shell: powershell
         run: |
@@ -58,6 +59,12 @@ jobs:
         run: |
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -ProgressSelfTest
           if ($LASTEXITCODE -ne 0) { throw 'Progress UI regression failed.' }
+      - name: Settings page UI regression (isolated data folder; screenshots in the data folder)
+        shell: powershell
+        run: |
+          $env:CDSA_DATA_ROOT = "$env:RUNNER_TEMP\cdsa-settings-ui"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -SettingsSelfTest
+          if ($LASTEXITCODE -ne 0) { Get-Content "$env:RUNNER_TEMP\cdsa-settings-ui\SettingsSelfTest\Result.txt" -ErrorAction SilentlyContinue; throw 'Settings UI regression failed.' }
       - name: Build portable package
         shell: powershell
         run: .\Build-Release.ps1 -StagingDirectory "$env:RUNNER_TEMP\cdsa-stage" -PackageDirectory dist

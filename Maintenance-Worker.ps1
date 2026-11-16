@@ -10,8 +10,10 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
-if(-not $HistoryDirectory){$HistoryDirectory=Join-Path $PSScriptRoot 'History'}
-if(-not $SettingsPath){$SettingsPath=Join-Path $PSScriptRoot 'Maintenance-Settings.json'}
+# Default locations: the per-user data folder (Modules\AppData.psm1), shared with the UI and the other workers.
+Import-Module (Join-Path $PSScriptRoot 'Modules\AppData.psm1') -Force
+if(-not $HistoryDirectory){$HistoryDirectory=(Get-CdsaPaths).History}
+if(-not $SettingsPath){$SettingsPath=(Get-CdsaPaths).MaintenanceSettings}
 Import-Module (Join-Path $PSScriptRoot 'Modules\ProgramMaintenance.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Modules\ProgramReview.psm1') -Force
 [void][IO.Directory]::CreateDirectory($OutputDirectory)

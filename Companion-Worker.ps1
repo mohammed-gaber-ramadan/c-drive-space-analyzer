@@ -2,7 +2,8 @@
 param([ValidateSet('QuickCheck','AppStorage')][string]$Mode='QuickCheck',[Parameter(Mandatory)][string]$OutputDirectory,[string]$ProgramFile,[string]$HistoryDirectory)
 $ErrorActionPreference='Stop';Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'Modules\StorageCompanion.psm1') -Force
-if(-not $HistoryDirectory){$HistoryDirectory=Join-Path $PSScriptRoot 'History'}
+Import-Module (Join-Path $PSScriptRoot 'Modules\AppData.psm1') -Force
+if(-not $HistoryDirectory){$HistoryDirectory=(Get-CdsaPaths).History}
 [void][IO.Directory]::CreateDirectory($OutputDirectory)
 function Status([string]$Message,[int]$Percent=-1){try{[IO.File]::WriteAllText((Join-Path $OutputDirectory 'Status.json'),([pscustomobject]@{Message=$Message;Percent=$Percent;Updated=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json -Compress))}catch{}}
 try{

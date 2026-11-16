@@ -16,7 +16,8 @@ Read before changing behaviour: `ARCHITECTURE.md`, `SAFETY-MODEL.md`, `CONTRIBUT
 - **Target Windows PowerShell 5.1** (`powershell.exe`), not PowerShell 7. Do not use `??`, `?.`, ternaries, `-Parallel`, `ConvertFrom-Json -AsHashtable`, or `&&`/`||`.
 - **Runtime: no third-party modules or downloads.** Shipped code uses built-in .NET/WPF/COM only. Development-only tools (Pester, PSScriptAnalyzer) are allowed if pinned to exact versions and kept out of the release package.
 - `Set-StrictMode -Version Latest` and `$ErrorActionPreference='Stop'` are used everywhere. Probe optional properties with `PSObject.Properties['X']` (or `Get-Field`), never by bare access.
-- **Measurement, monitoring and companion code must never mutate the filesystem or registry** beyond the app's own `Reports/` and `History/`.
+- **Measurement, monitoring and companion code must never mutate the filesystem or registry** beyond the app's own `Reports/` and `History/` in the data folder.
+- **Persistent data lives in the per-user data folder** (`%LOCALAPPDATA%\CDriveSpaceAnalyzer`). Resolve every data path through `Get-CdsaPaths` (`Modules/AppData.psm1`), never `Join-Path $PSScriptRoot 'History'`. Tests set `CDSA_DATA_ROOT` to a disposable folder, and UI self-tests get one automatically. Never point a test at the real data folder.
 - Destructive actions (Safe Cleanup, recycling, registry residue removal, uninstall launch) must keep these protections: explicit user confirmation, **revalidation at action time** (fingerprint/length/timestamp/ownership/reparse-ancestor checks), audit before and after, and Recycle Bin or verified backups where documented. Never add a permanent-delete fallback.
 - New cleanup roots go only in `Modules/CleanupPolicy.psm1` as **exact current-user paths**, with adversarial fixtures. A folder named "Cache" does not prove the contents are safe to delete.
 - Never follow reparse points (junctions/symlinks/cloud placeholders). Use `Test-NoReparseAncestor` for any path you act on.
@@ -41,6 +42,8 @@ Read before changing behaviour: `ARCHITECTURE.md`, `SAFETY-MODEL.md`, `CONTRIBUT
 | `Modules/ProgramReview.psm1` | Recommendations, sorting, residue discovery, registry backup/remove/restore |
 | `Modules/StorageCompanion.psm1` | Bounded measurement, Today summary, quiet settings/state, scheduled-task lifecycle |
 | `SafeCleanup-UI.ps1` / `SafeCleanup-Worker.ps1` | Safe Cleanup controller (preview → confirm → background clean, cooperative stop, close/restart handling) and its worker process |
+| `Modules/AppData.psm1` | Per-user data folder and the one settings model: `Get-CdsaPaths` (every History/Reports/Settings path), validation, atomic save, copy-only migration from the app folder |
+| `Settings-UI.ps1` / `Views/Settings.xaml` | Settings page controller (tab 10) |
 | `Modules/ScanInventory.psm1` | Single-pass scan inventory (compiled C# folder lister): every scan finding is derived from one listing per folder. Scan-scoped, read-only, never deletion authority |
 | `Modules/SafeCleanup.psm1` | The only Safe Cleanup deletion path: validation, per-file revalidation, correlated audit, interrupted-run reports (used by the worker and both UIs) |
 | `Modules/HistoryRetention.psm1` | Prunes the app's own timestamped `Reports\*` folders and `History\Snapshot-*.json` (link-safe) |
@@ -73,6 +76,8 @@ $T="$env:TEMP\cdsa-tests"
 .\Tests\Test-SafeCleanup.ps1      -TestDirectory "$T\sc"
 .\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$T\scw"   # also launches the app with -CleanupRestartSelfTest
 .\Tests\Test-SafeCleanupFastMode.ps1 -TestDirectory "$T\scf"  # the worker's fast mode (C# loop, stop signal before every file)
+.\Tests\Test-AppData.ps1         -TestDirectory "$T\ad"   # data folder, settings model, migration, every entry point
+$env:CDSA_DATA_ROOT="$T\settings-ui"; powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -SettingsSelfTest  # screenshots in <data folder>\SettingsSelfTest
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -CleanupSelfTest -SelfTestTarget "$T\ui"  # 20k-file UI run, stop/fail/crash/close; screenshots in the fixture
 .\Tests\Test-ReleaseConsistency.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -ProgressSelfTest

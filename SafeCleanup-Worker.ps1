@@ -20,7 +20,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot 'Modules\SafeCleanup.psm1') -Force
-if(-not $HistoryDirectory){$HistoryDirectory=Join-Path $PSScriptRoot 'History'}
+Import-Module (Join-Path $PSScriptRoot 'Modules\AppData.psm1') -Force
+if(-not $HistoryDirectory){$HistoryDirectory=(Get-CdsaPaths).History}
 [void][IO.Directory]::CreateDirectory($OutputDirectory)
 $statusPath=Join-Path $OutputDirectory 'Status.json'
 $stopPath=Join-Path $OutputDirectory 'Stop.request'

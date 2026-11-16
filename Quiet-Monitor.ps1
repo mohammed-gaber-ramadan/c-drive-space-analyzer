@@ -1,8 +1,11 @@
 #requires -Version 5.1
-param([switch]$Scheduled,[switch]$NoNotification,[string]$HistoryDirectory)
+param([switch]$Scheduled,[switch]$NoNotification,[string]$HistoryDirectory,[string]$DataRoot)
 $ErrorActionPreference='Stop';Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'Modules\StorageCompanion.psm1') -Force
-if(-not $HistoryDirectory){$HistoryDirectory=Join-Path $PSScriptRoot 'History'}
+# The scheduled task passes -DataRoot (registered by 1.6.6+). Older tasks pass nothing and use the per-user data folder.
+Import-Module (Join-Path $PSScriptRoot 'Modules\AppData.psm1') -Force
+if($DataRoot){$env:CDSA_DATA_ROOT=$DataRoot}
+if(-not $HistoryDirectory){$HistoryDirectory=(Initialize-CdsaData -AppDirectory $PSScriptRoot).History}
 $mutex=New-Object Threading.Mutex($false,('Local\'+(Get-QuietTaskName $PSScriptRoot)))
 $owned=$false
 try{

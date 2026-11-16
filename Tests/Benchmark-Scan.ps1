@@ -96,7 +96,7 @@ public static class CdsaBenchNative {
 # ---------------------------------------------------------------- layout ----
 $bench=Join-Path $testRoot ('Benchmark-'+(Get-Date -Format 'yyyyMMdd-HHmmss'))
 $fixtureRoot=Join-Path $bench 'Fixture';$outside=Join-Path $bench 'Sentinel';$fakeProfile=Join-Path $bench 'FakeProfile'
-$appCopy=Join-Path $bench 'App';$runsDir=Join-Path $bench 'Runs'
+$appCopy=Join-Path $bench 'App';$scratchData=Join-Path $bench 'Data';$runsDir=Join-Path $bench 'Runs'
 foreach($d in @($bench,$appCopy,(Join-Path $appCopy 'Modules'),$runsDir)){[void][IO.Directory]::CreateDirectory($d)}
 # Only what the engine loads: the script, its modules, Version.json and Settings.json.
 foreach($name in @('C-Drive-Space-Analyzer.ps1','Version.json','Settings.json')){Copy-Item -LiteralPath (Join-Path $app $name) -Destination $appCopy}
@@ -270,6 +270,9 @@ function Start-Engine([string]$RunDir,[ValidateSet('Timed','LargeFiles','Overlap
     if(-not $RealDrive){foreach($name in @('USERPROFILE','LOCALAPPDATA','APPDATA')){$psi.EnvironmentVariables[$name]=$fakeProfile}}
     # Engines that support it record how much they listed (counts only, no paths); older engines ignore this.
     $psi.EnvironmentVariables['CDSA_SCAN_STATS_FILE']=(Join-Path $RunDir 'Scan-Stats.json')
+    # 1.6.6+ engines keep their snapshot and settings in a per-user data folder: give them a scratch one inside the
+    # benchmark folder (older engines ignore this and write to the scratch app copy's History, which is read too).
+    $psi.EnvironmentVariables['CDSA_DATA_ROOT']=$scratchData
     $proc=[Diagnostics.Process]::Start($psi);$script:currentProcess=$proc
     $handle=$proc.Handle  # keep the handle so exit time, CPU and peak memory stay readable after exit
     return [pscustomobject]@{Process=$proc;Handle=$handle;Progress=$progress;Output=$output;Stats=(Join-Path $RunDir 'Scan-Stats.json');Watch=[Diagnostics.Stopwatch]::StartNew();Started=$proc.StartTime;StdOut=$proc.StandardOutput.ReadToEndAsync();StdErr=$proc.StandardError.ReadToEndAsync();Updates=[Collections.Generic.List[object]]::new();LastRaw=$null}
@@ -309,8 +312,8 @@ function Complete-Engine($Run){
         StdErr=$Run.StdErr.Result;Output=$Run.Output
     }
 }
-function Clear-ScratchHistory{$h=Join-Path $appCopy 'History';if([IO.Directory]::Exists($h)){[IO.Directory]::Delete($h,$true)}}
-function Get-ScratchSnapshots{$h=Join-Path $appCopy 'History';if(-not [IO.Directory]::Exists($h)){return @()};return @([IO.Directory]::GetFiles($h,'Snapshot-*.json'))}
+function Clear-ScratchHistory{foreach($h in @((Join-Path $appCopy 'History'),(Join-Path $scratchData 'History'),(Join-Path $scratchData 'Reports'))){if([IO.Directory]::Exists($h)){[IO.Directory]::Delete($h,$true)}}}
+function Get-ScratchSnapshots{$all=@();foreach($h in @((Join-Path $appCopy 'History'),(Join-Path $scratchData 'History'))){if([IO.Directory]::Exists($h)){$all+=@([IO.Directory]::GetFiles($h,'Snapshot-*.json'))}};return $all}
 function Get-ReportedAccessIssues([string]$ReportFolder){
     $txt=Join-Path $ReportFolder 'C-Drive-Space-Report.txt';if(-not [IO.File]::Exists($txt)){return $null}
     $m=[regex]::Match([IO.File]::ReadAllText($txt),'Access issues skipped:\s*(\d+)');if($m.Success){return [int]$m.Groups[1].Value};return $null
@@ -431,12 +434,16 @@ $runs=[Collections.Generic.List[object]]::new();$cancels=[Collections.Generic.Li
         $x=Complete-Engine $run;Test-ExtraRun $x 'long paths (over 260 characters)' $longExpected $longRoot 0 -CoverageGapReported;$extras.Add([pscustomobject]@{Scenario='Long paths';DurationMs=$x.DurationMs;Stats=$x.Stats})
         if($SkipLargeFileCheck){$script:skipped.Add('SKIPPED: scoped large-file check (-SkipLargeFileCheck)')}else{
             # Threshold 1 MB through the scratch copy's own Settings.json (restored afterwards).
+            # Older engines read the app copy's Settings.json; 1.6.6+ engines read the scratch data folder's (created by the
+            # timed runs). Both are set for this run and restored afterwards.
             $settingsPath=Join-Path $appCopy 'Settings.json';$settingsText=[IO.File]::ReadAllText($settingsPath)
+            $dataSettingsPath=Join-Path $scratchData 'Settings.json';$dataSettingsText=if([IO.File]::Exists($dataSettingsPath)){[IO.File]::ReadAllText($dataSettingsPath)}else{$null}
             try{
                 $settings=$settingsText|ConvertFrom-Json;$settings.LargeFileMB=1;$settings.LargestFiles=$largeLimit;[IO.File]::WriteAllText($settingsPath,($settings|ConvertTo-Json -Depth 4),[Text.UTF8Encoding]::new($false))
+                if($null -ne $dataSettingsText){$ds=$dataSettingsText|ConvertFrom-Json;$ds.LargeFileMB=1;$ds.LargestFiles=$largeLimit;[IO.File]::WriteAllText($dataSettingsPath,($ds|ConvertTo-Json -Depth 4),[Text.UTF8Encoding]::new($false))}
                 Clear-ScratchHistory;$run=Start-Engine (Join-Path $runsDir 'LargeFiles') 'LargeFiles';while(-not $run.Process.HasExited){Read-EngineProgress $run;Start-Sleep -Milliseconds 25}
                 $x=Complete-Engine $run
-            }finally{[IO.File]::WriteAllText($settingsPath,$settingsText,[Text.UTF8Encoding]::new($false))}
+            }finally{[IO.File]::WriteAllText($settingsPath,$settingsText,[Text.UTF8Encoding]::new($false));if($null -ne $dataSettingsText){[IO.File]::WriteAllText($dataSettingsPath,$dataSettingsText,[Text.UTF8Encoding]::new($false))}}
             Assert ($x.ExitCode -eq 0) "scoped large-file run exits with code 0 (stderr: $($x.StdErr.Trim()))"
             $listed=Get-ReportLargeFiles $x.Output
             $outsideCount=@($listed|Where-Object{-not (Test-PathWithin $_ $fixtureRoot)}).Count

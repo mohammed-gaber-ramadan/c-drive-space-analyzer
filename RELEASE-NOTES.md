@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Settings page and your own data folder (roadmap 1.6.6)
+- **New Settings page** in the sidebar, with three sections:
+  - **Scan preferences:** minimum folder size, drill-down depth, large-file size, number of large files.
+  - **Shared warnings:** critical and low free space, log, cache, growth GB and growth %.
+  - **Data and retention:** snapshots and reports kept, the data folder with an Open folder button, and the migration status.
+- **One set of warning thresholds:** full scans, Today, quiet monitoring and the drive-card colours now use the same values. The drive cards' former fixed 10 GB and 20 GB limits are now settings with the same defaults. The Quiet monitoring page shows them read-only and links to Settings. Its schedule, watched locations and notifications stay on that page.
+- **Editing:**
+  - Values are checked as you type, with the message beside the field, and Save stays disabled until everything is valid.
+  - An unsaved-changes indicator, Discard changes, and Reset defaults (asks first).
+  - Saving or resetting never starts a cleanup, never turns monitoring on or off, and never touches history, registry backups or Keep decisions.
+- **Your data now lives in `%LOCALAPPDATA%\CDriveSpaceAnalyzer`** instead of beside the app, so extracting a new version no longer replaces your settings. This covers settings, history, Keep decisions, registry backups, audits and reports.
+  - **First start:** the earlier data is copied once from the app folder. Every file is checked, a backup copy is made, and the originals are left untouched. Nothing already in the new folder is overwritten.
+  - **Conflicting thresholds:** if your full-scan and monitoring settings used different values for the same warning, both are kept and the Settings page asks you to choose once.
+  - **App in a different folder:** an earlier copy of the app in another folder can be imported from the Settings page.
+  - **Extracting over the old folder:** the package no longer contains `Settings.json` or `Maintenance-Settings.json`. Extracting this version over an earlier folder therefore keeps your earlier files, and the first start imports them.
+  - **Out-of-range values:** an earlier value outside today's ranges (for example keeping 2,000 snapshots) is used as the nearest allowed value, never replaced by the default.
+  - **Files in use:** a file that cannot be copied because it is in use is listed on the Settings page, and the app still starts. Importing from the same folder later copies it.
+  - **Monitoring state:** if the earlier settings had monitoring on but no task exists for this app folder, the Quiet monitoring page says so, instead of showing it as running.
+- **The CLI, workers and scheduled monitoring** use the same data folder. A monitoring task enabled from this version names it explicitly.
+- **Development:** a new data-folder and migration test (`Tests/Test-AppData.ps1`) and a Settings UI self-test (`-SettingsSelfTest`), both in CI. Self-tests always use a disposable data folder.
 ### Background Safe Cleanup (roadmap 1.6.2)
 - **Background worker:** Safe Cleanup now runs in a background worker (`SafeCleanup-Worker.ps1`). A read-only review measures the selection before confirmation, so the window stays responsive. In a 20,050-file test the longest UI pause was about 0.4 s.
 - **Activity panel:** shows the current location, files deleted, elapsed time and an estimated percentage. Completion, stopped and failure results are reported honestly; a partial result never shows 100%.
