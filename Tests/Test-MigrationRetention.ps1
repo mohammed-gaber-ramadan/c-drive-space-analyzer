@@ -100,8 +100,10 @@ try{
     Assert ($backupSettings.Count -eq 1 -and [IO.File]::ReadAllText($backupSettings[0].FullName) -eq '{"SnapshotsRetained":0, broken') 'The malformed file is kept as a verified backup copy (it could be read, only not parsed)'
     Assert ((Invoke-Startup $broken)) 'A second start completes'
     Assert ((Get-Survivors $data2).Snapshots -eq 61) 'Data is still kept on the next start'
+    $mrec=[IO.File]::ReadAllText((Join-Path $data2 'Migration\Migration.json'))|ConvertFrom-Json
+    Assert (@($mrec.Runs).Count -eq 1 -and @(Get-ChildItem (Join-Path $data2 'Migration') -Directory -Filter 'Backup-*').Count -eq 1) "Repeated starts with a malformed file add no migration runs or backup folders (runs $(@($mrec.Runs).Count)/1)"
     # The owner confirms values on the Settings page (an explicit save): that decision governs from then on.
-    & $ps -NoProfile -Command "Import-Module '$broken\Modules\AppData.psm1'; `$v=New-CdsaDefaultSettings; [void](Save-CdsaSettings `$v)" *>$null
+    & $ps -NoProfile -Command "Import-Module '$broken\Modules\AppData.psm1'; `$v=New-CdsaDefaultSettings; [void](Save-CdsaSettings `$v -ReleaseRetentionHold)" *>$null
     Assert (Invoke-Startup $broken) 'Start-up completes after the owner saved settings'
     $s=Get-Survivors $data2
     Assert ($s.Snapshots -eq 60 -and $s.Reports -eq 30) "After the owner explicitly saves the default limits, start-up applies them (snapshots $($s.Snapshots)/60, reports $($s.Reports)/30)"
@@ -118,6 +120,57 @@ try{
     Assert ([IO.File]::ReadAllText((Join-Path $data3 'History\Kept-Items.json')) -eq '[{"Id":"already-here"}]') 'An existing file in the data folder is not overwritten'
     $s=Get-Survivors $data3
     Assert ($s.Snapshots -eq 61 -and $s.Reports -eq 31) 'The existing keep-everything settings govern: every imported snapshot and report stays'
+
+    # ------------------------------------------------ 6. Only the owner's Save or a real read of the earlier file ends the pause
+    $held=Join-Path $root 'HeldApp';New-LegacyApp $held '{"SnapshotsRetained":0,"ReportsRetainedPerKind":0}'
+    $data4=Join-Path $root 'Data4';$env:CDSA_DATA_ROOT=$data4;$hold4=Join-Path $data4 'Migration\Retention-Hold.json'
+    $lock=[IO.File]::Open((Join-Path $held 'Settings.json'),'Open','Read','None')
+    try{
+        Assert ((Invoke-Startup $held) -and (Invoke-Startup $held) -and (Invoke-Startup $held)) 'Three starts complete while the earlier Settings.json stays locked'
+        $rec=[IO.File]::ReadAllText((Join-Path $data4 'Migration\Migration.json'))|ConvertFrom-Json
+        Assert (@($rec.Runs).Count -le 2) "Repeated locked starts do not grow the migration record (runs $(@($rec.Runs).Count), expected at most 2)"
+        Assert (@(Get-ChildItem (Join-Path $data4 'Migration') -Directory -Filter 'Backup-*').Count -le 1) 'Repeated locked starts add no backup folders'
+        $status=(& $ps -NoProfile -Command "Import-Module '$held\Modules\AppData.psm1'; (Get-CdsaMigrationStatus).Summary")|Out-String
+        Assert ($status -notmatch '(?i)verified backup copy of that Settings|backup copy was made, but') "The status makes no backup claim for a file that was never copied ($($status.Trim()))"
+        # Reset defaults and a conflict choice save settings without ending the pause (they call Save-CdsaSettings without -ReleaseRetentionHold).
+        & $ps -NoProfile -Command "Import-Module '$held\Modules\AppData.psm1'; [void](Save-CdsaSettings (New-CdsaDefaultSettings))" *>$null
+        Assert ([IO.File]::Exists($hold4)) 'Reset defaults (or a conflict choice) does not end the pause'
+        Assert (Invoke-Startup $held) 'Start-up completes after Reset'
+        $s=Get-Survivors $data4;Assert ($s.Snapshots -eq 61 -and $s.Reports -eq 31) "After Reset during the pause, nothing is pruned (snapshots $($s.Snapshots)/61, reports $($s.Reports)/31)"
+        # Import from a different earlier folder while paused: its settings are not applied and the pause stays on the first folder.
+        $other=Join-Path $root 'OtherApp';[void][IO.Directory]::CreateDirectory((Join-Path $other 'History'));[IO.File]::WriteAllText((Join-Path $other 'Settings.json'),'{"LargestFiles":40}')
+        & $ps -NoProfile -Command "Import-Module '$held\Modules\AppData.psm1'; [void](Invoke-CdsaMigration -SourceRoot '$other')" *>$null
+        $h=[IO.File]::ReadAllText($hold4)|ConvertFrom-Json
+        Assert ($h.Source -ieq $held) "Importing another folder keeps the pause on the first folder (hold source $($h.Source))"
+        Assert (Invoke-Startup $held) 'Start-up completes after importing another folder'
+        $s=Get-Survivors $data4;Assert ($s.Snapshots -eq 61 -and $s.Reports -eq 31) "Importing another folder during the pause prunes nothing (snapshots $($s.Snapshots)/61, reports $($s.Reports)/31)"
+    }finally{$lock.Dispose()}
+    # The earlier Settings.json disappears (the old folder was cleaned up): Retry must not invent a preference.
+    [IO.File]::Delete((Join-Path $held 'Settings.json'))
+    & $ps -NoProfile -Command "Import-Module '$held\Modules\AppData.psm1'; [void](Invoke-CdsaMigration -SourceRoot '$held' -SettingsRetry)" *>$null
+    Assert ([IO.File]::Exists($hold4)) 'A retry with the earlier Settings.json gone keeps the pause'
+    Assert (Invoke-Startup $held) 'Start-up completes with the earlier Settings.json gone'
+    $s=Get-Survivors $data4;Assert ($s.Snapshots -eq 61 -and $s.Reports -eq 31) "With the earlier Settings.json gone nothing is pruned (snapshots $($s.Snapshots)/61, reports $($s.Reports)/31)"
+    # A damaged hold file still pauses pruning and is still explained (no StrictMode failure).
+    [IO.File]::WriteAllText($hold4,'{"State":"Unreadable"}')
+    $status=(& $ps -NoProfile -Command "Import-Module '$held\Modules\AppData.psm1'; `$st=Get-CdsaMigrationStatus; if(`$st.Hold){'HOLD '+`$st.Summary}else{'NOHOLD'}" 2>&1)|Out-String
+    Assert ($status -match '^HOLD .*paused') "A hold file without its details is still reported ($($status.Trim()))"
+    [IO.File]::WriteAllText($hold4,'not json')
+    Assert (Invoke-Startup $held) "Start-up completes with a damaged hold file ($($script:startupOutput.Trim()))"
+    $s=Get-Survivors $data4;Assert ($s.Snapshots -eq 61 -and $s.Reports -eq 31) 'A damaged hold file still pauses pruning'
+
+    # ------------------------------------------------ 7. The data folder's own Settings.json cannot be read: no pruning with defaults
+    $data5=Join-Path $root 'Data5';$env:CDSA_DATA_ROOT=$data5
+    foreach($n in $snapshotNames){$f=Join-Path $data5 "History\$n";[void][IO.Directory]::CreateDirectory((Split-Path $f));[IO.File]::WriteAllText($f,'{"Findings":[]}')}
+    foreach($n in $reportNames){[void][IO.Directory]::CreateDirectory((Join-Path $data5 "Reports\$n"))}
+    [IO.File]::WriteAllText((Join-Path $data5 'Settings.json'),'{"SchemaVersion":2,"SnapshotsRetained":0,"ReportsRetainedPerKind":0}')
+    [void][IO.Directory]::CreateDirectory((Join-Path $data5 'Migration'));[IO.File]::WriteAllText((Join-Path $data5 'Migration\Migration.json'),'{"SchemaVersion":1,"Runs":[],"Conflicts":[]}')
+    $lock=[IO.File]::Open((Join-Path $data5 'Settings.json'),'Open','Read','None')
+    try{Assert (Invoke-Startup $held) 'Start-up completes while the data folder Settings.json is locked'}finally{$lock.Dispose()}
+    $s=Get-Survivors $data5;Assert ($s.Snapshots -eq 61 -and $s.Reports -eq 31) "A locked data-folder Settings.json does not lead to pruning with defaults (snapshots $($s.Snapshots)/61, reports $($s.Reports)/31)"
+    [IO.File]::WriteAllText((Join-Path $data5 'Settings.json'),'{"SnapshotsRetained":0, broken')
+    Assert (Invoke-Startup $held) 'Start-up completes with a damaged data-folder Settings.json'
+    $s=Get-Survivors $data5;Assert ($s.Snapshots -eq 61 -and $s.Reports -eq 31) "A damaged data-folder Settings.json does not lead to pruning with defaults (snapshots $($s.Snapshots)/61, reports $($s.Reports)/31)"
 
     Write-Output "$script:checks migration/retention checks passed. Fixture: $root"
 }finally{$env:CDSA_DATA_ROOT=$savedRoot}

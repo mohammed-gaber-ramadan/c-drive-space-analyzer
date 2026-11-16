@@ -25,7 +25,7 @@ Write "None" if there is no issue.
 ## Test evidence
 <!-- Only checks that ACTUALLY ran, with their results. Expected values must come from the fixture/spec, not from the code under test. List any KNOWN DEVIATION lines. -->
 
-Final commit: `<sha>` · Package: `<zip name>`, SHA-256 `<hash>`, contents checked against the build allow-list.
+Final commit: `<sha>` · Package: `<zip name>`, SHA-256 `<hash>`, contents checked against the build allow-list. (Docs-only PRs that add no files: "Package: not applicable".)
 
 | Check | Where | Result |
 |---|---|---|

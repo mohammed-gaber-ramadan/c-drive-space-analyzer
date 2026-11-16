@@ -123,7 +123,7 @@ The owner is the only human developer. Claude implements and the owner decides. 
 - **One bounded change per branch and PR.** Keep one implementation task active at a time. A change may span several sessions; keep progress in the PR description so a fresh session can resume.
 - **The loop:** feature brief → acceptance criteria → bounded implementation → separate review pass → appropriate tests → packaged-app verification → owner acceptance.
 - **Outcomes and invariants first.** Before writing code, state in the brief (or, for a bug, the issue) what the user must end up with and which safety invariants must hold throughout. Example: "imported history survives until the user's retention preference is known". Tests and review check against these, not against the code's own shape.
-- **Autonomy within scope.** Once the owner approves a task, carry it through implementation, review, tests and docs (plus commits and pushes to its branch when the approval includes them) without asking for routine corrections. Ask only about material scope changes, blockers or real tradeoffs, and for final merge approval.
+- **Autonomy within scope.** Once the owner approves a task, carry it through implementation, review, tests and docs (plus commits and pushes to its branch when the approval includes them) without asking for routine corrections. Within that task, ask only about material scope changes, blockers or real tradeoffs. Everything the rules below reserve for the owner still needs the owner: safety questions, PR creation (unless approved), merge, release, publishing and dependency installs.
 - **Every PR description has** (`.github/PULL_REQUEST_TEMPLATE.md` lays these out):
   - Linked issues (see *Bug lifecycle* below)
   - Change summary

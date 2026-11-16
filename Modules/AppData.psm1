@@ -150,7 +150,9 @@ function Save-CdsaSettings {
     # Validates, then writes Settings.json atomically (temp file + Replace, keeping Settings.json.previous). An existing
     # file that cannot be read is first kept as Settings.unreadable-<timestamp>.json, so nothing is silently lost.
     # Writes only settings: never touches monitoring, history, backups or Keep decisions.
-    param([Parameter(Mandatory)]$Values,[string]$Path,[string]$AppVersion='')
+    # -ReleaseRetentionHold: these values state the retention policy (the owner's Save on the Settings page, or settings
+    # recovered from the earlier file the hold names), so automatic pruning may resume. Nothing else releases a hold.
+    param([Parameter(Mandatory)]$Values,[string]$Path,[string]$AppVersion='',[switch]$ReleaseRetentionHold)
     if(-not $Path){$Path=(Get-CdsaPaths).Settings}
     $check=Test-CdsaSettings $Values
     if(-not $check.Valid){throw ('Settings were not saved: '+(@($check.Errors|ForEach-Object{"$($_.Key): $($_.Message)"}) -join '; '))}
@@ -161,9 +163,10 @@ function Save-CdsaSettings {
     $doc=[ordered]@{SchemaVersion=$script:SettingsSchemaVersion;AppVersion=$AppVersion;SavedAtUtc=[datetime]::UtcNow.ToString('o')}
     foreach($p in $check.Values.PSObject.Properties){$doc[$p.Name]=$p.Value}
     Write-CdsaJsonAtomic $Path ([pscustomobject]$doc)
-    # Saved settings now state the retention policy (recovered by migration or confirmed by the owner), so pruning resumes.
-    $hold=Join-Path (Join-Path (Split-Path ([IO.Path]::GetFullPath($Path)) -Parent) 'Migration') 'Retention-Hold.json'
-    if([IO.File]::Exists($hold)){[IO.File]::Delete($hold)}
+    if($ReleaseRetentionHold){
+        $hold=Join-Path (Join-Path (Split-Path ([IO.Path]::GetFullPath($Path)) -Parent) 'Migration') 'Retention-Hold.json'
+        if([IO.File]::Exists($hold)){[IO.File]::Delete($hold)}
+    }
     return $check.Values
 }
 
@@ -221,6 +224,19 @@ function Copy-CdsaVerified {
 
 function Read-CdsaJsonOrNull([string]$Path){try{if([IO.File]::Exists($Path)){$o=[IO.File]::ReadAllText($Path)|ConvertFrom-Json;if($o -is [pscustomobject]){return $o}}}catch{};return $null}
 
+function Get-CdsaRetentionHold {
+    # The retention hold, or $null when there is none. A hold file that exists but cannot be read still counts as a
+    # hold (pruning checks only that the file exists), with a generic reason, so the Settings page always explains it.
+    param([string]$DataRoot)
+    $path=(Get-CdsaPaths $DataRoot).RetentionHold
+    if(-not [IO.File]::Exists($path)){return $null}
+    $h=Read-CdsaJsonOrNull $path
+    $field={param($name)if($h -and $h.PSObject.Properties[$name] -and $h.$name){[string]$h.$name}else{$null}}
+    $reason=& $field 'Reason';if(-not $reason){$reason='The earlier settings could not be recovered.'}
+    $state=& $field 'State';if(-not $state){$state='Unknown'}
+    return [pscustomobject]@{Reason=$reason;Source=(& $field 'Source');State=$state;Path=$path}
+}
+
 function Get-CdsaSettingCandidates {
     # Customized values for shared and other settings found in a legacy folder, by setting key.
     # SettingsState: None (no file), Read, Unreadable (could not be opened, e.g. in use) or Malformed (opened, not valid).
@@ -274,6 +290,10 @@ function Invoke-CdsaMigration {
         if(-not $owned){throw 'Another process is migrating the data folder; try again in a moment.'}
         $record=Read-CdsaJsonOrNull $paths.MigrationRecord
         if($Automatic -and $record){return $record}
+        # Read inside the mutex: another process may have resolved the hold while this one waited.
+        $hold=Get-CdsaRetentionHold $paths.DataRoot
+        if($SettingsRetry -and -not $hold){return $record}
+        $fromHoldSource=[bool]($hold -and $hold.Source -and $hold.Source.TrimEnd('\') -ieq $SourceRoot)
         if($SourceRoot -ieq $paths.DataRoot -or $paths.DataRoot.StartsWith($SourceRoot+'\',[StringComparison]::OrdinalIgnoreCase) -or $SourceRoot.StartsWith($paths.DataRoot+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'The source folder must be separate from the data folder.'}
         foreach($d in @($paths.DataRoot,$paths.History,$paths.Reports,$paths.Migration)){[void][IO.Directory]::CreateDirectory($d)}
         $stamp=Get-Date -Format 'yyyyMMdd-HHmmss-fff'
@@ -286,7 +306,8 @@ function Invoke-CdsaMigration {
         $failed=[Collections.Generic.List[object]]::new()
         if($toBackup.Count){$backupRoot=Join-Path $paths.Migration "Backup-$stamp";foreach($i in $toBackup){try{[void](Copy-CdsaVerified $i.Source (Join-Path $backupRoot $i.Relative))}catch{$failed.Add([pscustomobject]@{Relative=$i.Relative;Step='Backup';Error=$_.Exception.Message})}}}
         # 2. Live copy into the data folder (History, Reports, Maintenance-Settings.json). Settings.json is merged below.
-        foreach($i in @($legacy.Items|Where-Object{$_.Relative -ne 'Settings.json'})){
+        # A settings retry copies nothing else: that was done by the run that created the hold.
+        foreach($i in @($legacy.Items|Where-Object{$_.Relative -ne 'Settings.json' -and -not $SettingsRetry})){
             try{$outcome=Copy-CdsaVerified $i.Source (Join-Path $paths.DataRoot $i.Relative)}catch{$outcome='Failed';$failed.Add([pscustomobject]@{Relative=$i.Relative;Step='Copy';Error=$_.Exception.Message})}
             $results.Add([pscustomobject]@{Relative=$i.Relative;Outcome=$outcome})
         }
@@ -310,18 +331,34 @@ function Invoke-CdsaMigration {
         # could not be opened or parsed and the data folder has no readable settings of its own. Then nothing is saved
         # (defaults must not pose as the recovered preference) and pruning is paused until the next successful read or
         # the owner's explicit save. A readable Settings.json already in the data folder stays in charge.
-        if($candidates.SettingsState -in @('Unreadable','Malformed') -and -not ($current.Exists -and $current.Readable)){
-            $settingsOutcome='Deferred'
-            $holdReason=if($candidates.SettingsState -eq 'Unreadable'){"The earlier Settings.json in $SourceRoot could not be opened (it may be in use)."}else{"The earlier Settings.json in $SourceRoot is not valid settings data."}
-            Write-CdsaJsonAtomic $paths.RetentionHold ([pscustomobject]@{Reason=$holdReason;Source=$SourceRoot;State=$candidates.SettingsState;SinceUtc=[datetime]::UtcNow.ToString('o')})
-        }elseif(-not $current.Exists -or $applied.Count -or $conflicts.Count){
-            if($current.Exists -and -not $current.Readable){$settingsOutcome='KeptUnreadable'}else{[void](Save-CdsaSettings $values $paths.Settings $AppVersion);$settingsOutcome=$(if($current.Exists){'Merged'}else{'Created'})}
+        # While a hold exists, only a successful read of the Settings.json it names (or the owner's Save) ends it: a
+        # missing file, another folder's import, Reset or a conflict choice never save values that would end it.
+        $holdNotes=[Collections.Generic.List[string]]::new()
+        $newHold={param($state)
+            $reason=if($state -eq 'Unreadable'){"The earlier Settings.json in $SourceRoot could not be opened (it may be in use)."}else{"The earlier Settings.json in $SourceRoot is not valid settings data."}
+            Write-CdsaJsonAtomic $paths.RetentionHold ([pscustomobject]@{Reason=$reason;Source=$SourceRoot;State=$state;SinceUtc=[datetime]::UtcNow.ToString('o')});return $reason}
+        if($hold -and -not ($fromHoldSource -and $candidates.SettingsState -eq 'Read')){
+            if($fromHoldSource){
+                $settingsOutcome='Deferred'
+                if($candidates.SettingsState -in @('Unreadable','Malformed')){$holdReason=& $newHold $candidates.SettingsState}
+                else{$holdReason=$hold.Reason;$holdNotes.Add("The earlier Settings.json is no longer in $SourceRoot, so the earlier limits cannot be recovered. Save your settings on the Settings page to decide them yourself.")}
+            }else{
+                $settingsOutcome='NotApplied';$holdReason=$hold.Reason
+                if($candidates.SettingsState -ne 'None'){$holdNotes.Add("Settings from this folder were not applied, because the earlier settings from $($hold.Source) are still unresolved. Import this folder again after that, or save your settings on the Settings page.")}
+            }
+        }elseif($candidates.SettingsState -in @('Unreadable','Malformed') -and -not ($current.Exists -and $current.Readable)){
+            $settingsOutcome='Deferred';$holdReason=& $newHold $candidates.SettingsState
+        }elseif(-not $current.Exists -or $applied.Count -or $conflicts.Count -or $fromHoldSource){
+            if($current.Exists -and -not $current.Readable){$settingsOutcome='KeptUnreadable';if($hold){$holdReason=$hold.Reason}}
+            else{[void](Save-CdsaSettings $values $paths.Settings $AppVersion -ReleaseRetentionHold:$fromHoldSource);$settingsOutcome=$(if($current.Exists){'Merged'}else{'Created'})}
         }
         # 4. Record (written last: a crash before this point makes the next start repeat the steps; copies are idempotent).
-        $entry=[pscustomobject]@{Source=$SourceRoot;Kind=$(if($Automatic){'Automatic'}else{'Manual import'});CompletedAtUtc=[datetime]::UtcNow.ToString('o');Backup=$backupRoot
+        if($backupRoot -and -not [IO.Directory]::Exists($backupRoot)){$backupRoot=$null}
+        $kind=if($Automatic){'Automatic'}elseif($SettingsRetry){'Settings retry'}else{'Manual import'}
+        $entry=[pscustomobject]@{Source=$SourceRoot;Kind=$kind;CompletedAtUtc=[datetime]::UtcNow.ToString('o');Backup=$backupRoot
             Copied=@($results|Where-Object Outcome -eq 'Copied').Count;Identical=@($results|Where-Object Outcome -eq 'Identical').Count;KeptExisting=@($results|Where-Object Outcome -eq 'KeptExisting'|ForEach-Object Relative)
             Skipped=@($legacy.Skipped);Failed=@($failed);Retry=[bool]$SettingsRetry;Settings=$settingsOutcome;SettingsState=$candidates.SettingsState;SettingsBackedUp=$settingsBackedUp
-            Complete=($failed.Count -eq 0 -and $settingsOutcome -ne 'Deferred');RetentionHold=[bool]$holdReason;Applied=@($applied);Notes=@($candidates.Notes)}
+            Complete=($failed.Count -eq 0 -and $settingsOutcome -ne 'Deferred');RetentionHold=[bool]$holdReason;Applied=@($applied);Notes=@(@($candidates.Notes)+@($holdNotes))}
         $allConflicts=[Collections.Generic.List[object]]::new()
         # An earlier open choice for the same setting keeps its options; new values are added to it, never dropped.
         if($record -and $record.PSObject.Properties['Conflicts']){foreach($c in @($record.Conflicts)){
@@ -331,6 +368,10 @@ function Invoke-CdsaMigration {
         }}
         foreach($c in $conflicts){$allConflicts.Add($c)}
         $runs=@();if($record -and $record.PSObject.Properties['Runs']){$runs=@($record.Runs)}
+        # A retry that is still deferred replaces the previous deferred retry of the same folder, so repeated starts
+        # while the file stays in use do not grow the record.
+        if($SettingsRetry -and $settingsOutcome -eq 'Deferred' -and $runs.Count){$prev=$runs[-1]
+            if($prev.PSObject.Properties['Kind'] -and $prev.Kind -eq 'Settings retry' -and $prev.Settings -eq 'Deferred' -and $prev.Source -ieq $SourceRoot){$runs=@($runs|Select-Object -First ($runs.Count-1))}}
         $newRecord=[pscustomobject]@{SchemaVersion=1;DataRoot=$paths.DataRoot;Runs=@($runs+$entry);Conflicts=@($allConflicts)}
         Write-CdsaJsonAtomic $paths.MigrationRecord $newRecord
         return $newRecord
@@ -355,8 +396,10 @@ function Initialize-CdsaData {
             else{[void](Invoke-CdsaMigration -SourceRoot $AppDirectory -Automatic -AppVersion $AppVersion)}
         }catch{$migrationError="Earlier data could not be copied yet: $($_.Exception.Message) It will be tried again at the next start."}
     }elseif(-not $NoMigration -and [IO.File]::Exists($paths.RetentionHold)){
-        # An earlier migration could not read the earlier settings: try again at every start until it succeeds.
-        try{$hold=Read-CdsaJsonOrNull $paths.RetentionHold;if($hold -and $hold.Source -and [IO.Directory]::Exists([string]$hold.Source)){[void](Invoke-CdsaMigration -SourceRoot ([string]$hold.Source) -AppVersion $AppVersion -SettingsRetry)}}
+        # An earlier migration could not open the earlier settings (in use): read them again at every start until that
+        # works. A file that is not valid settings data does not heal by itself; it is retried from the Settings page.
+        try{$hold=Get-CdsaRetentionHold $paths.DataRoot
+            if($hold.State -eq 'Unreadable' -and $hold.Source -and [IO.File]::Exists((Join-Path $hold.Source 'Settings.json'))){[void](Invoke-CdsaMigration -SourceRoot $hold.Source -AppVersion $AppVersion -SettingsRetry)}}
         catch{$migrationError="Earlier settings could not be read again yet: $($_.Exception.Message) It will be tried again at the next start."}
     }
     $paths|Add-Member -NotePropertyName MigrationError -NotePropertyValue $migrationError
@@ -365,23 +408,36 @@ function Initialize-CdsaData {
 
 function Get-CdsaMigrationStatus {
     param([string]$DataRoot)
-    $paths=Get-CdsaPaths $DataRoot;$record=Read-CdsaJsonOrNull $paths.MigrationRecord
-    if(-not $record){return [pscustomobject]@{Migrated=$false;Summary='No migration has run yet.';Pending=@();Record=$null;Hold=$null}}
+    $paths=Get-CdsaPaths $DataRoot;$record=Read-CdsaJsonOrNull $paths.MigrationRecord;$hold=Get-CdsaRetentionHold $paths.DataRoot
+    $holdText=$null
+    if($hold){
+        $advice=if($hold.State -eq 'Unreadable'){'Close the program using the file and restart (or use Retry)'}elseif($hold.State -eq 'Malformed'){'Repair or replace that file and use Retry'}else{'Use Retry'}
+        $holdText="Migration is incomplete. $($hold.Reason) Automatic removal of old snapshots and report folders is paused, so nothing imported is lost. $advice, or save your settings on this page to decide the limits yourself. "
+    }
+    if(-not $record){return [pscustomobject]@{Migrated=$false;Summary=$holdText+'No migration has run yet.';Pending=@();Record=$null;Hold=$hold}}
     $pending=@($record.Conflicts|Where-Object{-not $_.Resolved})
-    if(-not @($record.Runs).Count){return [pscustomobject]@{Migrated=$true;Summary='This data folder is isolated (self-test) or is the app folder itself; nothing was imported.';Pending=$pending;Record=$record;Hold=$null}}
+    if(-not @($record.Runs).Count){return [pscustomobject]@{Migrated=$true;Summary=$holdText+'This data folder is isolated (self-test) or is the app folder itself; nothing was imported.';Pending=$pending;Record=$record;Hold=$hold}}
     $last=@($record.Runs)[-1]
-    $summary="Last $($last.Kind.ToLowerInvariant()) from $($last.Source) on $(([datetime]$last.CompletedAtUtc).ToLocalTime().ToString('g')): $($last.Copied) file(s) copied, $($last.Identical) already present"
-    if(@($last.KeptExisting).Count){$summary+=", $(@($last.KeptExisting).Count) kept as they were in the data folder"}
+    $when=([datetime]$last.CompletedAtUtc).ToLocalTime().ToString('g')
     $backupFailed=@(@($last.Failed)|Where-Object{$_.Step -eq 'Backup'})
-    if($last.Backup -and $backupFailed.Count){$summary+=". The original data is unchanged; a backup copy was made, but $($backupFailed.Count) file(s) could not be backed up"}
-    elseif($last.Backup){$summary+='. The original data is unchanged and a verified backup copy was made'}else{$summary+='. Nothing needed copying'}
+    if($last.Kind -eq 'Settings retry'){
+        $summary="Earlier settings last tried again from $($last.Source) on $when"
+        if($last.Backup){$summary+='; a verified backup copy of that Settings.json was made'}
+    }else{
+        $summary="Last $($last.Kind.ToLowerInvariant()) from $($last.Source) on ${when}: $($last.Copied) file(s) copied, $($last.Identical) already present"
+        if(@($last.KeptExisting).Count){$summary+=", $(@($last.KeptExisting).Count) kept as they were in the data folder"}
+        if($last.Backup -and $backupFailed.Count){$summary+=". The original data is unchanged; a backup copy was made, but $($backupFailed.Count) file(s) could not be backed up"}
+        elseif($last.Backup){$summary+='. The original data is unchanged and a verified backup copy was made'}
+        elseif($backupFailed.Count){$summary+=". The original data is unchanged; no backup copy could be made"}else{$summary+='. Nothing needed copying'}
+    }
     $summary+='.'
-    if($last.PSObject.Properties['Failed'] -and @($last.Failed).Count){$summary+=" $(@($last.Failed).Count) file(s) could not be copied ($((@($last.Failed)|Select-Object -First 3|ForEach-Object Relative) -join ', ')); close the program using them and use Import from the same folder to retry."}
+    # Settings.json under a hold is explained by the hold message (and retried by Retry), not by Import.
+    $otherFailed=@();if($last.PSObject.Properties['Failed']){$otherFailed=@(@($last.Failed)|Where-Object{-not ($hold -and $_.Relative -eq 'Settings.json')})}
+    if($otherFailed.Count){$summary+=" $($otherFailed.Count) file(s) could not be copied ($((@($otherFailed)|Select-Object -First 3|ForEach-Object Relative) -join ', ')); close the program using them and use Import from the same folder to retry."}
     foreach($a in @($last.Applied|Where-Object{$_.Origin -like 'Adjusted*'})){$summary+=" $($a.Key) was set to $($a.Value) ($($a.Origin.ToLowerInvariant()))."}
     if($pending.Count){$summary+=" $($pending.Count) setting(s) need your choice."}
-    $hold=Read-CdsaJsonOrNull $paths.RetentionHold
-    if($hold){$summary="Migration is incomplete. $($hold.Reason) Automatic removal of old snapshots and report folders is paused, so nothing imported is lost. Close the program using the file and restart (or use Retry), or save your settings on this page to decide the limits yourself. "+$summary}
-    return [pscustomobject]@{Migrated=$true;Summary=$summary;Pending=$pending;Record=$record;Hold=$hold}
+    if($last.PSObject.Properties['Notes']){foreach($n in @($last.Notes|Where-Object{$_ -like 'Settings from this folder were not applied*' -or $_ -like 'The earlier Settings.json is no longer*'})){$summary+=" $n"}}
+    return [pscustomobject]@{Migrated=$true;Summary=$holdText+$summary;Pending=$pending;Record=$record;Hold=$hold}
 }
 
 function Resolve-CdsaSettingConflict {
@@ -402,4 +458,4 @@ function Resolve-CdsaSettingConflict {
     return $note
 }
 
-Export-ModuleMember -Function Get-CdsaDataRoot,Get-CdsaPaths,Get-CdsaSettingDefinitions,New-CdsaDefaultSettings,ConvertTo-CdsaSettingValue,ConvertFrom-CdsaStoredValue,Test-CdsaSettings,Read-CdsaSettings,Save-CdsaSettings,Write-CdsaJsonAtomic,Get-CdsaFileHash,Get-CdsaLegacyItems,Invoke-CdsaMigration,Initialize-CdsaData,Get-CdsaMigrationStatus,Resolve-CdsaSettingConflict
+Export-ModuleMember -Function Get-CdsaDataRoot,Get-CdsaPaths,Get-CdsaSettingDefinitions,New-CdsaDefaultSettings,ConvertTo-CdsaSettingValue,ConvertFrom-CdsaStoredValue,Test-CdsaSettings,Read-CdsaSettings,Save-CdsaSettings,Write-CdsaJsonAtomic,Get-CdsaFileHash,Get-CdsaLegacyItems,Invoke-CdsaMigration,Initialize-CdsaData,Get-CdsaMigrationStatus,Get-CdsaRetentionHold,Resolve-CdsaSettingConflict

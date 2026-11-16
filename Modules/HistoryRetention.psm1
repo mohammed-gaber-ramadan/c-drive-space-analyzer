@@ -44,7 +44,15 @@ function Test-RetentionHold([string]$Directory){
     # A retention hold (Migration\Retention-Hold.json in the data folder that holds this History or Reports folder) means
     # the user's retention preference could not be recovered from an earlier version; nothing is pruned until it is
     # (Modules\AppData.psm1). Every pruning caller (start-up, scans, reports) goes through the two functions below.
-    try{$parent=Split-Path ([IO.Path]::GetFullPath($Directory)) -Parent;return [IO.File]::Exists((Join-Path (Join-Path $parent 'Migration') 'Retention-Hold.json'))}catch{return $false}
+    # The same applies when that data folder's own Settings.json exists but cannot be read or parsed (in use, damaged):
+    # the in-memory defaults are not the user's preference, so nothing is pruned until the file can be read again.
+    try{
+        $parent=Split-Path ([IO.Path]::GetFullPath($Directory)) -Parent
+        if([IO.File]::Exists((Join-Path (Join-Path $parent 'Migration') 'Retention-Hold.json'))){return $true}
+        $settings=Join-Path $parent 'Settings.json'
+        if([IO.File]::Exists($settings)){try{$o=[IO.File]::ReadAllText($settings)|ConvertFrom-Json;if($o -isnot [pscustomobject]){return $true}}catch{return $true}}
+        return $false
+    }catch{return $false}
 }
 
 function Remove-ExpiredReportFolders {

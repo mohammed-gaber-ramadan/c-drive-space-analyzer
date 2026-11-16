@@ -100,7 +100,8 @@ function Load-SettingsPage {
     try{foreach($f in $script:settingsFields.Values){$f.Box.Text=Format-SettingValue $state.Values.($f.Definition.Key)}}finally{$script:settingsLoading=$false}
     $issues=@($state.Issues);if($script:DataPaths.PSObject.Properties['MigrationError'] -and $script:DataPaths.MigrationError){$issues=@($script:DataPaths.MigrationError)+$issues}
     $hold=(Get-CdsaMigrationStatus).Hold;$script:settingsHold=[bool]$hold
-    if($hold){$issues=@("Automatic removal of old snapshots and report folders is paused. $($hold.Reason) Until your earlier retention settings are read, nothing imported is removed. Close the program using the file and choose Retry, or save the values shown to use them.")+$issues}
+    if($hold){$advice=if($hold.State -eq 'Unreadable'){'Close the program using the file and choose Retry'}elseif($hold.State -eq 'Malformed'){'Repair or replace that file and choose Retry'}else{'Choose Retry'}
+        $issues=@("Automatic removal of old snapshots and report folders is paused. $($hold.Reason) Until your earlier retention settings are read, nothing imported is removed. $advice, or save the values shown to use them.")+$issues}
     (S 'SettingsRetry').Visibility=$(if($hold){'Visible'}else{'Collapsed'})
     (S 'SettingsIssueText').Text=($issues -join "`n");(S 'SettingsIssueBanner').Visibility=$(if($issues.Count){'Visible'}else{'Collapsed'})
     Update-SettingsMigrationView
@@ -120,13 +121,15 @@ function Publish-SharedSettings {
 function Save-SettingsPage {
     $check=Update-SettingsState
     if(-not $check.Valid){Set-SettingsFeedback 'Fix the highlighted fields before saving.' 'Error';return $false}
-    try{[void](Save-CdsaSettings (Get-SettingsFormValues) $script:DataPaths.Settings $script:AppVersion)}catch{Set-SettingsFeedback "Not saved: $($_.Exception.Message)" 'Error';return $false}
+    # The owner's Save states the retention policy, so it also ends a migration retention hold (pruning resumes).
+    try{[void](Save-CdsaSettings (Get-SettingsFormValues) $script:DataPaths.Settings $script:AppVersion -ReleaseRetentionHold)}catch{Set-SettingsFeedback "Not saved: $($_.Exception.Message)" 'Error';return $false}
     Publish-SharedSettings;Load-SettingsPage
     Set-SettingsFeedback "Saved $(Get-Date -Format 't'). Scans, Today, monitoring and the drive cards now use these values."
     return $true
 }
 function Reset-SettingsPage {
     $message="Reset all settings on this page to their defaults?`n`nYour history, registry backups, Keep decisions, audits and Quiet monitoring (schedule, watched locations, on or off) are not changed."
+    if($script:settingsHold){$message+="`n`nRemoval of old snapshots and report folders stays paused until you choose Save changes or Retry."}
     if(-not (& $script:settingsConfirm 'Reset defaults' $message)){Set-SettingsFeedback 'Reset cancelled. Nothing was changed.' 'Success';return $false}
     try{[void](Save-CdsaSettings (New-CdsaDefaultSettings) $script:DataPaths.Settings $script:AppVersion)}catch{Set-SettingsFeedback "Not reset: $($_.Exception.Message)" 'Error';return $false}
     Publish-SharedSettings;Load-SettingsPage
@@ -152,10 +155,12 @@ function Import-SettingsFromFolder {
 function Retry-SettingsMigration {
     # Reads the earlier Settings.json again (after the program that held it was closed). Same steps as the start-up retry.
     if(Test-AnyOperationActive){Set-SettingsFeedback 'Wait for the running operation to finish before retrying.' 'Error';return}
+    if(Test-SettingsDirty){Set-SettingsFeedback 'Save or discard your unsaved changes first.' 'Error';return}
     $hold=(Get-CdsaMigrationStatus).Hold;if(-not $hold){return}
+    if(-not $hold.Source -or -not [IO.File]::Exists((Join-Path $hold.Source 'Settings.json'))){Set-SettingsFeedback 'The earlier Settings.json is no longer there, so the earlier limits cannot be recovered. Nothing was removed. Save the values shown (or your own) to decide them yourself.' 'Error';return}
     try{[void](Invoke-CdsaMigration -SourceRoot ([string]$hold.Source) -AppVersion $script:AppVersion -SettingsRetry)}catch{Set-SettingsFeedback "Retry failed: $($_.Exception.Message)" 'Error';return}
     Publish-SharedSettings;Load-SettingsPage
-    if((Get-CdsaMigrationStatus).Hold){Set-SettingsFeedback 'The earlier settings still could not be read. Nothing was removed; try again after closing the program that uses the file.' 'Error'}else{Set-SettingsFeedback 'Earlier settings recovered. Retention now follows them.'}
+    if((Get-CdsaMigrationStatus).Hold){Set-SettingsFeedback 'The earlier settings still could not be read. Nothing was removed; try again after closing the program that uses the file (or repairing it).' 'Error'}else{Set-SettingsFeedback 'Earlier settings recovered. Retention now follows them.'}
 }
 function Show-SettingsPage {if(-not (Test-SettingsDirty)){Load-SettingsPage};Show-Page $script:settingsTabIndex 'Settings'}
 function Show-PendingSettingsChoice {
