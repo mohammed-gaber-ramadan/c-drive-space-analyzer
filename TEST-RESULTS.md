@@ -4,7 +4,7 @@
 
 These checks ran on Windows PowerShell 5.1 / Windows 11 on branch `feature/1.6.6-essential-settings`. Every run used an isolated data folder (`CDSA_DATA_ROOT`, or the automatic disposable folder self-tests get). The real `%LOCALAPPDATA%\CDriveSpaceAnalyzer` was checked afterwards and **does not exist**: nothing was migrated into it or changed.
 
-- **`Tests/Test-AppData.ps1` (new): 54 checks passed.** Expected values come from the fixture specification in the test. It covers:
+- **`Tests/Test-AppData.ps1` (new): 55 checks passed.** Expected values come from the fixture specification in the test. It covers:
   - **Data folder:** resolution (default and override, absolute only) and layout.
   - **Validation:** ranges, decimals, warning above critical; atomic save with `.previous`; invalid values never saved; an unreadable file kept as a dated copy.
   - **1.5.x files:** read through aliases; out-of-range earlier values moved to the nearest allowed value (2000 to 1000 snapshots, 3 to 5 reports, 5 to 10 files, 1000 to 999 GB).
@@ -16,7 +16,8 @@ These checks ran on Windows PowerShell 5.1 / Windows 11 on branch `feature/1.6.6
   - **Conflict choice:** choosing a critical value above the warning value raises the warning value (20 to 50 GB) and says so.
   - **Portable layout:** a data folder that is the app folder imports nothing.
   - **Real processes, from a scratch app copy:** CLI engine (also runs first-time migration), companion worker, monitor with `-DataRoot` and without it (as an older task would run it), Safe Cleanup worker (an unapproved folder is refused, nothing deleted, audit in the data folder), and the maintenance worker inventory.
-- **`-SettingsSelfTest` (new): 40 checks passed, from the repository and a fresh ZIP.** It covers:
+- **`-SettingsSelfTest` (new): 44 checks passed, from the repository and a fresh ZIP.** It covers:
+  - the paused-retention state: banner, Retry while still locked (stays paused), Retry after unlock (keep-all recovered), Save to confirm
   - three sections with the documented defaults, data folder and migration status shown, action bar visible
   - field errors and disabled Save, valid unsaved changes, Save
   - shared values used by the drive cards, Today and monitoring
@@ -42,6 +43,27 @@ These checks ran on Windows PowerShell 5.1 / Windows 11 on branch `feature/1.6.6
 - **`Tests/Test-QuietSchedule.ps1` (local-only):** the test-owned task was registered with `-DataRoot`, ran in the background, wrote its state to that data folder, and was removed. No CDSA task remains.
 - **Existing suites:** Test-Maintenance 37, Test-ProgramReview 31, Test-Worker 12, Test-StorageCompanion 38, Test-CompanionWorker 10, Test-ReportsAndRetention 22, Test-SafeCleanup 94 (1 skipped), Test-SafeCleanupWorker 29, Test-SafeCleanupFastMode 34 (1 skipped). Both skips are symlink cases that need elevation; CI runs them.
 - **Benchmarks, release consistency and build:** Quick scan benchmark 62 (now with its own scratch data folder), cleanup benchmark 40, release consistency 12. The build has 42 entries: Settings files added, `Settings.json` and `Maintenance-Settings.json` no longer shipped.
+- **Issue #12 fix (migration with unreadable earlier settings pruned imported history): `Tests/Test-MigrationRetention.ps1` (new), 50 checks passed.**
+  - **Fixture:** earlier settings say keep everything (0/0), with 61 snapshots and 31 report folders, one past each default limit. The expected values come from that scenario, not from the code.
+  - **Fail before:** on `9e01145` (pre-fix) it fails as reported: snapshots 60/61, reports 30/31 (`artifacts/1.6.6/regression-before.txt`, local).
+  - **Pass after:** it passes on the fix. It drives the real start-up path (`Invoke-StartupDataMaintenance`) and real `-NoUI` scans in separate processes:
+    - locked file: nothing pruned, no defaults saved, no false backup claim, status says incomplete
+    - unlock and restart: keep-all recovered, nothing lost
+    - repeated starts and scans: no change, the earlier folder is unchanged
+    - malformed file: data kept, a verified backup, no repeated runs or backups; the owner's Save then applies
+    - existing data-folder settings: not overwritten, and they govern
+  - **Review findings, also covered (each reproduced by the reviewer before the fix):**
+    - Reset, importing another folder, and Retry after the earlier file disappeared all keep the pause.
+    - A damaged hold file still pauses and is reported.
+    - A locked or damaged data-folder `Settings.json` never prunes with defaults.
+  - **The same test on the packaged runtime:** run on a fresh ZIP extraction of the final commit, with the dev-only test placed beside it. It ran together with the upgrade check and every UI self-test from that ZIP. The package SHA-256 and results are recorded in PR #11, because this file is inside the package.
+  - `Test-ReportsAndRetention.ps1` (23) checks that an unreadable `Settings.json` beside the folders pauses report retention.
+- **Final suite on the fix (`c6330f3`):**
+  - **Fixture tests:** parse check; Test-Maintenance 37, ProgramReview 31, Worker 12, StorageCompanion 38, CompanionWorker 10, ReportsAndRetention 23, SafeCleanup 94 (1 symlink skip), SafeCleanupWorker 29, SafeCleanupFastMode 34 (1 symlink skip), AppData 55, MigrationRetention 50.
+  - **Benchmarks:** Quick scan benchmark 62, cleanup benchmark 40.
+  - **UI self-tests:** `-ProgressSelfTest`, `-SettingsSelfTest`, `-CleanupSelfTest`.
+  - **Release:** release consistency 12; build with 42 entries.
+  - **Flake:** one earlier `-SettingsSelfTest` run failed its Tab-reachability check, most likely because the window lost foreground focus while the desktop was in use. The rerun and the suite run passed. Recorded as a known flake.
 - **Not run:** a clean-VM install, upgrade and uninstall; a OneDrive-redirected or non-English profile; screen-reader software (live-region announcements are wired but were not heard with Narrator); real monitoring on the owner's account.
 ## Unreleased: 1.6.5 Faster Safe Cleanup (November 16, 2026)
 
