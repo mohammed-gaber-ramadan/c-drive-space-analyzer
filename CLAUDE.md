@@ -77,6 +77,7 @@ $T="$env:TEMP\cdsa-tests"
 .\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$T\scw"   # also launches the app with -CleanupRestartSelfTest
 .\Tests\Test-SafeCleanupFastMode.ps1 -TestDirectory "$T\scf"  # the worker's fast mode (C# loop, stop signal before every file)
 .\Tests\Test-AppData.ps1         -TestDirectory "$T\ad"   # data folder, settings model, migration, every entry point
+.\Tests\Test-MigrationRetention.ps1 -TestDirectory "$T\mr"  # locked/malformed earlier settings + real start-up retention, retry, restart (issue #12)
 $env:CDSA_DATA_ROOT="$T\settings-ui"; powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -SettingsSelfTest  # screenshots in <data folder>\SettingsSelfTest
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -CleanupSelfTest -SelfTestTarget "$T\ui"  # 20k-file UI run, stop/fail/crash/close; screenshots in the fixture
 .\Tests\Test-ReleaseConsistency.ps1
@@ -121,6 +122,8 @@ The owner is the only human developer. Claude implements and the owner decides. 
 
 - **One bounded change per branch and PR.** Keep one implementation task active at a time. A change may span several sessions; keep progress in the PR description so a fresh session can resume.
 - **The loop:** feature brief → acceptance criteria → bounded implementation → separate review pass → appropriate tests → packaged-app verification → owner acceptance.
+- **Outcomes and invariants first.** Before writing code, state in the brief (or, for a bug, the issue) what the user must end up with and which safety invariants must hold throughout. Example: "imported history survives until the user's retention preference is known". Tests and review check against these, not against the code's own shape.
+- **Autonomy within scope.** Once the owner approves a task, carry it through implementation, review, tests and docs (plus commits and pushes to its branch when the approval includes them) without asking for routine corrections. Ask only about material scope changes, blockers or real tradeoffs, and for final merge approval.
 - **Every PR description has** (`.github/PULL_REQUEST_TEMPLATE.md` lays these out):
   - Linked issues (see *Bug lifecycle* below)
   - Change summary
@@ -131,7 +134,11 @@ The owner is the only human developer. Claude implements and the owner decides. 
   - *What I learned / Verification / Remaining uncertainty*: a brief, plain-language section for the owner
   - Owner acceptance: the owner writes a dated acceptance comment there; this is the approval record
   - Release status: merged to `main` is not the same as released
-- **Separate review pass:** a fresh-context AI review (for example `/code-review`, given the brief and diff). The reviewer must also read the surrounding code, the callers of changed functions, the existing tests and the relevant safety rules. It finds mistakes but is **not** independent human assurance. Say so in the PR.
+- **Separate review pass:** a fresh-context AI review (for example `/code-review`).
+  - **Give it** the acceptance criteria and invariants, the diff, the callers of changed functions, the existing tests and the relevant safety rules, and have it read the surrounding code.
+  - **Ask it** to challenge assumptions (including ours), to look for harmful interactions between components that each pass their own tests, and, where practical, to reproduce a consequential failure in a disposable fixture rather than argue it.
+  - **Then** fix valid findings, rerun the checks they affect, and record each finding with its resolution (or why it was declined) in the PR.
+  - Describe it honestly: an AI review with fresh context finds mistakes but shares blind spots with the implementer. It is **not** independent human assurance. Say so in the PR.
 - **Safety gate.** Changes touching deletion, recycling, registry, uninstall, scheduled tasks, signing, updates or privacy need:
   - the `safety-review` label
   - adversarial fixtures
@@ -159,12 +166,15 @@ Refactor only where it helps the current task. Don't add frameworks, process or 
   - **UI:** real UI evidence, meaning a self-test plus screenshots
   - **docs-only:** `Test-ReleaseConsistency.ps1` and, if files were added, the package build
 - Keep the existing script tests and add **Pester 5** gradually for new unit tests. Development-only tools (Pester, PSScriptAnalyzer) must be **pinned to exact versions** and never packaged. The **runtime stays built-in only.**
+- **Test workflows, not just units.** Scale to the risk: cover the complete user workflow and the failure combinations that matter for it. For data and safety paths that means things like migration followed by the real start-up maintenance, a locked or malformed file, retry, restart and repeated runs. Run them through the same entry points the app uses.
+- **Bug fixes show fail-before / pass-after.** The regression test must fail on the buggy commit for the reported reason and pass on the fix. Record both runs (commit, output) in the PR. If that's impractical, explain why and what stands in for it.
 - **Expected results must be independently known.** Derive them from the fixture's own manifest or spec, never from running the code under test.
   - If the code disagrees, print `KNOWN DEVIATION: expected … vs actual …` and list it in the PR.
   - A safety-critical disagreement (deleting outside the fixture, following a link) fails the test.
 - Destructive fixtures use disposable directories and test-owned registry keys only. Never touch user files or real installed apps. Tests that override environment variables must restore them in `finally`, because CI runs several test scripts in one process.
 - Before a public beta, verify on a clean Windows VM: install, upgrade, uninstall, and the main safety workflows.
-- Always report which checks ran, what passed, and what remains unverified. Never claim a check that didn't run.
+- Always report which checks ran, what passed, and what remains unverified, including skips and their reasons. Never claim a check that didn't run.
+- **Evidence belongs to one commit.** After review findings are resolved, run the final verification (CI plus the pre-merge check below) on the final commit, without needless repeats. Name that commit and the package (ZIP name, SHA-256, file list checked) in the PR. If anything changes afterwards, rerun what it affects and update the named commit.
 
 ### Bug lifecycle (GitHub Issues)
 GitHub Issues hold the detailed bug history. The why is in `ROADMAP.md` (*Bug tracking*). File bugs with `.github/ISSUE_TEMPLATE/bug_report.yml`.

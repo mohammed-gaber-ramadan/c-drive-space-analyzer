@@ -34,6 +34,7 @@ jobs:
           & .\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup-worker"
           & .\Tests\Test-SafeCleanupFastMode.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup-fast"
           & .\Tests\Test-AppData.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-appdata"
+          & .\Tests\Test-MigrationRetention.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-migret"
       - name: Background Safe Cleanup UI regression (20,000 disposable files)
         shell: powershell
         run: |

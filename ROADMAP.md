@@ -60,6 +60,14 @@ Every increment follows the same seven steps. Claude does the routine work. The 
 6. **Packaged-app verification:** build the ZIP, extract it to a fresh folder, and run the affected workflow from there.
 7. **Owner acceptance:** read the PR's *Change summary / Risks / Evidence / Manual steps / What is unverified* and its *What I learned / Verification / Remaining uncertainty* section, then decide.
 
+**Lessons folded in after issue #12 (1.6.6).** In issue #12, three parts each passed their own tests: migration, the backup note and start-up retention. Together they deleted imported history. So, briefly (the operational rules are in `CLAUDE.md`):
+- briefs name the user outcome and the safety invariants first
+- tests cover whole workflows and the risky failure combinations (locked files, retry, restart)
+- bug fixes show fail-before / pass-after
+- the reviewer is asked to hunt for harmful interactions and reproduce them
+- final evidence names one commit and one package
+- within an approved task Claude works without routine check-ins and asks only for material decisions and merge approval
+
 ### Solo maintainer review and approval
 
 GitHub doesn't let you approve your own PR, and a second account you control would be a fake reviewer, so we don't do that. Instead:
