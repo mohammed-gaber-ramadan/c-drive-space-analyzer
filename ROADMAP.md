@@ -81,10 +81,18 @@ GitHub doesn't let you approve your own PR, and a second account you control wou
 Branch protection and required checks are not available on this private repo. The practical fallback is discipline plus visibility:
 - Never push directly to `main`; always merge through a PR.
 - Merge only when the PR shows CI green, and never with failing or pending checks.
-- Use a PR template with the summary, evidence and acceptance sections, so nothing is forgotten.
+- Use the PR template (`.github/PULL_REQUEST_TEMPLATE.md`) with the summary, evidence and acceptance sections, so nothing is forgotten.
 - Keep the local *pre-merge check* in `CLAUDE.md` (parse, tests, build).
 
 To get enforcement later, either make the repository public, which also makes standard Actions runners free, or upgrade the owner account to GitHub Pro. Both are owner decisions, listed below.
+
+### Bug tracking (GitHub Issues)
+
+**Why.** Bugs found in one PR and fixed in another, or never fixed, get lost in PR comments. One issue per defect gives a single place for the evidence, the fix and the release that shipped it. No project boards, status systems or automation services: Issues, closing keywords and labels are enough for one owner.
+
+**The lifecycle in short:** discover (search first, one issue per defect) → investigate (evidence, honest about suspected causes) → fix (linked PR plus regression test) → resolve (merge after acceptance, GitHub closes the issue, verify post-merge, reopen if it fails) → release (*fixed on `main`, unreleased* until a release ships it, then a `Released in vX.Y.Z` comment). The operational rules are in `CLAUDE.md`, *Bug lifecycle*.
+
+**This roadmap links to issues instead of repeating them.** When a release section depends on a bug, write `#N` there and keep the details in the issue.
 
 ### Decisions vs routine choices
 

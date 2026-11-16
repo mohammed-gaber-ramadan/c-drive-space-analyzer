@@ -110,7 +110,8 @@ The owner is the only human developer. Claude implements and the owner decides. 
 
 - **One bounded change per branch and PR.** Keep one implementation task active at a time. A change may span several sessions; keep progress in the PR description so a fresh session can resume.
 - **The loop:** feature brief → acceptance criteria → bounded implementation → separate review pass → appropriate tests → packaged-app verification → owner acceptance.
-- **Every PR description has:**
+- **Every PR description has** (`.github/PULL_REQUEST_TEMPLATE.md` lays these out):
+  - Linked issues (see *Bug lifecycle* below)
   - Change summary
   - Risks
   - Test evidence: which checks *actually ran*, with results
@@ -118,6 +119,7 @@ The owner is the only human developer. Claude implements and the owner decides. 
   - What is unverified
   - *What I learned / Verification / Remaining uncertainty*: a brief, plain-language section for the owner
   - Owner acceptance: the owner writes a dated acceptance comment there; this is the approval record
+  - Release status: merged to `main` is not the same as released
 - **Separate review pass:** a fresh-context AI review (for example `/code-review`, given the brief and diff). The reviewer must also read the surrounding code, the callers of changed functions, the existing tests and the relevant safety rules. It finds mistakes but is **not** independent human assurance. Say so in the PR.
 - **Safety gate.** Changes touching deletion, recycling, registry, uninstall, scheduled tasks, signing, updates or privacy need:
   - the `safety-review` label
@@ -152,6 +154,19 @@ Refactor only where it helps the current task. Don't add frameworks, process or 
 - Destructive fixtures use disposable directories and test-owned registry keys only. Never touch user files or real installed apps. Tests that override environment variables must restore them in `finally`, because CI runs several test scripts in one process.
 - Before a public beta, verify on a clean Windows VM: install, upgrade, uninstall, and the main safety workflows.
 - Always report which checks ran, what passed, and what remains unverified. Never claim a check that didn't run.
+
+### Bug lifecycle (GitHub Issues)
+GitHub Issues hold the detailed bug history. The why is in `ROADMAP.md` (*Bug tracking*). File bugs with `.github/ISSUE_TEMPLATE/bug_report.yml`.
+- **When to open an issue:** confirmed app bugs, regressions, safety defects, persistent tooling problems, and known deviations not fixed in the PR that found them. A mistake caught and fixed inside the same unmerged PR stays in that PR's review notes.
+- **Before opening:** search open *and* closed issues. One issue per underlying defect; close a duplicate with GitHub's "Close as duplicate" (or "not planned") plus the `duplicate` label and a link to the original, never as completed.
+- **Labels:** `bug` for every bug, plus `safety-review` for safety defects (deletion, recycling, registry, uninstall, scheduled tasks, privacy).
+- **Contents:** reproduction steps, expected vs actual, impact (data loss? safety?), Windows version, app version and commit. Label suspected causes as *suspected* until confirmed. No credentials, tokens or unneeded personal data; redact user names and profile paths in logs.
+- **Fixing:** name the issue in the branch or PR, add a regression test with independently known expected results, and list any issue the PR leaves unresolved under *Remaining uncertainty*.
+- **Closing keywords:** write `Fixes #N` only when the PR fully resolves #N and targets `main`. Otherwise use a non-closing reference (`Refs #N`, `Part of #N`). GitHub closes #N only when a PR containing `Fixes #N` merges into the default branch; a fix that exists only on a branch keeps the issue open.
+- **Merge** only after the required tests, review and the owner's explicit acceptance.
+- **After merge:** confirm post-merge CI and re-run the affected workflow. If the fix fails or the bug returns, reopen the issue with the new evidence. Never close unreproduced, duplicate or abandoned reports as fixed.
+- **Release status:** a closed issue means *fixed on `main`, unreleased* until a release ships it. When it ships, comment on the issue: `Released in vX.Y.Z: <release link>`. Do this as part of the release, not before.
+- **Standing authorization (owner, 2026-11-16):** during development tasks the owner has already approved, Claude may create, update (comment, label, edit) and reopen issues for confirmed bugs without asking each time. Conditions: search for duplicates first, redact sensitive information, follow this lifecycle, and name every issue touched in the task report. Closing an issue by hand (other than as a duplicate), merges and releases still need the owner's explicit approval; the automatic close on merge is covered by the merge approval.
 
 ### Pre-merge check (local)
 1. Parse check.
