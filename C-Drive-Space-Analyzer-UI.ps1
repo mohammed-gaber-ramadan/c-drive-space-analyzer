@@ -12,7 +12,7 @@ $enginePath=Join-Path $PSScriptRoot 'C-Drive-Space-Analyzer.ps1'
 $script:IsSelfTest=[bool]($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest -or $ProgressSelfTest -or $CleanupSelfTest -or $CleanupRestartSelfTest -or $SettingsSelfTest)
 if($script:IsSelfTest -and -not $env:CDSA_DATA_ROOT){$env:CDSA_DATA_ROOT=Join-Path $env:TEMP ('CDSA-SelfTest-'+[guid]::NewGuid().ToString('N'))}
 $script:AppVersion=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
-$script:DataPaths=Initialize-CdsaData -AppDirectory $PSScriptRoot -AppVersion $script:AppVersion -NoMigration:$script:IsSelfTest
+$script:DataPaths=Invoke-StartupDataMaintenance -AppDirectory $PSScriptRoot -AppVersion $script:AppVersion -NoMigration:$script:IsSelfTest
 $script:SharedSettings=Get-AnalyzerSettings
 
 [xml]$xaml=@'
@@ -160,7 +160,7 @@ $window.Add_Closing({param($sender,$eventArgs);if(-not (Confirm-CloseWithUnsaved
 . (Join-Path $PSScriptRoot 'Settings-UI.ps1')
 (C 'AboutVersion').Text='Version '+(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
 # Prune old application report folders and snapshots on startup (Companion/Maintenance folders accumulate between scans).
-try{$retentionSettings=Get-AnalyzerSettings;[void](Remove-ExpiredReportFolders -ReportsDirectory $script:DataPaths.Reports -KeepPerKind (Get-RetentionCount $retentionSettings.ReportsRetainedPerKind 30));[void](Remove-ExpiredSnapshots -HistoryDirectory $script:DataPaths.History -Keep (Get-RetentionCount $retentionSettings.SnapshotsRetained 60))}catch{Write-UiError ('Retention skipped: '+$_.Exception.Message)}
+if($script:DataPaths.RetentionError){Write-UiError ('Retention skipped: '+$script:DataPaths.RetentionError)}
 Update-DriveCards;Refresh-Reports
 Show-Page 7 'Today'
 # Report Safe Cleanup runs whose outcome was never shown (app closed, crashed or the PC stopped). Never resumes deletion.

@@ -186,6 +186,18 @@ function Get-GrowthAnomalies {
     return @($out)
 }
 
+function Invoke-StartupDataMaintenance {
+    # The dashboard's start-up data steps, in order: data folder and one-time migration (Initialize-CdsaData), then
+    # pruning of the app's own old report folders and snapshots under the saved retention settings. Returns the paths,
+    # with RetentionError when pruning failed (the UI logs it). Shared so tests run the same orchestration as start-up.
+    param([Parameter(Mandatory)][string]$AppDirectory,[string]$AppVersion='',[switch]$NoMigration)
+    $paths=Initialize-CdsaData -AppDirectory $AppDirectory -AppVersion $AppVersion -NoMigration:$NoMigration
+    $retentionError=$null
+    try{$retentionSettings=Get-AnalyzerSettings;[void](Remove-ExpiredReportFolders -ReportsDirectory $paths.Reports -KeepPerKind (Get-RetentionCount $retentionSettings.ReportsRetainedPerKind 30));[void](Remove-ExpiredSnapshots -HistoryDirectory $paths.History -Keep (Get-RetentionCount $retentionSettings.SnapshotsRetained 60))}catch{$retentionError=$_.Exception.Message}
+    $paths|Add-Member -NotePropertyName RetentionError -NotePropertyValue $retentionError -Force
+    return $paths
+}
+
 function Send-ScanProgress {
     # Percentages never go backwards and stay below 100: only the dashboard shows 100%, after verified completion.
     param([int]$Percent,[string]$Message)
