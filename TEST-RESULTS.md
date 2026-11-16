@@ -47,6 +47,16 @@ The new engine is checked in strict mode: any access-issue or coverage deviation
 
 The 1.6.3 real-drive baseline (981.5 s) overlapped with a review agent; the 802 s run here did not.
 
+**Exhaustive scan (`-FullDriveTree`), real drive, read-only.** Both engines ran with dashboard defaults plus the exhaustive folder tree, one after the other (November 16, 2026). Findings were compared locally by path, and only counts were kept; scratch reports and snapshots were deleted afterwards.
+- **Duration:** new 45 s, old 967 s.
+- **Findings:** both reported exactly the same 1,022 paths (0 only-new, 0 only-old).
+- **Bytes:** 981 identical. The other 41 differ by at most 2.4 MB (19.9 MB in total), which fits files changing during the old engine's 16-minute run.
+- **Drive total:** `C:\` 229.99 GB in both.
+- **Access issues:** new 132, old 135.
+- **Pre-existing behaviour:** for 62 paths, the surviving finding type differs (for example "Exhaustive C: folder tree" vs "C: top-level area"). When two findings share a path, the de-duplication keeps either one. Classification depends only on the path, so Safety labels are unaffected.
+
+A first comparison run filtered by finding type was misleading because of that de-duplication, and was replaced by this path-based comparison.
+
 **Other checks.**
 - **Mutation checks:** the 1.6.3 harness mutations still apply. The new strict checks also catch the review's H1 and H2 defects: a scan through a link crashed, and drive-root large-file search returned nothing. Both are now covered by the link-target scenario and `Test-Maintenance` (37 checks).
 - **Regression suite:** passed. Fixture suites 37/31/12/38/10/22, `Test-SafeCleanup` 94 (1 skipped: the file symlink case needs elevation; CI runs it), `Test-SafeCleanupWorker` 29, Quick benchmark 62, release consistency 12. The package build has 40 entries (`Modules\ScanInventory.psm1` added, no benchmark files).
@@ -54,7 +64,6 @@ The 1.6.3 real-drive baseline (981.5 s) overlapped with a review agent; the 802 
 - **From a freshly extracted ZIP:** `-SelfTest`, `-ProgressSelfTest` (22 checks) and `-CleanupSelfTest` passed. The cleanup test deleted 20,050 files with a longest UI pause of 123 ms; its stop, failure and crash phases also passed.
 - **Not run:**
   - `-MaintenanceSelfTest`, `-MaintenanceCancelSelfTest`, `-CompanionSelfTest` (the scan engine is not used there; still carried forward)
-  - `-FullDriveTree` end to end (code-reviewed; derived from the same inventory)
   - a non-English or OneDrive-redirected profile
 
 ## Unreleased: 1.6.3 scan benchmark baseline (November 15, 2026)
