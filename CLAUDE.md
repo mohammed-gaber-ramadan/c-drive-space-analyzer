@@ -158,7 +158,7 @@ Refactor only where it helps the current task. Don't add frameworks, process or 
 ### Bug lifecycle (GitHub Issues)
 GitHub Issues hold the detailed bug history. The why is in `ROADMAP.md` (*Bug tracking*). File bugs with `.github/ISSUE_TEMPLATE/bug_report.yml`.
 - **When to open an issue:** confirmed app bugs, regressions, safety defects, persistent tooling problems, and known deviations not fixed in the PR that found them. A mistake caught and fixed inside the same unmerged PR stays in that PR's review notes.
-- **Before opening:** search open *and* closed issues. One issue per underlying defect; close duplicates as "not planned" with a link to the original, never as fixed.
+- **Before opening:** search open *and* closed issues. One issue per underlying defect; close a duplicate as "not planned" with the `duplicate` label and a link to the original, never as fixed.
 - **Contents:** reproduction steps, expected vs actual, impact (data loss? safety?), Windows version, app version and commit. Label suspected causes as *suspected* until confirmed. No credentials, tokens or unneeded personal data; redact user names and profile paths in logs.
 - **Fixing:** name the issue in the branch or PR, add a regression test with independently known expected results, and list any issue the PR leaves unresolved under *Remaining uncertainty*.
 - **Closing keywords:** write `Fixes #N` only when the PR fully resolves #N and targets `main`. Otherwise use a non-closing reference (`Refs #N`, `Part of #N`). GitHub closes the issue when the PR merges; a fix that exists only on a branch keeps the issue open.
