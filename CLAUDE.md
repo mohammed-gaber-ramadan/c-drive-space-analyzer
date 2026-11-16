@@ -41,6 +41,7 @@ Read before changing behaviour: `ARCHITECTURE.md`, `SAFETY-MODEL.md`, `CONTRIBUT
 | `Modules/ProgramReview.psm1` | Recommendations, sorting, residue discovery, registry backup/remove/restore |
 | `Modules/StorageCompanion.psm1` | Bounded measurement, Today summary, quiet settings/state, scheduled-task lifecycle |
 | `SafeCleanup-UI.ps1` / `SafeCleanup-Worker.ps1` | Safe Cleanup controller (preview → confirm → background clean, cooperative stop, close/restart handling) and its worker process |
+| `Modules/ScanInventory.psm1` | Single-pass scan inventory (compiled C# folder lister): every scan finding is derived from one listing per folder. Scan-scoped, read-only, never deletion authority |
 | `Modules/SafeCleanup.psm1` | The only Safe Cleanup deletion path: validation, per-file revalidation, correlated audit, interrupted-run reports (used by the worker and both UIs) |
 | `Modules/HistoryRetention.psm1` | Prunes the app's own timestamped `Reports\*` folders and `History\Snapshot-*.json` (link-safe) |
 | `Build-Release.ps1` | Allow-list packager. Every root file must be classified as runtime or development, and the archive is verified after build. |

@@ -139,13 +139,13 @@ These extend `SAFETY-MODEL.md`. They apply to all work below.
      - folders that can't be listed are skipped silently → report them as failures
      - deletion uses the raw path string rather than the validated, normalized one → act on the normalized path
      - the same folder selected twice is kept twice → de-duplicate it
-3. **Scan benchmark harness (dev-only).** *(Implemented on branch `feature/1.6.3-scan-benchmark` as `Tests/Benchmark-Scan.ps1`; awaiting owner acceptance.)*
+3. **Scan benchmark harness (dev-only).** *(Done: PR #5, merged 2026-11-15 as `1e00e44` after owner acceptance.)*
    - **Input:** a generated disposable fixture tree. Optionally, a read-only run on the owner's real profile, recording numbers only.
    - **Measures:** duration, peak memory, UI-responsiveness proxy, cancel latency, and totals/coverage per root.
    - Establishes the baseline.
    - **Responsiveness proxy:** the dashboard never scans on its own thread, so the user-visible measure is *progress freshness*: the longest time the dashboard shows no new progress (startup and tail included).
    - **Baseline findings for 1.6.4:** a real-drive scan can go 146 s without a progress update (target: well under the dashboard's 90 s warning); access issues are counted once per overlapping measurement (1 unreadable folder is reported as 3), and the large-file pass walks all of `C:\` even for a scoped scan.
-4. **Single-pass scan engine.** One traversal fills a scan-scoped path→size cache, and findings are derived from it.
+4. **Single-pass scan engine.** One traversal fills a scan-scoped path→size cache, and findings are derived from it. *(Implemented on branch `feature/1.6.4-single-pass-scan` as `Modules/ScanInventory.psm1`; awaiting owner acceptance. Results in `TEST-RESULTS.md`.)*
    - It must produce **the same totals and coverage** as the baseline on the fixture tree, with no parent/child double counting.
    - Cancellation latency must not get worse.
    - **Target:** 3× faster on the reference fixture, a target to measure, not a promise.

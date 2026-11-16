@@ -36,7 +36,9 @@ param(
     # Optional Benchmark-Results.json from an earlier run; prints a before/after comparison.
     [string]$BaselineFile,
     [switch]$RealDrive,
-    [switch]$KeepFixture
+    [switch]$KeepFixture,
+    # Skips the scoped large-file check (an engine without scoped large-file search would walk all of C:\ there).
+    [switch]$SkipLargeFileCheck
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -72,6 +74,22 @@ public static class CdsaBenchNative {
         if (!GetProcessMemoryInfo(process, ref c, c.cb)) { return null; }
         return new long[] { (long)c.PeakWorkingSetSize.ToUInt64(), (long)c.PeakPagefileUsage.ToUInt64() };
     }
+    // Long-path fixture helpers (paths over 260 characters, through the \\?\ prefix).
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateDirectoryW(string path, IntPtr security);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool RemoveDirectoryW(string path);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool DeleteFileW(string path);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    static string Long(string path) { return @"\\?\" + path; }
+    public static void MakeDirectory(string path) { if (!CreateDirectoryW(Long(path), IntPtr.Zero)) { throw new System.ComponentModel.Win32Exception(); } }
+    public static void MakeFile(string path, long length) {
+        using (Microsoft.Win32.SafeHandles.SafeFileHandle h = CreateFileW(Long(path), 0x40000000, 0, IntPtr.Zero, 1, 0x80, IntPtr.Zero)) {
+            if (h.IsInvalid) { throw new System.ComponentModel.Win32Exception(); }
+            using (System.IO.FileStream fs = new System.IO.FileStream(h, System.IO.FileAccess.Write)) { fs.SetLength(length); }
+        }
+    }
+    public static bool RemoveDirectory(string path) { return RemoveDirectoryW(Long(path)); }
+    public static bool DeleteFile(string path) { return DeleteFileW(Long(path)); }
 }
 '@}
 
@@ -97,7 +115,7 @@ $specs=@{
     Reference=@{Seed=16302;Areas=14;Subs=6;Leaves=3;SmallFiles=20000}
 }
 $spec=$specs[$FixtureProfile];$depth=3;$minimumMB=1
-$script:folders=@{};$script:links=[Collections.Generic.List[object]]::new();$script:buffer=New-Object byte[] 65536
+$script:folders=@{};$script:links=[Collections.Generic.List[object]]::new();$script:bigFiles=[Collections.Generic.List[object]]::new();$script:buffer=New-Object byte[] 65536
 for($i=0;$i -lt $script:buffer.Length;$i++){$script:buffer[$i]=[byte]($i % 251)}
 function Get-FixturePath([string]$Rel){if($Rel){return (Join-Path $fixtureRoot $Rel)};return $fixtureRoot}
 function Add-FixtureFolder([string]$Rel){
@@ -111,11 +129,34 @@ function Add-FixtureFile([string]$Rel,[string]$Name,[int64]$Size){
     $fs=[IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try{if($Size -le $script:buffer.Length){$fs.Write($script:buffer,0,[int]$Size)}else{$fs.SetLength($Size)}}finally{$fs.Dispose()}
     $f=$script:folders[$Rel];$f.Bytes+=$Size;$f.Files++
+    if($Size -ge 1MB){$script:bigFiles.Add([pscustomobject]@{Rel=$Rel;Path=$path;Size=$Size})}
     return $path
 }
 function Get-ExpectedTotal([string]$Rel){
     $f=$script:folders[$Rel];if($f.Unreadable){return [int64]0}
     [int64]$sum=$f.Bytes;foreach($c in $f.Children){$sum+=Get-ExpectedTotal $c};return $sum
+}
+# Expected findings: the engine's documented drill-down rule applied to the manifest, for one or more target roots.
+#  - Each target root itself (whole-area measurement) if >= threshold.
+#  - Level 1..Depth: for each parent, its 12 largest non-link children; each child >= threshold is a finding and
+#    becomes a parent for the next level. Links are never children. Unreadable folders measure 0 bytes.
+# -Display maps a root to the path it is reached by (a target given through a link is reported under the link's
+# path, with the linked folder's contents); children are reported under their parent's reported path.
+function Get-ExpectedFindings([string[]]$RootRels,[hashtable]$Display=@{}){
+    $result=@{}
+    $level=@($RootRels|ForEach-Object{[pscustomobject]@{Rel=$_;Path=$(if($Display.ContainsKey($_)){$Display[$_]}else{Get-FixturePath $_})}})
+    foreach($root in $level){$t=Get-ExpectedTotal $root.Rel;if($t -ge $minimumBytes){$result[$root.Path]=$t}}
+    for($d=1;$d -le $depth;$d++){
+        $next=[Collections.Generic.List[object]]::new()
+        foreach($parent in $level){
+            $kids=@($script:folders[$parent.Rel].Children|ForEach-Object{[pscustomobject]@{Rel=$_;Path=(Join-Path $parent.Path ($_.Split('\')[-1]));Bytes=(Get-ExpectedTotal $_)}}|Sort-Object Bytes -Descending)
+            # The spec must not depend on how ties at the 12th place are broken.
+            if($kids.Count -gt 12 -and $kids[11].Bytes -eq $kids[12].Bytes){throw "Fixture spec error: tie at the 12-child cutoff under '$($parent.Rel)'."}
+            foreach($kid in @($kids|Select-Object -First 12)){if($kid.Bytes -ge $minimumBytes){$result[$kid.Path]=$kid.Bytes;if(@($next|Where-Object{$_.Path -eq $kid.Path}).Count -eq 0){$next.Add($kid)}}}
+        }
+        $level=@($next)
+    }
+    return $result
 }
 function Get-ExpectedFileCount([string]$Rel){$f=$script:folders[$Rel];if($f.Unreadable){return 0};$n=$f.Files;foreach($c in $f.Children){$n+=Get-ExpectedFileCount $c};return $n}
 
@@ -157,23 +198,8 @@ if(-not $RealDrive){
     }
     $generationSeconds=[Math]::Round($genWatch.Elapsed.TotalSeconds,1)
 
-    # Expected findings: the engine's documented drill-down rule applied to the manifest.
-    #  - The target root itself (whole-area measurement) if >= threshold.
-    #  - Level 1..Depth: for each parent, its 12 largest non-link children; each child >= threshold is a finding and
-    #    becomes a parent for the next level. Links are never children. Unreadable folders measure 0 bytes.
-    $minimumBytes=[int64]$minimumMB*1MB;$expected=@{}
-    $rootTotal=Get-ExpectedTotal '';if($rootTotal -ge $minimumBytes){$expected[$fixtureRoot]=$rootTotal}
-    $level=@('')
-    for($d=1;$d -le $depth;$d++){
-        $next=[Collections.Generic.List[string]]::new()
-        foreach($parent in $level){
-            $kids=@($script:folders[$parent].Children|ForEach-Object{[pscustomobject]@{Rel=$_;Bytes=(Get-ExpectedTotal $_)}}|Sort-Object Bytes -Descending)
-            # The spec must not depend on how ties at the 12th place are broken.
-            if($kids.Count -gt 12 -and $kids[11].Bytes -eq $kids[12].Bytes){throw "Fixture spec error: tie at the 12-child cutoff under '$parent'."}
-            foreach($kid in @($kids|Select-Object -First 12)){if($kid.Bytes -ge $minimumBytes){$expected[(Get-FixturePath $kid.Rel)]=$kid.Bytes;if(-not $next.Contains($kid.Rel)){$next.Add($kid.Rel)}}}
-        }
-        $level=@($next)
-    }
+    $minimumBytes=[int64]$minimumMB*1MB
+    $rootTotal=Get-ExpectedTotal '';$expected=Get-ExpectedFindings @('')
     $expectedAccessIssueFolders=if($script:folders['Special\Denied'].Unreadable){1}else{0}
     $manifest=[ordered]@{
         Profile=$FixtureProfile;Spec=$spec;Depth=$depth;MinimumSizeMB=$minimumMB
@@ -185,6 +211,30 @@ if(-not $RealDrive){
     [IO.File]::WriteAllText((Join-Path $bench 'Manifest.json'),$manifestJson,[Text.UTF8Encoding]::new($false))
     # Fingerprint of the fixture definition (relative, machine-independent) for before/after comparisons.
     $sha=[Security.Cryptography.SHA256]::Create();try{$fixtureFingerprint=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($manifestJson))).Replace('-','').Substring(0,16)}finally{$sha.Dispose()}
+    $expectedFolders=$script:folders.Count;$expectedListedFolders=@($script:folders.Values|Where-Object{-not $_.Unreadable}).Count;$expectedFiles=$manifest.RootReadableFiles
+
+    # Extra verification scenarios (separate runs; not part of the timed fixture or its fingerprint).
+    # 1. Overlapping targets: the fixture root and its own Special folder. Same findings rule for both roots; the
+    #    unreadable folder lies inside both and must still count once.
+    $overlapExpected=Get-ExpectedFindings @('','Special')
+    # 1b. A target reached through a link inside another target (Special\LinkIn -> Area-01): it is measured as given,
+    #     like any root, so it reports Area-01's contents under the link's path, while the outer walk still never
+    #     follows the link. Only the outer target holds the unreadable folder.
+    $linkTarget=Get-FixturePath 'Special\LinkIn'
+    $linkExpected=Get-ExpectedFindings @('','Area-01') @{'Area-01'=$linkTarget}
+    # 2. Scoped large files (threshold 1 MB, top 50): every readable fixture file of at least 1 MB, largest first,
+    #    and nothing outside the target (the outside link's 5 MB sentinel, or anything else on the drive).
+    $largeLimit=50;$largeMinimum=[int64]1MB
+    $largeCandidates=@($script:bigFiles|Where-Object{$_.Size -ge $largeMinimum -and -not $script:folders[$_.Rel].Unreadable}|Sort-Object Size -Descending)
+    if($largeCandidates.Count -gt $largeLimit -and $largeCandidates[$largeLimit-1].Size -eq $largeCandidates[$largeLimit].Size){throw 'Fixture spec error: tie at the large-file cutoff.'}
+    $largeExpected=@($largeCandidates|Select-Object -First $largeLimit|ForEach-Object Path)
+    # 3. Long paths: a folder chain deeper than 260 characters with 1.5 MB at the bottom and 2 MB at the top.
+    $longRoot=Join-Path $bench 'LongPath';[void][IO.Directory]::CreateDirectory($longRoot)
+    $fs=[IO.File]::Open((Join-Path $longRoot 'top.bin'),'CreateNew','Write','None');try{$fs.SetLength(2000000)}finally{$fs.Dispose()}
+    $script:longDirs=[Collections.Generic.List[string]]::new();$current=$longRoot;$segment=0
+    while($current.Length -le 300 -or $segment -lt 4){$segment++;$current=Join-Path $current ('L{0}-{1}' -f $segment,('x'*44));[CdsaBenchNative]::MakeDirectory($current);$script:longDirs.Add($current)}
+    $script:longFile=Join-Path $current 'deep.bin';[CdsaBenchNative]::MakeFile($script:longFile,1500000)
+    $longExpected=@{};$longExpected[$longRoot]=[int64]3500000;for($i=0;$i -lt [Math]::Min($depth,$script:longDirs.Count);$i++){$longExpected[$script:longDirs[$i]]=[int64]1500000}
 }
 
 # Independent observer of the fixture: every entry with attributes, size and last-write time; links listed, never followed.
@@ -200,18 +250,29 @@ function Get-TreeState([string]$Path){
 }
 
 # ------------------------------------------------------------- engine run ---
-function Start-Engine([string]$RunDir){
+function ConvertTo-PsLiteral([string]$Text){return "'"+$Text.Replace("'","''")+"'"}
+function Start-Engine([string]$RunDir,[ValidateSet('Timed','LargeFiles','Overlap','LinkTarget','LongPath')][string]$Variant='Timed'){
     [void][IO.Directory]::CreateDirectory($RunDir)
     $progress=Join-Path $RunDir 'Scan-Progress.json';$output=Join-Path $RunDir 'Reports'
     # Same arguments the dashboard passes (C-Drive-Space-Analyzer-UI.ps1, Start-Analysis).
+    $common="-NoUI -Depth $depth -MinimumSizeMB $minimumMB -OutputDirectory `"$output`" -ProgressFile `"$progress`""
     if($RealDrive){$arguments="-NoProfile -ExecutionPolicy Bypass -File `"$engine`" -NoUI -Depth 3 -MinimumSizeMB 100 -OutputDirectory `"$output`" -ProgressFile `"$progress`""}
-    else{$arguments="-NoProfile -ExecutionPolicy Bypass -File `"$engine`" -NoUI -Depth $depth -MinimumSizeMB $minimumMB -OutputDirectory `"$output`" -ProgressFile `"$progress`" -TargetPaths `"$fixtureRoot`" -SkipLargeFiles"}
+    elseif($Variant -eq 'Timed'){$arguments="-NoProfile -ExecutionPolicy Bypass -File `"$engine`" $common -TargetPaths `"$fixtureRoot`" -SkipLargeFiles"}
+    elseif($Variant -eq 'LargeFiles'){$arguments="-NoProfile -ExecutionPolicy Bypass -File `"$engine`" $common -TargetPaths `"$fixtureRoot`""}
+    elseif($Variant -eq 'LongPath'){$arguments="-NoProfile -ExecutionPolicy Bypass -File `"$engine`" $common -TargetPaths `"$longRoot`" -SkipLargeFiles"}
+    else{
+        # Two targets cannot be passed through -File, so this run uses -Command with the same engine parameters.
+        $command="& $(ConvertTo-PsLiteral $engine) -NoUI -Depth $depth -MinimumSizeMB $minimumMB -OutputDirectory $(ConvertTo-PsLiteral $output) -ProgressFile $(ConvertTo-PsLiteral $progress) -TargetPaths @($(ConvertTo-PsLiteral $fixtureRoot),$(ConvertTo-PsLiteral $(if($Variant -eq 'LinkTarget'){$linkTarget}else{Get-FixturePath 'Special'}))) -SkipLargeFiles; exit `$LASTEXITCODE"
+        $arguments="-NoProfile -ExecutionPolicy Bypass -Command `"$($command.Replace('"','\"'))`""
+    }
     $psi=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'),$arguments)
     $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
     if(-not $RealDrive){foreach($name in @('USERPROFILE','LOCALAPPDATA','APPDATA')){$psi.EnvironmentVariables[$name]=$fakeProfile}}
+    # Engines that support it record how much they listed (counts only, no paths); older engines ignore this.
+    $psi.EnvironmentVariables['CDSA_SCAN_STATS_FILE']=(Join-Path $RunDir 'Scan-Stats.json')
     $proc=[Diagnostics.Process]::Start($psi);$script:currentProcess=$proc
     $handle=$proc.Handle  # keep the handle so exit time, CPU and peak memory stay readable after exit
-    return [pscustomobject]@{Process=$proc;Handle=$handle;Progress=$progress;Output=$output;Watch=[Diagnostics.Stopwatch]::StartNew();Started=$proc.StartTime;StdOut=$proc.StandardOutput.ReadToEndAsync();StdErr=$proc.StandardError.ReadToEndAsync();Updates=[Collections.Generic.List[object]]::new();LastRaw=$null}
+    return [pscustomobject]@{Process=$proc;Handle=$handle;Progress=$progress;Output=$output;Stats=(Join-Path $RunDir 'Scan-Stats.json');Watch=[Diagnostics.Stopwatch]::StartNew();Started=$proc.StartTime;StdOut=$proc.StandardOutput.ReadToEndAsync();StdErr=$proc.StandardError.ReadToEndAsync();Updates=[Collections.Generic.List[object]]::new();LastRaw=$null}
 }
 # Results are meant to be shared (PR, TEST-RESULTS), so local fixture paths (which contain the user name) are replaced.
 function Hide-LocalPath([string]$Text){if($Text -and (Get-Variable -Name bench -Scope Script -ErrorAction SilentlyContinue)){return $Text.Replace($fixtureRoot,'<fixture>').Replace($bench,'<benchmark>')};return $Text}
@@ -233,10 +294,15 @@ function Complete-Engine($Run){
     $tail=if($updates.Count){($exitTime-$updates[$updates.Count-1].Updated).TotalMilliseconds}else{$null}
     # Freshness includes the startup and the tail: the dashboard shows no new progress during either.
     $quiet=@($gaps)+@($startup,$tail|Where-Object{$null -ne $_})
+    # The engine's own responsiveness, without process startup: the longest gap after its first progress update.
+    $engineQuiet=@($gaps)+@($tail|Where-Object{$null -ne $_})
+    $stats=$null;if([IO.File]::Exists($Run.Stats)){try{$stats=Get-Content -Raw -LiteralPath $Run.Stats|ConvertFrom-Json}catch{}}
     return [pscustomobject]@{
         ExitCode=$proc.ExitCode;DurationMs=[Math]::Round(($exitTime-$startTime).TotalMilliseconds);HarnessMs=$elapsedMs
         StartupMs=$(if($null -ne $startup){[Math]::Round($startup)}else{$null});TailMs=$(if($null -ne $tail){[Math]::Round($tail)}else{$null})
         ProgressUpdates=$updates.Count;LongestNoProgressMs=$(if($quiet.Count){[Math]::Round(($quiet|Measure-Object -Maximum).Maximum)}else{$null})
+        LongestEngineGapMs=$(if($engineQuiet.Count){[Math]::Round(($engineQuiet|Measure-Object -Maximum).Maximum)}else{$null})
+        Percents=@($updates|ForEach-Object Percent);Stats=$stats
         PeakWorkingSetMB=$(if($peak){[Math]::Round($peak[0]/1MB,1)}else{$null});PeakPrivateMB=$(if($peak){[Math]::Round($peak[1]/1MB,1)}else{$null})
         CpuMs=[Math]::Round($proc.TotalProcessorTime.TotalMilliseconds)
         Phases=@($updates|ForEach-Object{[pscustomobject]@{AtMs=[Math]::Round(($_.Updated-$startTime).TotalMilliseconds);Percent=$_.Percent;Message=$_.Message}})
@@ -251,6 +317,43 @@ function Get-ReportedAccessIssues([string]$ReportFolder){
 }
 
 # ------------------------------------------------------- verification -------
+function Get-SnapshotFindings{
+    $snapshots=@(Get-ScratchSnapshots);if($snapshots.Count -ne 1){return $null}
+    $actual=@{};foreach($f in @((Get-Content -Raw -LiteralPath $snapshots[0]|ConvertFrom-Json).Findings)){$actual[[string]$f.Path]=[int64]$f.Bytes};return $actual
+}
+function Compare-Findings([hashtable]$Expected,[hashtable]$Actual,[string]$Root){
+    $rel={param($p) if($p -eq $Root){'(root)'}else{$p.Substring([Math]::Min($p.Length,$Root.Length))}}
+    $missing=@($Expected.Keys|Where-Object{-not $Actual.ContainsKey($_)}|ForEach-Object{& $rel $_});$extra=@($Actual.Keys|Where-Object{-not $Expected.ContainsKey($_)}|ForEach-Object{& $rel $_})
+    $wrong=@($Expected.Keys|Where-Object{$Actual.ContainsKey($_) -and $Actual[$_] -ne $Expected[$_]}|ForEach-Object{"$(& $rel $_) expected $($Expected[$_]) vs actual $($Actual[$_])"})
+    return [pscustomobject]@{Missing=$missing;Extra=$extra;Wrong=$wrong;Equal=($missing.Count+$extra.Count+$wrong.Count -eq 0)}
+}
+function Test-Progress($Result,[string]$Label){
+    $p=@($Result.Percents);$monotonic=$true;for($i=1;$i -lt $p.Count;$i++){if($p[$i] -lt $p[$i-1]){$monotonic=$false}}
+    Assert $monotonic "$label progress percentages never go backwards ($($p -join ','))"
+    Assert (@($p|Where-Object{$_ -ge 100}).Count -eq 0) "$label the engine never reports 100% itself (the dashboard does, after verified completion)"
+}
+# A separate verification run: findings equal the spec, access issues counted as specified.
+# -CoverageGapReported: a mismatch is a KNOWN DEVIATION (not a failure) when the engine reported it as an access issue.
+# Strict mode: an engine that reports walk statistics (the single-pass engine, 1.6.4+) claims these fixes, so for it
+# every such deviation is a failure. Older engines are only described.
+function Test-ExtraRun($Result,[string]$Label,[hashtable]$Expected,[string]$Root,[int]$ExpectedIssues,[switch]$CoverageGapReported){
+    Assert ($Result.ExitCode -eq 0) "$Label exits with code 0 (stderr: $($Result.StdErr.Trim()))"
+    $actual=Get-SnapshotFindings;Assert ($null -ne $actual) "$Label writes exactly one snapshot";if($null -eq $actual){return}
+    $cmp=Compare-Findings $Expected $actual $Root;$issues=Get-ReportedAccessIssues $Result.Output;$strict=($null -ne $Result.Stats)
+    if($cmp.Equal){$script:checks++}
+    elseif(-not $strict -and $CoverageGapReported -and $null -ne $issues -and $issues -gt $ExpectedIssues){Add-Unique $script:deviations "KNOWN DEVIATION: $Label - totals differ from the spec but the gap is reported as $issues access issue(s): $(@($cmp.Wrong)+@($cmp.Missing|ForEach-Object{"missing $_"}) -join '; ')"}
+    else{Assert $false "$Label findings equal the spec (missing: $($cmp.Missing -join ', '); extra: $($cmp.Extra -join ', '); wrong: $($cmp.Wrong -join '; '))"}
+    if($null -ne $issues -and $issues -eq $ExpectedIssues){$script:checks++}
+    elseif(-not $strict -and $null -ne $issues -and $issues -gt $ExpectedIssues){Add-Unique $script:deviations "KNOWN DEVIATION: $Label - expected $ExpectedIssues access issue(s) vs actual $issues reported"}
+    else{Assert $false "$Label reports $ExpectedIssues access issue(s) (reported: $issues)"}
+    Test-Progress $Result $Label
+}
+function Get-ReportLargeFiles([string]$ReportFolder){
+    # Paths from the HTML report's "Largest individual files" table (7th column), in report order.
+    $html=[IO.File]::ReadAllText((Join-Path $ReportFolder 'C-Drive-Space-Report.html'))
+    $m=[regex]::Match($html,'<h2>Largest individual files</h2>(.*?)<h2>','Singleline');if(-not $m.Success){return $null}
+    return @([regex]::Matches($m.Groups[1].Value,'<tr>(.*?)</tr>','Singleline')|ForEach-Object{$cells=@([regex]::Matches($_.Groups[1].Value,'<td>(.*?)</td>','Singleline'));if($cells.Count -ge 7){[Net.WebUtility]::HtmlDecode($cells[6].Groups[1].Value)}})
+}
 function Test-RunAgainstManifest($Result,[int]$RunNumber){
     $label="run $RunNumber"
     Assert ($Result.ExitCode -eq 0) "$label exits with code 0 (stderr: $($Result.StdErr.Trim()))"
@@ -272,9 +375,16 @@ function Test-RunAgainstManifest($Result,[int]$RunNumber){
     $issues=Get-ReportedAccessIssues $Result.Output
     if($expectedAccessIssueFolders -gt 0){
         Assert ($null -ne $issues -and $issues -ge 1) "$label reports the unreadable folder as an access issue (reported: $issues)"
-        if($null -ne $issues -and $issues -ne $expectedAccessIssueFolders){Add-Unique $script:deviations "KNOWN DEVIATION: access issues - expected $expectedAccessIssueFolders unreadable folder vs actual $issues reported (each overlapping measurement that crosses it counts it again)"}
+        if($Result.Stats){Assert ($issues -eq $expectedAccessIssueFolders) "$label counts the unreadable folder exactly once (reported: $issues)"}
+        elseif($null -ne $issues -and $issues -ne $expectedAccessIssueFolders){Add-Unique $script:deviations "KNOWN DEVIATION: access issues - expected $expectedAccessIssueFolders unreadable folder vs actual $issues reported (each overlapping measurement that crosses it counts it again)"}
     }else{Assert ($issues -eq 0) "$label reports no access issue when every folder is readable (reported: $issues)"}
     Assert ((Get-TreeState $fakeProfile) -eq $script:profileBaseline) "$label writes nothing into the (fake) profile beyond what powershell.exe startup creates"
+    Test-Progress $Result $label
+    # Each folder listed once: the engine's own counters (when it reports them) against the manifest.
+    if($Result.Stats){
+        Assert ([int64]$Result.Stats.FoldersListed -eq $expectedListedFolders -and [int64]$Result.Stats.Folders -eq $expectedFolders) "$label lists each readable fixture folder exactly once (listed $($Result.Stats.FoldersListed) of $expectedListedFolders; recorded $($Result.Stats.Folders) of $expectedFolders)"
+        Assert ([int64]$Result.Stats.FilesSeen -eq $expectedFiles) "$label reads each readable fixture file exactly once (seen $($Result.Stats.FilesSeen) of $expectedFiles)"
+    }else{Add-Unique $script:observations 'OBSERVATION: this engine does not report walk statistics, so listing counts cannot be shown'}
 }
 
 # ------------------------------------------------------------------ main ----
@@ -310,6 +420,33 @@ $runs=[Collections.Generic.List[object]]::new();$cancels=[Collections.Generic.Li
     }
     $medianDuration=Get-Median @($runs|ForEach-Object{$_.DurationMs})
 
+    # Separate verification runs (not timed): overlapping targets, a long-path tree, and scoped large files.
+    $extras=[Collections.Generic.List[object]]::new()
+    if(-not $RealDrive){
+        Clear-ScratchHistory;$run=Start-Engine (Join-Path $runsDir 'Overlap') 'Overlap';while(-not $run.Process.HasExited){Read-EngineProgress $run;Start-Sleep -Milliseconds 25}
+        $x=Complete-Engine $run;Test-ExtraRun $x 'overlapping targets' $overlapExpected $fixtureRoot $expectedAccessIssueFolders;$extras.Add([pscustomobject]@{Scenario='Overlapping targets';DurationMs=$x.DurationMs;Stats=$x.Stats})
+        Clear-ScratchHistory;$run=Start-Engine (Join-Path $runsDir 'LinkTarget') 'LinkTarget';while(-not $run.Process.HasExited){Read-EngineProgress $run;Start-Sleep -Milliseconds 25}
+        $x=Complete-Engine $run;Test-ExtraRun $x 'target reached through a link' $linkExpected $fixtureRoot $expectedAccessIssueFolders;$extras.Add([pscustomobject]@{Scenario='Target through a link';DurationMs=$x.DurationMs;Stats=$x.Stats})
+        Clear-ScratchHistory;$run=Start-Engine (Join-Path $runsDir 'LongPath') 'LongPath';while(-not $run.Process.HasExited){Read-EngineProgress $run;Start-Sleep -Milliseconds 25}
+        $x=Complete-Engine $run;Test-ExtraRun $x 'long paths (over 260 characters)' $longExpected $longRoot 0 -CoverageGapReported;$extras.Add([pscustomobject]@{Scenario='Long paths';DurationMs=$x.DurationMs;Stats=$x.Stats})
+        if($SkipLargeFileCheck){$script:skipped.Add('SKIPPED: scoped large-file check (-SkipLargeFileCheck)')}else{
+            # Threshold 1 MB through the scratch copy's own Settings.json (restored afterwards).
+            $settingsPath=Join-Path $appCopy 'Settings.json';$settingsText=[IO.File]::ReadAllText($settingsPath)
+            try{
+                $settings=$settingsText|ConvertFrom-Json;$settings.LargeFileMB=1;$settings.LargestFiles=$largeLimit;[IO.File]::WriteAllText($settingsPath,($settings|ConvertTo-Json -Depth 4),[Text.UTF8Encoding]::new($false))
+                Clear-ScratchHistory;$run=Start-Engine (Join-Path $runsDir 'LargeFiles') 'LargeFiles';while(-not $run.Process.HasExited){Read-EngineProgress $run;Start-Sleep -Milliseconds 25}
+                $x=Complete-Engine $run
+            }finally{[IO.File]::WriteAllText($settingsPath,$settingsText,[Text.UTF8Encoding]::new($false))}
+            Assert ($x.ExitCode -eq 0) "scoped large-file run exits with code 0 (stderr: $($x.StdErr.Trim()))"
+            $listed=Get-ReportLargeFiles $x.Output
+            $outsideCount=@($listed|Where-Object{-not (Test-PathWithin $_ $fixtureRoot)}).Count
+            Assert ($outsideCount -eq 0) "a scoped scan lists large files only inside its target ($outsideCount listed outside it)"
+            Assert ((@($listed) -join '|') -eq ($largeExpected -join '|')) "the large-file list equals the spec: every readable fixture file of at least 1 MB, largest first, nothing through a link (expected $($largeExpected.Count), listed $(@($listed).Count))"
+            Assert (Compare-Findings $expected (Get-SnapshotFindings) $fixtureRoot).Equal 'folder findings are unchanged when the large-file search is on'
+            $extras.Add([pscustomobject]@{Scenario='Scoped large files';DurationMs=$x.DurationMs;Stats=$x.Stats})
+        }
+    }
+
     # Cancellation, done exactly as the dashboard does it: Stop-Process -Force on the scan process.
     for($c=1;$c -le $CancelTrials;$c++){
         $fraction=[Math]::Round($c/($CancelTrials+1),2);$targetMs=[int64]($medianDuration*$fraction)
@@ -340,20 +477,24 @@ $runs=[Collections.Generic.List[object]]::new();$cancels=[Collections.Generic.Li
 }
 
 # --------------------------------------------------------------- results ----
-if(-not $RealDrive){
-    Add-Unique $script:observations 'OBSERVATION: drill-down re-measures nested folders: each fixture file under a drilled folder is read once per level (root + up to 3 levels), so scan cost grows with depth'
-    Add-Unique $script:observations 'OBSERVATION (code reading): the large-file pass (Get-LargeFiles) always walks all of C:\ even when -TargetPaths is given; benchmarks and the dashboard self-test pass -SkipLargeFiles for scoped scans'
-}
+function Get-Spread([object[]]$Values){$v=@($Values|Where-Object{$null -ne $_}|ForEach-Object{[double]$_});if(-not $v.Count){return $null};return [ordered]@{Min=($v|Measure-Object -Minimum).Minimum;Max=($v|Measure-Object -Maximum).Maximum}}
 $summary=[ordered]@{
-    Harness='1.6.3';Mode=$(if($RealDrive){'RealDrive'}else{'Fixture'});AppVersion=$appVersion;AppCommit=$gitCommit;Machine=[ordered]@{Processors=[Environment]::ProcessorCount;OS=[Environment]::OSVersion.VersionString;PowerShell=$PSVersionTable.PSVersion.ToString()}
+    Harness='1.6.4';Mode=$(if($RealDrive){'RealDrive'}else{'Fixture'});AppVersion=$appVersion;AppCommit=$gitCommit;Machine=[ordered]@{Processors=[Environment]::ProcessorCount;OS=[Environment]::OSVersion.VersionString;PowerShell=$PSVersionTable.PSVersion.ToString()}
     RanAt=(Get-Date).ToString('o');Iterations=$Iterations;CancelTrials=$CancelTrials
     Fixture=$(if($RealDrive){$null}else{[ordered]@{Profile=$FixtureProfile;Fingerprint=$fixtureFingerprint;Files=$manifest.RootReadableFiles;Folders=$manifest.Folders;RootTotalBytes=$rootTotal;ExpectedFindings=$expected.Count;UnreadableFolders=$expectedAccessIssueFolders;GenerationSeconds=$generationSeconds}})
     Median=[ordered]@{
         DurationMs=$medianDuration;StartupMs=(Get-Median @($runs|ForEach-Object{$_.StartupMs}));LongestNoProgressMs=(Get-Median @($runs|ForEach-Object{$_.LongestNoProgressMs}))
         PeakWorkingSetMB=(Get-Median @($runs|ForEach-Object{$_.PeakWorkingSetMB}));PeakPrivateMB=(Get-Median @($runs|ForEach-Object{$_.PeakPrivateMB}));CpuMs=(Get-Median @($runs|ForEach-Object{$_.CpuMs}))
         CancelLatencyMs=(Get-Median @($cancels|Where-Object{$_.PSObject.Properties['LatencyMs']}|ForEach-Object{$_.LatencyMs}))
+        LongestEngineGapMs=(Get-Median @($runs|ForEach-Object{$_.LongestEngineGapMs}))
+        InventoryEstimatedMB=(Get-Median @($runs|Where-Object{$_.Stats}|ForEach-Object{[Math]::Round([double]$_.Stats.InventoryEstimatedBytes/1MB,2)}))
     }
-    Runs=@($runs);Cancels=@($cancels)
+    Spread=[ordered]@{
+        DurationMs=(Get-Spread @($runs|ForEach-Object{$_.DurationMs}));PeakWorkingSetMB=(Get-Spread @($runs|ForEach-Object{$_.PeakWorkingSetMB}))
+        LongestNoProgressMs=(Get-Spread @($runs|ForEach-Object{$_.LongestNoProgressMs}));LongestEngineGapMs=(Get-Spread @($runs|ForEach-Object{$_.LongestEngineGapMs}))
+        CancelLatencyMs=(Get-Spread @($cancels|Where-Object{$_.PSObject.Properties['LatencyMs']}|ForEach-Object{$_.LatencyMs}))
+    }
+    Runs=@($runs);Cancels=@($cancels);Extras=$(if(Get-Variable -Name extras -ErrorAction SilentlyContinue){@($extras)}else{@()})
     Checks=$script:checks;Failures=@($script:failures);KnownDeviations=@($script:deviations);Observations=@($script:observations);Skipped=@($script:skipped)
 }
 $resultsJson=Join-Path $bench 'Benchmark-Results.json';[IO.File]::WriteAllText($resultsJson,($summary|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
@@ -366,7 +507,11 @@ if(-not $RealDrive){[void]$md.AppendLine("Fixture **$FixtureProfile** (fingerpri
 [void]$md.AppendLine('| Run | Duration (s) | Startup (s) | Longest without progress (s) | Peak working set (MB) | Peak private (MB) | CPU (s) | Progress updates |').AppendLine('|---|---|---|---|---|---|---|---|')
 foreach($x in $runs){[void]$md.AppendLine(('| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} |' -f $x.Run,(Format-Seconds $x.DurationMs),(Format-Seconds $x.StartupMs),(Format-Seconds $x.LongestNoProgressMs),$x.PeakWorkingSetMB,$x.PeakPrivateMB,(Format-Seconds $x.CpuMs),$x.ProgressUpdates))}
 $med=$summary.Median
-[void]$md.AppendLine(('| **Median** | **{0}** | {1} | {2} | {3} | {4} | {5} | |' -f (Format-Seconds $med.DurationMs),(Format-Seconds $med.StartupMs),(Format-Seconds $med.LongestNoProgressMs),$med.PeakWorkingSetMB,$med.PeakPrivateMB,(Format-Seconds $med.CpuMs))).AppendLine()
+[void]$md.AppendLine(('| **Median** | **{0}** | {1} | {2} | {3} | {4} | {5} | |' -f (Format-Seconds $med.DurationMs),(Format-Seconds $med.StartupMs),(Format-Seconds $med.LongestNoProgressMs),$med.PeakWorkingSetMB,$med.PeakPrivateMB,(Format-Seconds $med.CpuMs)))
+$sp=$summary.Spread
+if($sp.DurationMs){[void]$md.AppendLine(('| Spread (min-max) | {0}-{1} | | {2}-{3} | {4}-{5} | | | |' -f (Format-Seconds $sp.DurationMs.Min),(Format-Seconds $sp.DurationMs.Max),(Format-Seconds $sp.LongestNoProgressMs.Min),(Format-Seconds $sp.LongestNoProgressMs.Max),$sp.PeakWorkingSetMB.Min,$sp.PeakWorkingSetMB.Max))}
+[void]$md.AppendLine()
+[void]$md.AppendLine("Longest gap after the engine's first progress update (median): $(Format-Seconds $med.LongestEngineGapMs) s.$(if($null -ne $med.InventoryEstimatedMB){" Estimated inventory memory: $($med.InventoryEstimatedMB) MB."})").AppendLine()
 if($cancels.Count){[void]$md.AppendLine('| Cancel trial | At | Phase | Stop-to-exit (ms) | Snapshot left |').AppendLine('|---|---|---|---|---|')
     foreach($x in $cancels){if($x.PSObject.Properties['LatencyMs']){[void]$md.AppendLine(('| {0} | {1:P0} | {2} | {3:N1} | {4} |' -f $x.Trial,$x.AtFraction,$x.Phase,$x.LatencyMs,$x.SnapshotWritten))}else{[void]$md.AppendLine(('| {0} | {1:P0} | {2} | | |' -f $x.Trial,$x.AtFraction,$x.Outcome))}}
     [void]$md.AppendLine()}
@@ -381,8 +526,8 @@ if($BaselineFile){
     $comparable=($base.Mode -eq $summary.Mode) -and ($RealDrive -or ($base.Fixture -and $base.Fixture.Fingerprint -eq $fixtureFingerprint))
     if(-not $comparable){[void]$md.AppendLine('The baseline used a different mode or fixture; the ratios below are not comparable.').AppendLine()}
     [void]$md.AppendLine("Baseline: app $($base.AppVersion) ($($base.AppCommit)), $($base.RanAt).").AppendLine().AppendLine('| Median | Baseline | Current | Current / baseline |').AppendLine('|---|---|---|---|')
-    foreach($metric in @('DurationMs','StartupMs','LongestNoProgressMs','PeakWorkingSetMB','PeakPrivateMB','CpuMs','CancelLatencyMs')){
-        $b=$base.Median.$metric;$n=$summary.Median.$metric;$ratio=if($b -and $null -ne $n){'{0:N2}x' -f ($n/$b)}else{'n/a'}
+    foreach($metric in @('DurationMs','StartupMs','LongestNoProgressMs','LongestEngineGapMs','PeakWorkingSetMB','PeakPrivateMB','CpuMs','CancelLatencyMs')){
+        $b=if($base.Median.PSObject.Properties[$metric]){$base.Median.$metric}else{$null};$n=$summary.Median.$metric;$ratio=if($b -and $null -ne $n){'{0:N2}x' -f ($n/$b)}else{'n/a'}
         $bText=if($null -ne $b){'{0:N1}' -f [double]$b}else{'n/a'};$nText=if($null -ne $n){'{0:N1}' -f [double]$n}else{'n/a'}
         [void]$md.AppendLine("| $metric | $bText | $nText | $ratio |")
     }
@@ -394,6 +539,9 @@ if(-not $RealDrive -and -not $KeepFixture -and $script:failures.Count -eq 0){
     # Remove links first (the link itself only), then the fixture tree. The sentinel is removed last.
     foreach($link in $script:links){$p=Get-FixturePath $link.Rel;if([IO.Directory]::Exists($p)){[IO.Directory]::Delete($p,$false)}}
     [IO.Directory]::Delete($fixtureRoot,$true);[IO.Directory]::Delete($outside,$true)
+    # The long-path tree is removed with \\?\ paths, deepest first.
+    [void][CdsaBenchNative]::DeleteFile($script:longFile);for($i=$script:longDirs.Count-1;$i -ge 0;$i--){[void][CdsaBenchNative]::RemoveDirectory($script:longDirs[$i])}
+    if([IO.Directory]::Exists($longRoot)){[IO.Directory]::Delete($longRoot,$true)}
 }
 Write-Output $md.ToString()
 Write-Output "Results: $resultsJson"

@@ -81,6 +81,9 @@ try{
     . (Join-Path $app 'C-Drive-Space-Analyzer.ps1') -LibraryMode
     $largest=@(Get-LargeFiles -MinimumBytes 1 -Limit 2 -Roots @($temp) -Progress {param($pct,$message)})
     Assert ($largest.Count -eq 2) 'Large-file collection returns bounded nonempty results'
+    # A full scan searches large files from the drive root; a drive root must qualify (it has no link ancestors).
+    $driveRoots=@(Get-LargeFileRoots @('C:\'))
+    Assert ($driveRoots.Count -eq 1 -and $driveRoots[0].Key -eq 'C:\') 'The drive root C:\ qualifies as a large-file search root'
     Assert (@($largest|Where-Object{$_.LikelyOwner -and $_.Classification -eq 'Review first'}).Count -eq 2) 'Large-file owner expression evaluates without silently discarding results'
     $stats=Get-FolderStats $temp;Assert ($stats.Files -eq 4) 'Original scan engine measures the fixture'
     $clear=Clear-KnownSafeFolder $temp

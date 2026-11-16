@@ -1,5 +1,71 @@
 # Validation - 1.5.1
 
+## Unreleased: 1.6.4 single-pass scan engine (November 16, 2026)
+
+These checks ran on Windows PowerShell 5.1 / Windows 11 (16 logical processors). Old engine = `main` at `1e00e44`. New engine = branch `feature/1.6.4-single-pass-scan`. Both were run through the same `Tests/Benchmark-Scan.ps1`, one after the other, on the same PC.
+
+**Reference fixture.** Fingerprint `500A48D92322BD15` (the same fixture as the 1.6.3 baseline): 359 folders, 20,355 files, 128 expected findings, 1 unreadable folder, 2 junctions, and threshold-boundary and Unicode folders. Depth 3, 1 MB threshold, large-file pass off for the timed runs. Both engines ran 5 timed runs and 3 cancel trials.
+
+| Median (spread) | Old engine | New engine | New / old |
+|---|---|---|---|
+| Duration | 9.25 s (9.20–9.51) | **2.18 s** (2.17–2.19) | 0.24× (4.2× faster) |
+| Time to first progress | 1.32 s | 1.15 s | 0.87× |
+| Longest time without progress (incl. startup) | 2.16 s (2.15–2.19) | 1.15 s (1.12–1.16) | 0.53× |
+| Longest gap after the first progress update | 2.16 s | 0.43 s | 0.20× |
+| Peak working set | 163.8 MB (163.7–163.9) | 199.2 MB (199.0–215.1) | 1.22× |
+| Peak private memory | 135.6 MB | 172.0 MB | 1.27× |
+| CPU time | 9.56 s | 2.16 s | 0.23× |
+| Cancellation (Stop-Process to exit), 3 trials | 18.5–25.7 ms (median 22.3) | 18.4–22.0 ms (median 20.8) | 0.93× |
+
+**Accuracy and coverage** (from the fixture spec, never from the engine):
+
+| Check | Old | New |
+|---|---|---|
+| Findings, paths and exact bytes, all runs | match | match |
+| Every readable folder and file listed exactly once (engine counters vs manifest) | not reported | 358/358 folders, 20,355/20,355 files |
+| Unreadable folder counted once (main run) | 3 reported (known deviation) | 1 |
+| Overlapping targets (root + Special): findings / access issues | match / 5 | match / 1 |
+| Target reached through a link inside another target | match / 3 issues | match / 1 issue |
+| Path longer than 260 characters: findings / issues | match / 0 | match / 0 |
+| Scoped large files (threshold 1 MB): list equals spec, nothing outside the target | not run (would walk all of C:) | match |
+| Progress percentages monotonic, never 100% from the engine | yes | yes |
+| Fixture and fake profile unchanged | yes | yes |
+
+The new engine is checked in strict mode: any access-issue or coverage deviation is a failure for it. Verification: old engine 96 checks, 0 failed (3 known deviations); new engine 117 checks, 0 failed.
+
+**Real drive, read-only, numbers only.** One run per engine, with dashboard defaults (depth 3, 100 MB, large-file pass over all of C:). These numbers are *not* independently verified. Reports and snapshots were deleted afterwards.
+
+| Measure | Old engine | New engine |
+|---|---|---|
+| Duration | 802.0 s | **47.5 s** (about 17× faster) |
+| Longest gap after the first progress update | 95.5 s (over the dashboard's 90 s warning) | 0.48 s |
+| Progress updates | 655 | 120 |
+| Peak working set / private memory | 139.1 / 113.4 MB | 236.9 / 212.8 MB |
+| Findings / access issues reported | 132 / 133 | 132 / 130 |
+| Top-level areas (Windows, Users, ProgramData, Program Files (x86), Program Files) | 70.7 / 66.7 / 37.1 / 26.6 / 19.6 GB | identical |
+| Folders listed / files seen / inventory estimate (lower bound) | not reported | 252,279 / 958,962 / 40.5 MB |
+
+The 1.6.3 real-drive baseline (981.5 s) overlapped with a review agent; the 802 s run here did not.
+
+**Exhaustive scan (`-FullDriveTree`), real drive, read-only.** Both engines ran with dashboard defaults plus the exhaustive folder tree, one after the other (November 16, 2026). Findings were compared locally by path, and only counts were kept; scratch reports and snapshots were deleted afterwards.
+- **Duration:** new 45 s, old 967 s.
+- **Findings:** both reported exactly the same 1,022 paths (0 only-new, 0 only-old).
+- **Bytes:** 981 identical. The other 41 differ by at most 2.4 MB (19.9 MB in total), which fits files changing during the old engine's 16-minute run.
+- **Drive total:** `C:\` 229.99 GB in both.
+- **Access issues:** new 132, old 135.
+- **Pre-existing behaviour:** for 62 paths, the surviving finding type differs (for example "Exhaustive C: folder tree" vs "C: top-level area"). When two findings share a path, the de-duplication keeps either one. Classification depends only on the path, so Safety labels are unaffected.
+
+A first comparison run filtered by finding type was misleading because of that de-duplication, and was replaced by this path-based comparison.
+
+**Other checks.**
+- **Mutation checks:** the 1.6.3 harness mutations still apply. The new strict checks also catch the review's H1 and H2 defects: a scan through a link crashed, and drive-root large-file search returned nothing. Both are now covered by the link-target scenario and `Test-Maintenance` (37 checks).
+- **Regression suite:** passed. Fixture suites 37/31/12/38/10/22, `Test-SafeCleanup` 94 (1 skipped: the file symlink case needs elevation; CI runs it), `Test-SafeCleanupWorker` 29, Quick benchmark 62, release consistency 12. The package build has 40 entries (`Modules\ScanInventory.psm1` added, no benchmark files).
+- **From the repository:** `-SelfTest` passed, with the storage dashboard driving the new engine on a 9 MB fixture: Temp still classified "Safe to clean", 1 access issue. `-ProgressSelfTest` passed (22 checks).
+- **From a freshly extracted ZIP:** `-SelfTest`, `-ProgressSelfTest` (22 checks) and `-CleanupSelfTest` passed. The cleanup test deleted 20,050 files with a longest UI pause of 123 ms; its stop, failure and crash phases also passed.
+- **Not run:**
+  - `-MaintenanceSelfTest`, `-MaintenanceCancelSelfTest`, `-CompanionSelfTest` (the scan engine is not used there; still carried forward)
+  - a non-English or OneDrive-redirected profile
+
 ## Unreleased: 1.6.3 scan benchmark baseline (November 15, 2026)
 
 `Tests/Benchmark-Scan.ps1` (development-only, not packaged) ran the unchanged 1.5.1 scan engine (`main` at `4cb7efc`) the way the dashboard starts it, on Windows PowerShell 5.1 / Windows 11, 16 logical processors. Expected totals come from the generated fixture's manifest.
