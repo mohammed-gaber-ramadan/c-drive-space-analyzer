@@ -81,6 +81,7 @@ $T="$env:TEMP\cdsa-tests"
 $env:CDSA_DATA_ROOT="$T\settings-ui"; powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -SettingsSelfTest  # screenshots in <data folder>\SettingsSelfTest
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -CleanupSelfTest -SelfTestTarget "$T\ui"  # 20k-file UI run, stop/fail/crash/close; screenshots in the fixture
 .\Tests\Test-ReleaseConsistency.ps1
+.\Tests\Test-BuildRelease.ps1    -TestDirectory "$T\br"   # builds from a normal checkout and a git worktree in a throwaway repo (issue #8)
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -ProgressSelfTest
 
 # Scan benchmark (dev-only, read-only; verifies totals against a generated manifest). Quick runs in CI.

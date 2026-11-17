@@ -66,6 +66,11 @@ jobs:
           $env:CDSA_DATA_ROOT = "$env:RUNNER_TEMP\cdsa-settings-ui"
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -SettingsSelfTest
           if ($LASTEXITCODE -ne 0) { Get-Content "$env:RUNNER_TEMP\cdsa-settings-ui\SettingsSelfTest\Result.txt" -ErrorAction SilentlyContinue; throw 'Settings UI regression failed.' }
+      - name: Release build from a normal checkout and a git worktree (issue #8; throwaway repository)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\Tests\Test-BuildRelease.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-build-release"
       - name: Build portable package
         shell: powershell
         run: .\Build-Release.ps1 -StagingDirectory "$env:RUNNER_TEMP\cdsa-stage" -PackageDirectory dist
