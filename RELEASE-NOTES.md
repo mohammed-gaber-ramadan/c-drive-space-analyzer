@@ -1,11 +1,11 @@
 # C Drive Space Analyzer 1.6.0
 
-## 1.6.0 — private release candidate (rc2), awaiting owner testing
+## 1.6.0
 
-Not a public release. Build: `C-Drive-Space-Analyzer-v1.6.0-rc2-private.zip`. rc2 adds the Safe Cleanup results page below, from the owner's rc1 testing.
+Package: `C-Drive-Space-Analyzer-v1.6.0.zip`. The owner tested it as private release candidates rc1 and rc2 and accepted it on 2026-11-17. The results page below was added after rc1 testing.
 
 ### What you get
-- **A clear Safe Cleanup result (new in rc2).** When a cleanup ends, the Safe Cleanup page shows the result instead of a message box:
+- **A clear Safe Cleanup result.** When a cleanup ends, the Safe Cleanup page shows the result instead of a message box:
   - the outcome: completed, completed with items remaining, stopped, failed or interrupted
   - files and data deleted, duration, and the measured free-space change, with the review's estimate shown separately
   - each location's deleted files, remaining size, files that could not be removed, and skipped links
