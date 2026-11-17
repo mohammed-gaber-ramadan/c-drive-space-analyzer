@@ -9,11 +9,11 @@ The plan for turning C Drive Space Analyzer into a professional public Windows a
 - Stay on Windows PowerShell 5.1 + WPF. A layer gets replaced only if a measurement shows it can't meet a target (see 2.0).
 - The runtime uses only built-in Windows/.NET components. Development-only tools (Pester, PSScriptAnalyzer) are allowed if pinned to exact versions and never shipped.
 
-## Where we are (verified 2026-11-15)
+## Where we are (verified 2026-11-17; GitHub and signing facts below verified 2026-11-15)
 
 Verified facts, checked directly:
-- `main` is at `4cb7efc`: 1.5.1 plus the merged P0 fixes (PR #1), this roadmap (PR #2), the Safe Cleanup characterization tests (1.6.1, PR #3) and Background Safe Cleanup (1.6.2, PR #4). The published version is still 1.5.1.
-- CI runs on `windows-latest`: parse check, the fixture test scripts, release consistency, the progress and cleanup UI self-tests and the package build. All passed on PR #4.
+- `main` is at `880b245`: every 1.6 increment (1.6.1–1.6.6, PRs #3–#6, #9–#11) and the release-build fix (PR #13) are merged with owner acceptance; post-merge CI passed. The published version is still 1.5.1. A private 1.6.0 release candidate is awaiting the owner's testing.
+- CI runs on `windows-latest`: parse check, the fixture test scripts, release consistency, the progress, cleanup and settings UI self-tests, both benchmarks (small runs), the build-from-worktree test and the package build.
 - GitHub:
   - The repository is **private**, owned by the personal account `mohammed-gaber-ramadan` on **GitHub Free**.
   - The plan page lists protected branches, required status checks and required reviewers as *not included*.
@@ -172,15 +172,16 @@ These extend `SAFETY-MODEL.md`. They apply to all work below.
    - **Targets (measured, not promised):** 20,000-file fixture at most 9.5 s in-process; stop seen within 100 ms of `Stop.request`; parent loss within 1 s.
    - **Not in scope (held):** opening children relative to a parent handle, POSIX delete semantics, parallel deletion, and any antivirus setting.
    - `safety-review` label, adversarial fast-mode fixtures, mutation checks, fresh-context review, owner reads the risky diff.
-6. **Essential settings page and per-user data folder (1.6.6).** *(Implemented on branch `feature/1.6.6-essential-settings`; awaiting owner acceptance. Brief, acceptance criteria and results in the PR and `TEST-RESULTS.md`.)*
+6. **Essential settings page and per-user data folder (1.6.6).** *(Done: PR #11, merged 2026-11-17 as `e8517b7` after owner acceptance; includes the fix for issue #12. Results in `TEST-RESULTS.md`.)*
    - **Owner decisions (2026-11-16):**
      - One shared set of warning thresholds for full scans, Today, quiet monitoring and the drive cards. Scan-display filters, monitoring schedules, watched locations and notification preferences stay separate.
      - Persistent user data lives in `%LOCALAPPDATA%\CDriveSpaceAnalyzer`, separate from the app files.
    - **One settings model** (`Modules/AppData.psm1`): validated, atomic, never silently overwrites an unreadable file. The Settings page has three sections (scan preferences, shared warnings, data and retention), a sticky Save/Discard/Reset bar, field-level errors, keyboard access, and has been checked at 150% and 200% scaling.
    - **Copy-only, verified migration** with a backup. The source is never changed. Conflicting customized thresholds are kept for a one-time choice. Every entry point and the scheduled monitor resolve the same data folder.
    - `safety-review`: it moves registry backups, audits and Keep decisions, and changes the scheduled-task arguments.
-7. **Release-build fix (issue #8; separate PR before the 1.6 release).** `Build-Release.ps1` fails inside a git worktree because `.git` is a file there. *(Fixed on branch `fix/issue-8-worktree-build`, awaiting owner acceptance; `Tests/Test-BuildRelease.ps1` builds from both.)*
-8. **Before the 1.6 release candidate:** complete the carried-forward UI checks below (repository and extracted ZIP), then prepare a release candidate ZIP for the owner's own testing. No tags or publishing without the owner's approval. The real Temp folder is never cleaned automatically for benchmarking.
+7. **Release-build fix (issue #8; separate PR before the 1.6 release).** `Build-Release.ps1` fails inside a git worktree because `.git` is a file there. *(Done: PR #13, merged 2026-11-17 as `880b245` after owner acceptance; `Tests/Test-BuildRelease.ps1` builds from both.)*
+8. **1.6 release candidate.** *(In progress: private candidate `1.6.0-rc2` on branch `release/1.6.0-rc` (rc2 adds the Safe Cleanup results page after the owner's rc1 testing), awaiting the owner's hands-on testing. Not merged, tagged or published.)* Complete the carried-forward UI checks below (repository and extracted ZIP), then prepare a release candidate ZIP for the owner's own testing. No tags or publishing without the owner's approval. The real Temp folder is never cleaned automatically for benchmarking.
+   - **Recorded for later (from rc1 testing; not in 1.6):** cleanup speed. The owner's run deleted 515,214 files in 249 s (about 2,070 files/s); a 100,000-file disposable fixture ran at 2,325 files/s with listing under 2% of the time. Nearly all time is the per-file safe delete (open without following links, verify the real location, delete through the handle). Options to measure next, each a separate `safety-review` increment with the cleanup benchmark: deleting several folders in parallel, and Windows' POSIX delete semantics. Since rc2 the audit records each location's listing, deletion, folder-removal and re-measure times, so a real run shows where its time went.
 **Exclusions.** Themes, onboarding tours, new cleanup roots, treemap, drive selection.
 **Dependencies and risks.** Increments 2 and 5 touch a destructive path, so they carry the `safety-review` label and need owner approval. Increment 4 risks silently changing totals, which the benchmark comparison guards against.
 **Acceptance criteria.**

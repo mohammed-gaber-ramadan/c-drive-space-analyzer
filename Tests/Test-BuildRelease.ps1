@@ -11,10 +11,10 @@ function Invoke-Git([string]$Repo){
     try{$out=& git -C $Repo -c user.name=cdsa-test -c user.email=cdsa-test@invalid -c core.autocrlf=false @args 2>&1}finally{$ErrorActionPreference=$old}
     if($LASTEXITCODE -ne 0){throw "git $($args -join ' ') failed in ${Repo}: $($out|Out-String)"};return $out
 }
-function Invoke-Build([string]$Root,[string]$Name){
+function Invoke-Build([string]$Root,[string]$Name,[string[]]$Extra=@()){
     $stage=Join-Path $run "$Name-stage";$dist=Join-Path $run "$Name-dist"
     $old=$ErrorActionPreference;$ErrorActionPreference='Continue'
-    try{$out=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Build-Release.ps1') -StagingDirectory $stage -PackageDirectory $dist 2>&1|Out-String;$code=$LASTEXITCODE}finally{$ErrorActionPreference=$old}
+    try{$out=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Build-Release.ps1') -StagingDirectory $stage -PackageDirectory $dist @Extra 2>&1|Out-String;$code=$LASTEXITCODE}finally{$ErrorActionPreference=$old}
     $zip=@(Get-ChildItem -LiteralPath $dist -Filter '*.zip' -File -ErrorAction SilentlyContinue)
     return [pscustomobject]@{ExitCode=$code;Output=$out;Zip=$(if($zip.Count -eq 1){$zip[0].FullName}else{$null})}
 }
@@ -70,6 +70,14 @@ $flat=$stray.Output -replace '\s+',''
 Assert ($stray.ExitCode -ne 0 -and $flat -match 'Unclassifiedrootfile') "an unclassified root file still fails the build in a worktree: $($stray.Output)"
 Assert ($flat -match 'Build-Release\.ps1:stray\.txt(?![,\w.])') "exactly stray.txt is reported as unclassified, not .git: $($stray.Output)"
 Remove-Item -LiteralPath (Join-Path $worktree 'stray.txt')
+
+# A pre-release label changes only the package file name; an unsafe label is refused.
+$version=(Get-Content -Raw -LiteralPath (Join-Path $worktree 'Version.json')|ConvertFrom-Json).Version
+$labelled=Invoke-Build $worktree 'labelled' @('-Label','rc1-private')
+Assert ($labelled.ExitCode -eq 0 -and $labelled.Zip -and [IO.Path]::GetFileName($labelled.Zip) -eq "C-Drive-Space-Analyzer-v$version-rc1-private.zip") "a labelled build names the package ...-v$version-rc1-private.zip: $($labelled.Output)"
+Assert (-not (Compare-Object $b (Get-ZipEntries $labelled.Zip))) 'a labelled package holds the same entries'
+$badLabel=Invoke-Build $worktree 'badlabel' @('-Label','..\x')
+Assert ($badLabel.ExitCode -ne 0 -and -not $badLabel.Zip) 'an unsafe label is refused and builds nothing'
 
 [void](Invoke-Git $checkout worktree remove --force $worktree)
 Write-Output "$script:checks build-release checks passed (normal checkout and git worktree; $($b.Count) archive entries)."

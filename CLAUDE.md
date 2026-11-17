@@ -4,7 +4,7 @@ Guidance for Claude Code (and humans) working in this repository.
 
 ## What this is
 
-**C Drive Space Analyzer** (v1.5.1, see `Version.json`) is a local Windows 11 storage dashboard written in
+**C Drive Space Analyzer** (v1.6.0, see `Version.json`) is a local Windows 11 storage dashboard written in
 **Windows PowerShell 5.1 + WPF**. It requires no external runtime, packages or build toolchain. It analyses what fills `C:`,
 offers narrowly allow-listed Safe Cleanup, reviews installed programs and uninstall leftovers, shows a daily "Today" view, and can run opt-in
 quiet monitoring through a per-user scheduled task. Safety is the product: every destructive path is reviewed, revalidated and audited.
@@ -76,6 +76,7 @@ $T="$env:TEMP\cdsa-tests"
 .\Tests\Test-SafeCleanup.ps1      -TestDirectory "$T\sc"
 .\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$T\scw"   # also launches the app with -CleanupRestartSelfTest
 .\Tests\Test-SafeCleanupFastMode.ps1 -TestDirectory "$T\scf"  # the worker's fast mode (C# loop, stop signal before every file)
+.\Tests\Test-CleanupResultsView.ps1   # Safe Cleanup results card model and failure classification (no files touched)
 .\Tests\Test-AppData.ps1         -TestDirectory "$T\ad"   # data folder, settings model, migration, every entry point
 .\Tests\Test-MigrationRetention.ps1 -TestDirectory "$T\mr"  # locked/malformed earlier settings + real start-up retention, retry, restart (issue #12)
 $env:CDSA_DATA_ROOT="$T\settings-ui"; powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -SettingsSelfTest  # screenshots in <data folder>\SettingsSelfTest

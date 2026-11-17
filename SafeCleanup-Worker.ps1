@@ -37,10 +37,20 @@ function Publish-Status([hashtable]$Values,[switch]$Force){
     $now=[datetime]::UtcNow
     if(-not $Force -and ($now-$script:lastStatus).TotalMilliseconds -lt 250){return}
     $script:lastStatus=$now;$Values['Mode']=$Mode;$Values['Updated']=$now.ToString('o')
-    try{Write-JsonAtomic $statusPath ([pscustomobject]$Values)}catch{
-        # Status is advisory; never stop cleanup for it, but keep the first error for diagnosis.
-        $errorPath=Join-Path $OutputDirectory 'Status-Error.txt';if(-not [IO.File]::Exists($errorPath)){try{[IO.File]::WriteAllText($errorPath,$_.Exception.ToString())}catch{}}
+    # The replace can meet a brief open of either file (the app reading Status.json, or a real-time scanner opening the
+    # just-written temp file) and fail with a sharing violation. Forced writes (phase changes the app waits for) retry
+    # the replace of the same temp file for up to about 2 s; routine progress writes try once. Seen in the close-race
+    # self-test: the first replace after Status.json was created failed for about 1 s.
+    $attempts=if($Force){80}else{1};$failure=$null
+    $temp=$statusPath+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+    try{[IO.File]::WriteAllText($temp,(ConvertTo-Json -InputObject ([pscustomobject]$Values) -Depth 8),[Text.UTF8Encoding]::new($false))}catch{$failure=$_.Exception;$attempts=0}
+    for($attempt=1;$attempt -le $attempts;$attempt++){
+        try{if([IO.File]::Exists($statusPath)){[IO.File]::Replace($temp,$statusPath,[NullString]::Value)}else{[IO.File]::Move($temp,$statusPath)};return}
+        catch{$failure=$_.Exception;if($attempt -lt $attempts){Start-Sleep -Milliseconds 25}}
     }
+    try{if([IO.File]::Exists($temp)){[IO.File]::Delete($temp)}}catch{}
+    # Status is advisory; never stop cleanup for it, but keep the first error for diagnosis.
+    $errorPath=Join-Path $OutputDirectory 'Status-Error.txt';if(-not [IO.File]::Exists($errorPath)){try{[IO.File]::WriteAllText($errorPath,"Status '$($Values['Phase'])' not written after $attempts attempt(s): "+$failure.ToString())}catch{}}
 }
 function Test-ParentGone {
     if($ParentProcessId -le 0){return $false}

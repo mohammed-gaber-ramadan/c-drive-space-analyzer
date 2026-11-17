@@ -26,6 +26,7 @@ function New-CleanupFiles([string]$Root,[int]$Count,[int]$Size=512){
 }
 function Get-AuditRun([string]$RunId){return @(Read-SafeCleanupAudit $script:cleanupHistory|Where-Object RunId -eq $RunId)}
 function Invoke-Button([string]$Name){(C $Name).RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))}
+function Invoke-CleanupResultButton([string]$Name){(CR $Name).RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))}
 function Get-WorkerStatus{$p=Join-Path $script:cleanupOutput 'Status.json';if(-not [IO.File]::Exists($p)){return $null};try{return ([IO.File]::ReadAllText($p)|ConvertFrom-Json)}catch{return $null}}
 function Stop-CleanupSelfTest([string]$Outcome){
     foreach($name in @('cleanupSelfTestTimer','responsivenessTimer')){$timerVariable=Get-Variable -Name $name -Scope Script -ErrorAction SilentlyContinue;if($timerVariable -and $timerVariable.Value){$timerVariable.Value.Stop()}}
@@ -59,6 +60,7 @@ if($CleanupRestartSelfTest){
             $message=(C 'ActivityMessage').Text
             Assert-Cleanup ((C 'ActivityPanel').Visibility -eq 'Visible') 'Earlier cleanup results are shown at startup.'
             Assert-Cleanup ($message -like '*Nothing resumes automatically*') 'The startup report states that nothing resumes.'
+            Assert-Cleanup ((CR 'ResultsCard').Visibility -eq 'Visible' -and $script:cst.Notifications.Count -eq 0) 'The earlier result fills the results card instead of a message box.'
             if($unfinished.Count){Assert-Cleanup ($message -like '*Unknown:*' -and $message -like '*interrupted*') 'An interrupted run labels unknown quantities honestly.'}
             if(@($before|Where-Object Finished).Count){Assert-Cleanup ($message -like '*ended while the app was not showing it*') 'A run that finished while the app was closed is reported with its known totals.'}
             Assert-Cleanup (@(Get-UnreportedSafeCleanupRuns $script:cleanupHistory).Count -eq 0) 'Each earlier run is reported only once.'
@@ -96,6 +98,20 @@ function Invoke-PendingUiWork {
 # --- -CleanupSelfTest fixture: 20,000 files in an approved Temp root plus a small npm cache. ---
 New-CleanupFiles $script:cst.Temp $(if($script:closeRace){300}else{20000})
 New-CleanupFiles $script:cst.Npm 50 2048
+# Items that must remain after phase 1, each with a known cause: a file held open by this test (in use, Windows error
+# 32), a read-only file (access denied, error 5) and a junction to a folder outside the approved root (skipped link).
+$script:lockedFile=$null;$script:readOnlyFile=$null;$script:junction=$null;$script:outsideFile=$null;$script:lockStream=$null
+if(-not $script:closeRace){
+    $outside=Join-Path $script:cst.Root 'Outside';[void][IO.Directory]::CreateDirectory($outside)
+    $script:outsideFile=Join-Path $outside 'must-survive.txt';[IO.File]::WriteAllText($script:outsideFile,'outside the approved root')
+    $script:lockedFile=Join-Path $script:cst.Temp 'in-use.tmp';[IO.File]::WriteAllBytes($script:lockedFile,(New-Object byte[] 512))
+    $script:lockStream=[IO.File]::Open($script:lockedFile,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+    $script:readOnlyFile=Join-Path $script:cst.Temp 'protected.tmp';[IO.File]::WriteAllBytes($script:readOnlyFile,(New-Object byte[] 512));[IO.File]::SetAttributes($script:readOnlyFile,[IO.FileAttributes]::ReadOnly)
+    $script:junction=Join-Path $script:cst.Temp 'link-to-outside'
+    [void](& cmd.exe /c mklink /J "$script:junction" "$outside")
+    if(-not [IO.Directory]::Exists($script:junction)){throw 'The self-test could not create its junction fixture.'}
+}
+function Format-Count([int64]$Value){return ('{0:N0}' -f $Value)}
 $script:cst.TempFiles=Get-FileCount $script:cst.Temp
 $row={param($Path,$Category) [pscustomobject]@{Selected=$false;Size='fixture';PercentOfC=0;Safety='Safe to clean';Source='Self-test fixture';Category=$Category;Path=$Path;Recommendation='Fixture';CleanupEligible='Yes'}}
 $script:safeRows=@((& $row $script:cst.Temp 'Temporary data'),(& $row $script:cst.Npm 'Package cache'));$script:allRows=$script:safeRows
@@ -128,7 +144,7 @@ $cleanupSelfTestTimer.Add_Tick({
         switch($script:cst.Phase){
             0{
                 if(-not(Test-PhaseIdle)){return}
-                Assert-Cleanup ($script:cst.Confirmations -eq 1 -and $script:lastConfirmation -like '*Files: 20050*') 'The confirmation lists the previewed file count (20,000 + 50).'
+                Assert-Cleanup ($script:cst.Confirmations -eq 1 -and $script:lastConfirmation -like '*Files: 20052*') 'The confirmation lists the previewed file count (20,000 + in-use + read-only + 50; the link is not counted).'
                 Assert-Cleanup ($script:activity.State -eq 'Cancelled' -and (C 'ActivityMessage').Text -like '*not confirmed*Nothing was deleted*') 'Declining the confirmation reports that nothing was deleted.'
                 Assert-Cleanup ((Get-FileCount $script:cst.Temp) -eq $script:cst.TempFiles -and (Get-FileCount $script:cst.Npm) -eq 50) 'Declining deletes nothing.'
                 Assert-Cleanup (@(Read-SafeCleanupAudit $script:cleanupHistory).Count -eq 0) 'Declining writes no cleanup run to the audit.'
@@ -144,16 +160,54 @@ $cleanupSelfTestTimer.Add_Tick({
                 if(-not(Test-PhaseIdle)){return}
                 Assert-Cleanup $script:cst.Held 'Live progress (current location and deleted count) was observed in the pinned panel during cleanup.'
                 $run=$script:cleanupRunId;$events=@(Get-AuditRun $run)
-                Assert-Cleanup ($script:activity.State -eq 'Complete' -and (C 'ActivityPercent').Text -eq '100%' -and (C 'ActivityMessage').Text -like 'Safe Cleanup finished: 20050 file(s) deleted*') 'Completion shows 100% and the deleted file count.'
-                Assert-Cleanup ((Get-FileCount $script:cst.Temp) -eq 0 -and (Get-FileCount $script:cst.Npm) -eq 0 -and [IO.Directory]::Exists($script:cst.Temp) -and [IO.Directory]::Exists($script:cst.Npm)) 'All fixture files are deleted and both roots are kept.'
+                Assert-Cleanup ($script:activity.State -eq 'Complete' -and (C 'ActivityMessage').Text -like "Cleanup completed - some items remain: $(Format-Count 20050) files deleted*Details are on the Safe Cleanup page.") 'The pinned panel gives a one-line outcome and points to the results.'
+                Assert-Cleanup ((Get-FileCount $script:cst.Npm) -eq 0 -and [IO.File]::Exists($script:lockedFile) -and [IO.File]::Exists($script:readOnlyFile) -and [IO.Directory]::Exists($script:cst.Temp) -and [IO.Directory]::Exists($script:cst.Npm)) 'Every deletable fixture file is gone; the in-use and read-only files and both roots remain.'
+                Assert-Cleanup ([IO.File]::Exists($script:outsideFile) -and (([IO.File]::GetAttributes($script:junction) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) 'The junction was not followed or removed, and the file outside the root survives.'
                 Assert-Cleanup ((($events|ForEach-Object Event) -join ',') -eq 'RunStarted,LocationStarted,LocationFinished,LocationStarted,LocationFinished,RunFinished,RunReported') 'Audit records are correlated and ordered: start before each location, finish after it.'
-                $finished=@($events|Where-Object Event -eq 'RunFinished')[0]
-                Assert-Cleanup ($finished.DeletedFiles -eq 20050 -and $finished.DeletedBytes -eq (20000*512+50*2048) -and $finished.EstimatedBytes -eq (20000*512+50*2048) -and $null -ne $finished.FreeSpaceChange) 'Run totals: deleted and estimated bytes match the fixture; free-space change is recorded separately.'
+                $finished=@($events|Where-Object Event -eq 'RunFinished')[0];$tempRecord=@($events|Where-Object{$_.Event -eq 'LocationFinished' -and $_.Seq -eq 1})[0]
+                Assert-Cleanup ($finished.Outcome -eq 'Partial' -and $finished.DeletedFiles -eq 20050 -and $finished.FailedFiles -eq 2 -and $finished.DeletedBytes -eq (20000*512+50*2048) -and $finished.EstimatedBytes -eq (20002*512+50*2048) -and $null -ne $finished.FreeSpaceChange) 'Run totals match the fixture: 20,050 deleted, 2 left, estimate covers the 2 left files; free-space change recorded separately.'
+                Assert-Cleanup ($tempRecord.SkippedLinks -eq 1 -and @($tempRecord.FailureSamples).Count -eq 2 -and $null -ne $tempRecord.DeleteSeconds -and $null -ne $tempRecord.ListSeconds -and $null -ne $finished.DurationSeconds) 'The audit records the skipped link, both failure samples and phase timings.'
                 Assert-Cleanup ($script:cst.Samples -gt 20 -and $script:cst.MaxGapMs -lt 1000) "The window stays responsive during cleanup (max UI gap $([math]::Round($script:cst.MaxGapMs)) ms over $($script:cst.Samples) samples)."
                 Assert-Cleanup ((C 'CleanAll').IsEnabled -and (C 'StartScanTop').IsEnabled) 'Completion releases the operation lock.'
-                Assert-Cleanup (@($script:safeRows|Where-Object Selected).Count -eq 0 -and $script:safeRows[0].Size -ne 'fixture') 'Rows are refreshed from the measured remaining size.'
-                $script:cst.Notes.Add("Phase 1: 20050 files deleted; max UI gap $([math]::Round($script:cst.MaxGapMs)) ms over $($script:cst.Samples) samples; elapsed $((C 'ActivityElapsed').Text).")
-                Save-CleanupShot 'Cleanup-Complete'
+                # Results card (replaces the old message box): outcome, separate numbers, per-location rows, classified examples.
+                Assert-Cleanup ($script:cst.Notifications.Count -eq 0) 'No message box is shown for a cleanup result.'
+                Assert-Cleanup ($mainTabs.SelectedIndex -eq 2 -and (CR 'ResultsCard').Visibility -eq 'Visible' -and (CR 'ResultTitle').Text -eq 'Cleanup completed - some items remain' -and (CR 'ResultBadgeText').Text -eq 'ITEMS REMAIN') 'The results card shows "completed - some items remain" on the Safe Cleanup page.'
+                Assert-Cleanup ((CR 'ResultDeletedFiles').Text -eq "$(Format-Count 20050) files" -and (CR 'ResultRemaining').Text -eq '2' -and (CR 'ResultFree').Text -ne '-' -and (CR 'ResultDuration').Text -match '^\d+(m \d+)?s$') 'Deleted files, files left, measured free-space change and duration are shown.'
+                Assert-Cleanup ((CR 'ResultEstimate').Text -like "*$(Format-SafeCleanupSize (20002*512+50*2048))*for comparison only*") 'The review estimate is shown separately from the actual result.'
+                $locationRows=@((CR 'ResultLocations').ItemsSource)
+                Assert-Cleanup ($locationRows.Count -eq 2 -and $locationRows[0].Result -eq 'Items remain' -and $locationRows[0].Failed -eq '2' -and $locationRows[0].Links -eq '1' -and $locationRows[1].Result -eq 'Cleaned' -and $locationRows[1].Remaining -like '0 KB in 0 files') 'Per-location rows show deleted files, remaining size, failures and skipped links.'
+                $examples=@((CR 'ResultExamples').ItemsSource);$labels=@($examples|ForEach-Object Category|Sort-Object)
+                Assert-Cleanup ($examples.Count -eq 2 -and ($labels -join ',') -eq 'AccessDenied,InUse' -and (CR 'ResultExamplesExpander').Header -eq 'Show recorded examples (2)') 'The locked file is classified as in use and the read-only file as access denied.'
+                $reasons=@((CR 'ResultReasons').ItemsSource) -join ' | '
+                Assert-Cleanup ($reasons -like '*2 files could not be removed*' -and $reasons -like '*Recorded examples (2 of 2)*not how many files each cause affected*' -and $reasons -like '*1 link skipped on purpose*never followed*') 'Reasons are presented as examples, and skipped links are explained.'
+                $actions=@((CR 'ResultActions').ItemsSource) -join ' | '
+                Assert-Cleanup ($actions -like '*Close the apps that use these files*' -and $actions -like '*never changes permissions*') 'Next actions match the recorded causes and never suggest bypassing protection.'
+                Assert-Cleanup ((CR 'ResultReviewAgain').IsEnabled -and (CR 'ResultReviewAgain').Content -eq 'Review again (1 location)' -and (CR 'ResultOpenDetails').IsEnabled) 'Review again is offered for the one location with items left.'
+                Assert-Cleanup (@($script:safeRows|Where-Object Selected).Count -eq 0 -and $script:safeRows[0].Size -eq "$(Format-SafeCleanupSize 1024) left" -and $script:safeRows[1].Size -eq "$(Format-SafeCleanupSize 0) left" -and (C 'CleanupSummary').Text -like '*re-measured after the last cleanup*') 'The cleanup list shows what is left and its summary line matches.'
+                $script:cst.Notes.Add("Phase 1: 20050 files deleted, 2 left (in use, access denied), 1 link skipped; max UI gap $([math]::Round($script:cst.MaxGapMs)) ms over $($script:cst.Samples) samples; elapsed $((C 'ActivityElapsed').Text).")
+                Save-CleanupShot 'Cleanup-Results-ItemsRemain'
+                (CR 'ResultExamplesExpander').IsExpanded=$true;(CR 'ResultScroll').ScrollToEnd();Save-CleanupShot 'Cleanup-Results-Examples'
+                # Phase 11: the user closes the app holding the file and the file is no longer read-only; Review again
+                # must run the normal review and confirmation before anything is deleted.
+                $script:lockStream.Dispose();[IO.File]::SetAttributes($script:readOnlyFile,[IO.FileAttributes]::Normal)
+                $script:cst.Phase=11;$script:cst.PhaseStarted=[datetime]::UtcNow;$script:confirmAnswer=$true;$script:cleanupWorkerTestArguments=''
+                Invoke-CleanupResultButton 'ResultReviewAgain'
+                Assert-Cleanup ((Test-AnyOperationActive) -and (CR 'ResultsCard').Visibility -eq 'Collapsed') 'Review again starts a new review and hides the old result.'
+            }
+            11{
+                if(-not(Test-PhaseIdle)){return}
+                Assert-Cleanup ($script:cst.Confirmations -eq 3 -and $script:lastConfirmation -match 'Files: 2\r?\n') 'Review again asked for confirmation of exactly the 2 files left.'
+                $finished=@(Get-AuditRun $script:cleanupRunId|Where-Object Event -eq 'RunFinished')[0]
+                Assert-Cleanup ($finished.Outcome -eq 'Completed' -and $finished.DeletedFiles -eq 2 -and -not [IO.File]::Exists($script:lockedFile) -and -not [IO.File]::Exists($script:readOnlyFile)) 'After the causes were removed, the 2 remaining files were deleted.'
+                Assert-Cleanup ([IO.File]::Exists($script:outsideFile)) 'The file behind the junction still survives.'
+                Assert-Cleanup ($script:activity.State -eq 'Complete' -and (C 'ActivityPercent').Text -eq '100%' -and (CR 'ResultTitle').Text -eq 'Cleanup completed' -and (CR 'ResultBadgeText').Text -eq 'DONE' -and (CR 'ResultRemaining').Text -eq '0') 'A clean finish shows Completed and 100%.'
+                Assert-Cleanup (((@((CR 'ResultReasons').ItemsSource) -join ' ') -like '*1 link skipped on purpose*') -and -not (CR 'ResultReviewAgain').IsEnabled) 'The intentional link skip is still explained; nothing is left to review again.'
+                Save-CleanupShot 'Cleanup-Results-Completed'
+                Invoke-CleanupResultButton 'ResultDismiss'
+                Assert-Cleanup ((CR 'ResultsCard').Visibility -eq 'Collapsed' -and $cleanupGrid.Visibility -eq 'Visible' -and (C 'CleanupActions').Visibility -eq 'Visible') '"Back to cleanup list" hides the results and shows the refreshed list and its buttons.'
+                Save-CleanupShot 'Cleanup-List-AfterResults'
+                [IO.Directory]::Delete($script:junction)  # removes the junction only (non-recursive); the outside file stays
+                Assert-Cleanup ([IO.File]::Exists($script:outsideFile)) 'Removing the test junction left the outside file.'
                 New-CleanupFiles $script:cst.Temp 20000;$script:cst.TempFiles=Get-FileCount $script:cst.Temp
                 Start-CleanupPhase 2 '-TestHoldAfterFiles 200' $true
             }
@@ -166,7 +220,10 @@ $cleanupSelfTestTimer.Add_Tick({
                 $finished=@(Get-AuditRun $script:cleanupRunId|Where-Object Event -eq 'RunFinished')[0]
                 Assert-Cleanup ($finished.Outcome -eq 'Cancelled' -and $finished.StopReason -eq 'Stopped by user' -and $finished.DeletedFiles -eq 200) 'A user stop ends at the safe boundary after exactly 200 deletions.'
                 Assert-Cleanup ((Get-FileCount $script:cst.Temp) -eq ($script:cst.TempFiles-200)) 'Files not yet reached are untouched after a stop.'
-                Assert-Cleanup ($script:activity.State -eq 'Cancelled' -and (C 'ActivityMessage').Text -like '*stopped safely after the current file*200 file(s) deleted*' -and (C 'ActivityPercent').Text -eq 'Cancelled') 'The panel reports a partial result and never 100%.'
+                Assert-Cleanup ($script:activity.State -eq 'Cancelled' -and (C 'ActivityMessage').Text -like '*Cleanup stopped: Stopped safely after 200 files*left untouched*' -and (C 'ActivityPercent').Text -eq 'Cancelled') 'The panel reports a partial result and never 100%.'
+                $actions=@((CR 'ResultActions').ItemsSource) -join ' '
+                Assert-Cleanup ((CR 'ResultTitle').Text -eq 'Cleanup stopped' -and (CR 'ResultBadgeText').Text -eq 'STOPPED' -and $actions -like '*nothing resumes automatically*Review again*' -and @((CR 'ResultLocations').ItemsSource)[0].Remaining -eq 'Not measured (stopped)' -and (CR 'ResultReviewAgain').IsEnabled) 'The results card shows Stopped, explains that nothing resumes, and offers Review again.'
+                Assert-Cleanup ($script:cst.Notifications.Count -eq 0) 'No message box after a stop.'
                 Save-CleanupShot 'Cleanup-Cancelled'
                 $script:cst.TempFiles=Get-FileCount $script:cst.Temp
                 Start-CleanupPhase 3 '-TestFailAfterFiles 100' $true
@@ -175,7 +232,8 @@ $cleanupSelfTestTimer.Add_Tick({
                 if(-not(Test-PhaseIdle)){return}
                 $finished=@(Get-AuditRun $script:cleanupRunId|Where-Object Event -eq 'RunFinished')[0]
                 Assert-Cleanup ($finished.Outcome -eq 'Failed' -and $finished.DeletedFiles -eq 100 -and $finished.Error -like '*Injected test failure*') 'A worker failure is recorded with what was deleted before it.'
-                Assert-Cleanup ($script:activity.State -eq 'Failed' -and (C 'ActivityMessage').Text -like '*stopped because of an error*100 file(s) deleted*' -and (C 'ActivityPercent').Text -eq 'Stopped') 'The panel shows the failure without claiming completion.'
+                Assert-Cleanup ($script:activity.State -eq 'Failed' -and (C 'ActivityMessage').Text -like '*Cleanup failed: 100 files*before the error*Nothing resumes automatically*' -and (C 'ActivityPercent').Text -eq 'Stopped') 'The panel shows the failure without claiming completion.'
+                Assert-Cleanup ((CR 'ResultTitle').Text -eq 'Cleanup failed' -and (CR 'ResultBadgeText').Text -eq 'FAILED' -and ((@((CR 'ResultActions').ItemsSource) -join ' ') -like '*Injected test failure*already deleted stay deleted*')) 'The results card shows Failed with the error and what it means.'
                 Assert-Cleanup ((Get-FileCount $script:cst.Temp) -eq ($script:cst.TempFiles-100)) 'After a failure, untouched files remain.'
                 Save-CleanupShot 'Cleanup-Failed'
                 $script:cst.TempFiles=Get-FileCount $script:cst.Temp
@@ -191,6 +249,9 @@ $cleanupSelfTestTimer.Add_Tick({
                 Assert-Cleanup (-not @($events|Where-Object Event -eq 'RunFinished').Count -and @($events|Where-Object Event -eq 'RunInterrupted').Count -eq 1) 'A crashed run is recorded as interrupted, not as finished.'
                 $message=(C 'ActivityMessage').Text
                 Assert-Cleanup ($script:activity.State -eq 'Failed' -and $message -like '*stopped unexpectedly*Unknown: how much of*' -and $message -like '*Nothing resumes automatically*') 'The interrupted report labels the unknown amount and does not resume.'
+                $rows=@((CR 'ResultLocations').ItemsSource)
+                Assert-Cleanup ((CR 'ResultTitle').Text -like 'Cleanup interrupted*partly unknown' -and (CR 'ResultBadgeText').Text -eq 'INTERRUPTED' -and @($rows|Where-Object{$_.Result -like 'Unknown*' -and $_.Deleted -eq 'Unknown'}).Count -ge 1) 'The results card marks the interrupted location as Unknown.'
+                Assert-Cleanup ($script:cst.Notifications.Count -eq 0) 'No message box after an interruption.'
                 $script:cst.Notes.Add("Phase 4 report: $message")
                 Save-CleanupShot 'Cleanup-Interrupted'
                 $script:cst.Phase=41;$script:cst.PhaseStarted=[datetime]::UtcNow;$script:crashCount=Get-FileCount $script:cst.Temp

@@ -1,6 +1,40 @@
-# C Drive Space Analyzer 1.5.1
+# C Drive Space Analyzer 1.6.0
 
-## Unreleased
+## 1.6.0 — private release candidate (rc2), awaiting owner testing
+
+Not a public release. Build: `C-Drive-Space-Analyzer-v1.6.0-rc2-private.zip`. rc2 adds the Safe Cleanup results page below, from the owner's rc1 testing.
+
+### What you get
+- **A clear Safe Cleanup result (new in rc2).** When a cleanup ends, the Safe Cleanup page shows the result instead of a message box:
+  - the outcome: completed, completed with items remaining, stopped, failed or interrupted
+  - files and data deleted, duration, and the measured free-space change, with the review's estimate shown separately
+  - each location's deleted files, remaining size, files that could not be removed, and skipped links
+  - why items remain: recorded examples sorted into in use, access denied, skipped for safety and unknown. The examples are a sample (up to 20 per location) and are never presented as totals.
+  - why links are skipped (they are never followed), and what you can do next
+  - **Review again** for locations with items left. It uses the same review, confirmation and safety checks; nothing is forced.
+  
+  The cleanup list underneath shows what is left. An earlier run that the app did not see finish is shown the same way at the next start.
+- **Much faster full scans.** On the owner's PC, a read-only scan of all of C: went from about 13 minutes to under a minute, with live progress throughout.
+- **Safe Cleanup in the background.** The window stays responsive. You see live progress, can **Stop after current file** at any time, and get an honest result: the estimate, bytes deleted and free-space change are kept separate. Deletion is about 1.7× faster. Every file is still checked again just before it is deleted, and links are never followed.
+- **A Settings page.** Scan preferences, one shared set of warning thresholds (scans, Today, monitoring and drive cards), and history retention, all checked as you type.
+- **Your data is kept apart from the app.** Settings, history, Keep decisions, registry backups, audits and reports now live in `%LOCALAPPDATA%\CDriveSpaceAnalyzer`. Extracting a new version no longer replaces them.
+
+### Upgrading from 1.5.x
+1. In the old version, open **Quiet monitoring** and click **Disable** if monitoring is on.
+2. Keep a copy of your old app folder (or extract 1.6.0 into a new folder).
+3. Start 1.6.0, either extracted over the old folder or from a new folder:
+   - **Over the old folder:** on first start it copies your earlier settings, history, Keep decisions, registry backups and reports into the data folder once. Every copy is verified, a backup is kept under `Migration\Backup-<time>`, and the old files are left untouched. The package contains no `Settings.json`, so your old one survives the extraction.
+   - **From a new folder:** use **Settings > Import from an earlier app folder** and pick the old folder.
+4. Check **Settings > Data and retention**. It shows the data folder and the migration status. If it says the migration is incomplete (for example, a file was in use), close the program using it and click **Retry**. Until then, old snapshots and reports are not removed.
+5. Turn quiet monitoring on again from 1.6.0 if you use it.
+
+### If something goes wrong
+- **Go back to 1.5.1:** run your copy of the old folder. It still has its own settings and history, because 1.6.0 only reads from it. Changes made in 1.6.0 stay in the data folder and are not visible to 1.5.1.
+- **Start the data folder again:** close the app and rename `%LOCALAPPDATA%\CDriveSpaceAnalyzer` (do not delete it). On the next start, 1.6.0 creates a new data folder and imports again from the app folder it runs from.
+- **Interrupted cleanup:** if the app or PC stops during Safe Cleanup, the next start reports what is known. Unknown amounts are labelled "Unknown", and cleanup never resumes on its own.
+
+**Details by change** (roadmap increments 1.6.2–1.6.6) follow.
+
 
 ### Settings page and your own data folder (roadmap 1.6.6)
 - **New Settings page** in the sidebar, with three sections:

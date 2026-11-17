@@ -1,4 +1,4 @@
-# C Drive Space Analyzer 1.5.1 - architecture
+# C Drive Space Analyzer 1.6.0 - architecture
 
 Windows PowerShell 5.1 and WPF; no downloaded runtime or third-party packages.
 
