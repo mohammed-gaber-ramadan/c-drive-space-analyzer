@@ -1,5 +1,13 @@
 # Validation - 1.6.0
 
+## 1.6.0 release package (November 17, 2026)
+
+The owner accepted rc2 at `3d24ba4` on 2026-11-17, and it was merged as `68fc09a` (identical file contents). Post-merge CI passed. This package is built from `main` plus this documentation update.
+
+- **Code unchanged since rc2:** apart from `RELEASE-NOTES.md`, `TEST-RESULTS.md` and `ROADMAP.md` (not packaged), every packaged entry is byte-identical to the rc2 package the owner tested. All of rc2's evidence below still applies.
+- **Checks on this package:** parse check; release consistency 12; build with archive verification; a fresh extraction is byte-identical to the branch (41 files, empty `Reports` and `History`); `-ProgressSelfTest` from the extraction with an isolated data folder, 22 checks.
+- **Not repeated:** the full suites and other UI self-tests. Only documentation changed since they passed on rc2.
+
 ## 1.6.0 private release candidate rc2: Safe Cleanup results page (November 17, 2026)
 
 From the owner's rc1 test: 515,214 files and 565.6 MB deleted, 361.8 MB measured free-space increase, 1,056 failures, 458 skipped links, 4 min 10 s. Same PC and PowerShell as rc1; disposable fixtures and data folders only. The owner's real folders were not cleaned again; the owner's audit was copied and read, not changed.
