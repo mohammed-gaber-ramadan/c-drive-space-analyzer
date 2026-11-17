@@ -1,5 +1,33 @@
 # Validation - 1.6.0
 
+## 1.6.0 private release candidate rc2: Safe Cleanup results page (November 17, 2026)
+
+From the owner's rc1 test: 515,214 files and 565.6 MB deleted, 361.8 MB measured free-space increase, 1,056 failures, 458 skipped links, 4 min 10 s. Same PC and PowerShell as rc1; disposable fixtures and data folders only. The owner's real folders were not cleaned again; the owner's audit was copied and read, not changed.
+
+- **Where the time went:**
+  - The owner's run: 249.3 s of the 249.6 s was the Temp location (514,811 files), about 2,070 files/s.
+  - A 100,000-file disposable fixture: 43.0 s at 2,325 files/s. Listing took 0.80 s (under 2%); nearly all the rest was the per-file safe delete.
+  - Real Temp ran about 11% slower than the fixture (antivirus, deeper folders). No phase stood out as waste, so no optimization is in rc2.
+  - The audit now records each location's listing, deletion, folder-removal and re-measure seconds.
+- **The owner's run in the new results view** (`Test-CleanupResultsView.ps1`, built from the copied audit): it shows 515,214 files, 565.6 MB, 4m 10s, +361.8 MB and 1,056 left. The examples split into 21 "in use" and 5 "access denied", with the 458 links explained.
+- **Final checks:**
+  - **Full focused run on `7766916`:** Test-CleanupResultsView 58, Test-SafeCleanup 94 (1 symlink skip), Test-SafeCleanupWorker 29 (with the restart and close-race UI tests), Test-SafeCleanupFastMode 34 (1 skip), ReportsAndRetention 23, `-CleanupSelfTest` 60 (longest UI pause 376 ms), `-ProgressSelfTest` 22, `-SettingsSelfTest` 44, BuildRelease 123, ReleaseConsistency 12, cleanup benchmark 40.
+  - **Same commit, from a fresh extraction of the ZIP:** `-SelfTest`, `-CleanupSelfTest` 60, `-SettingsSelfTest`, `-CompanionSelfTest`, `-ProgressSelfTest` 22, Test-CleanupResultsView 58, Test-SafeCleanup 94, Test-SafeCleanupFastMode 34, Test-SafeCleanupWorker 29.
+  - **After the "interrupted shows Unknown" fix (`ae13fc5`), from its ZIP:** Test-CleanupResultsView 59, `-CleanupSelfTest` 60 (longest UI pause 381 ms), Test-SafeCleanupWorker 29 (restart and close race). Release consistency 12.
+- **New UI evidence** (`-CleanupSelfTest`):
+  - The fixture adds a file held open (in use), a read-only file (access denied) and a junction to an outside folder.
+  - The results page shows "completed - some items remain", 2 left, both causes and the skipped link. The file behind the junction survives.
+  - **Review again** asks for confirmation of exactly the 2 files, deletes them, and shows "Cleanup completed".
+  - Stopped, failed and interrupted runs show their own results page.
+  - No message box appears for any outcome.
+- **Found and fixed during rc2:**
+  - An empty sample list read back from JSON as `{}` became an "unknown cause" example.
+  - The close-race test hung because the worker's first status update after creating `Status.json` failed for about 1 s ("in use"). Forced status updates now retry the replace for up to 2 s. Suspected cause: a real-time scanner briefly holding the just-created file; not proven.
+- **Limits:**
+  - The Settings 200% whole-window check is skipped on this screen.
+  - One `-CleanupSelfTest` run (not the final ones) measured a 2.3 s UI pause after phase 1; the reruns measured 139–402 ms.
+  - The upgrade check was not repeated: rc2 does not change data or settings handling.
+
 ## 1.6.0 private release candidate rc1 (November 17, 2026)
 
 Windows 11 Pro 26200, Windows PowerShell 5.1. Tested commit `132c96b` (branch `release/1.6.0-rc`, from `main` at `880b245`, whose post-merge CI passed). Each run used its own disposable data folder (`CDSA_DATA_ROOT`); the real data folder was never used.
