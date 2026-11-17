@@ -1,0 +1,76 @@
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Name="ResultsCard" Visibility="Collapsed" Background="White" BorderBrush="#DCE4EE" BorderThickness="1" CornerRadius="12" Margin="0,0,0,16"
+        AutomationProperties.Name="Safe Cleanup results">
+ <Border.Resources>
+  <Style TargetType="TextBlock" x:Key="Label"><Setter Property="Foreground" Value="#627188"/><Setter Property="FontSize" Value="12"/></Style>
+  <Style TargetType="TextBlock" x:Key="Value"><Setter Property="FontSize" Value="22"/><Setter Property="FontWeight" Value="Bold"/><Setter Property="Foreground" Value="#12213A"/><Setter Property="Margin" Value="0,4,0,0"/></Style>
+  <Style TargetType="TextBlock" x:Key="Sub"><Setter Property="Foreground" Value="#627188"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,2,0,0"/></Style>
+  <Style TargetType="TextBlock" x:Key="Section"><Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="#12213A"/><Setter Property="Margin" Value="0,16,0,6"/></Style>
+  <Style TargetType="Border" x:Key="Tile"><Setter Property="Background" Value="#F5F8FC"/><Setter Property="CornerRadius" Value="10"/><Setter Property="Padding" Value="14,12"/><Setter Property="Margin" Value="0,0,12,0"/></Style>
+  <DataTemplate x:Key="Bullet"><Grid Margin="0,2,0,2"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="&#x2022;" Foreground="#627188"/><TextBlock Grid.Column="1" Text="{Binding}" TextWrapping="Wrap" Foreground="#2B3A50"/></Grid></DataTemplate>
+ </Border.Resources>
+ <Grid>
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <!-- Outcome header -->
+  <Border Name="ResultHeader" Background="#EEF3F9" CornerRadius="12,12,0,0" Padding="20,14">
+   <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Border Name="ResultBadge" CornerRadius="11" Padding="10,3" VerticalAlignment="Center" Background="#33445C"><TextBlock Name="ResultBadgeText" Text="RESULT" Foreground="White" FontSize="11" FontWeight="Bold"/></Border>
+    <StackPanel Grid.Column="1" Margin="14,0,12,0">
+     <TextBlock Name="ResultTitle" Text="Cleanup result" FontSize="18" FontWeight="SemiBold" Foreground="#12213A"/>
+     <TextBlock Name="ResultHeadline" Text="" Foreground="#2B3A50" TextWrapping="Wrap" Margin="0,3,0,0"/>
+    </StackPanel>
+    <TextBlock Name="ResultWhen" Grid.Column="2" Text="" Foreground="#627188" VerticalAlignment="Top"/>
+   </Grid>
+  </Border>
+  <ScrollViewer Grid.Row="1" Name="ResultScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+   <StackPanel Margin="20,14,20,4">
+    <UniformGrid Columns="4">
+     <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="DELETED" Style="{StaticResource Label}"/><TextBlock Name="ResultDeletedFiles" Text="-" Style="{StaticResource Value}"/><TextBlock Name="ResultDeletedBytes" Text="" Style="{StaticResource Sub}"/></StackPanel></Border>
+     <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="FREE SPACE CHANGE (MEASURED)" Style="{StaticResource Label}"/><TextBlock Name="ResultFree" Text="-" Style="{StaticResource Value}"/><TextBlock Text="on the drive, before vs after" Style="{StaticResource Sub}"/></StackPanel></Border>
+     <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Text="DURATION" Style="{StaticResource Label}"/><TextBlock Name="ResultDuration" Text="-" Style="{StaticResource Value}"/><TextBlock Name="ResultRate" Text="" Style="{StaticResource Sub}"/></StackPanel></Border>
+     <Border Style="{StaticResource Tile}" Margin="0"><StackPanel><TextBlock Name="ResultLeftLabel" Text="COULD NOT BE REMOVED" Style="{StaticResource Label}"/><TextBlock Name="ResultRemaining" Text="-" Style="{StaticResource Value}"/><TextBlock Name="ResultLeftNote" Text="files left in place" Style="{StaticResource Sub}"/></StackPanel></Border>
+    </UniformGrid>
+    <TextBlock Name="ResultEstimate" Text="" Foreground="#627188" Margin="2,10,0,0" TextWrapping="Wrap"/>
+    <TextBlock Text="Locations" Style="{StaticResource Section}"/>
+    <DataGrid Name="ResultLocations" IsReadOnly="True" AutoGenerateColumns="False" HeadersVisibility="Column" CanUserAddRows="False" CanUserResizeRows="False" RowHeight="32" MaxHeight="190" AutomationProperties.Name="Results per location">
+     <DataGrid.Columns>
+      <DataGridTextColumn Header="Location" Binding="{Binding Path}" Width="*"/>
+      <DataGridTextColumn Header="Result" Binding="{Binding Result}" Width="130"/>
+      <DataGridTextColumn Header="Deleted" Binding="{Binding Deleted}" Width="190"/>
+      <DataGridTextColumn Header="Remaining" Binding="{Binding Remaining}" Width="180"/>
+      <DataGridTextColumn Header="Could not remove" Binding="{Binding Failed}" Width="130"/>
+      <DataGridTextColumn Header="Links skipped" Binding="{Binding Links}" Width="105"/>
+      <DataGridTextColumn Header="Time" Binding="{Binding Time}" Width="80"/>
+     </DataGrid.Columns>
+    </DataGrid>
+    <StackPanel Name="ResultReasonsPanel">
+     <TextBlock Text="Why some items remain" Style="{StaticResource Section}"/>
+     <ItemsControl Name="ResultReasons" ItemTemplate="{StaticResource Bullet}"/>
+     <Expander Name="ResultExamplesExpander" Header="Show recorded examples" Margin="0,8,0,0" Foreground="#1455B3">
+      <DataGrid Name="ResultExamples" IsReadOnly="True" AutoGenerateColumns="False" HeadersVisibility="Column" CanUserAddRows="False" RowHeight="30" MaxHeight="220" Margin="0,8,0,0" Foreground="#12213A" AutomationProperties.Name="Recorded examples">
+       <DataGrid.Columns>
+        <DataGridTextColumn Header="Cause" Binding="{Binding Label}" Width="220"/>
+        <DataGridTextColumn Header="Item" Binding="{Binding Path}" Width="*"/>
+        <DataGridTextColumn Header="Windows said" Binding="{Binding Detail}" Width="*"/>
+       </DataGrid.Columns>
+      </DataGrid>
+     </Expander>
+    </StackPanel>
+    <TextBlock Text="What you can do" Style="{StaticResource Section}"/>
+    <ItemsControl Name="ResultActions" ItemTemplate="{StaticResource Bullet}"/>
+    <ItemsControl Name="ResultNotes" Margin="0,10,0,6">
+     <ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" Foreground="#7A879A" FontSize="12" Margin="0,2,0,0"/></DataTemplate></ItemsControl.ItemTemplate>
+    </ItemsControl>
+   </StackPanel>
+  </ScrollViewer>
+  <Border Grid.Row="2" BorderBrush="#E9EEF5" BorderThickness="0,1,0,0" Padding="20,12">
+   <StackPanel Orientation="Horizontal">
+    <Button Name="ResultReviewAgain" Content="Review again" Margin="0,0,8,0"/>
+    <Button Name="ResultOpenDetails" Content="Open details folder" Margin="0,0,8,0"/>
+    <Button Name="ResultDismiss" Content="Back to cleanup list"/>
+    <TextBlock Name="ResultRetryNote" Text="" Foreground="#627188" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
+   </StackPanel>
+  </Border>
+ </Grid>
+</Border>

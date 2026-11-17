@@ -188,7 +188,8 @@ public static class CdsaCleanupLoop {
                     case 2: reason = "The item became a link after listing; not followed."; break;
                     case 3: reason = "Its real location is outside the approved folder (a link in the path); not followed."; break;
                     case 5: reason = "The item changed type after listing; not deleted."; break;
-                    default: reason = "Windows refused the deletion: " + new Win32Exception(win32).Message; break;
+                    // The numeric code lets the results view classify the sample (in use, access denied) on any Windows language.
+                    default: reason = "Windows refused the deletion (error " + win32 + "): " + new Win32Exception(win32).Message; break;
                 }
             }
             if (reason != null) { state.Failed++; if (state.FailureSamples.Count < state.SampleLimit) state.FailureSamples.Add(listed + " : " + reason); }
@@ -312,7 +313,10 @@ function Invoke-SafeCleanupLocation {
     $rootFinal=[CdsaSafeDelete]::FinalPath($root)
     if(-not $rootFinal){throw $script:RefusedMissing}
     & $OnProgress ([pscustomobject]@{Phase='Listing';Final=$false;Path=$root;Processed=0;Planned=0;DeletedFiles=0;DeletedBytes=[int64]0;Failed=0})
+    # Phase timings (diagnostics only): where a location's time went, recorded in the audit.
+    $phaseWatch=[Diagnostics.Stopwatch]::StartNew()
     $listed=Get-SafeCleanupListing $root $ShouldStop $StopSignal $SampleLimit;$listing=$listed.Listing
+    $listSeconds=$phaseWatch.Elapsed.TotalSeconds;$phaseWatch.Restart()
     $state=New-Object CdsaCleanupState($root,$rootFinal,$SampleLimit)
     $stopped=[bool]$listed.Stopped;$fatal='';$planned=$listing.Files.Count
     $fast=($null -ne $StopSignal);$maxFiles=if($fast){$ChunkFiles}else{1}
@@ -327,6 +331,7 @@ function Invoke-SafeCleanupLocation {
         # Progress every 200 files as before; in fast mode also after a chunk cut short by time.
         if([math]::Floor($state.Processed/200) -gt [math]::Floor($before/200) -or ($fast -and $state.Processed -gt $before -and $code -eq [CdsaCleanupLoop]::ChunkEnd)){& $progress 'Deleting' $false}
     }}catch{$e=$_.Exception;if($e -is [Management.Automation.MethodInvocationException] -and $e.InnerException){$e=$e.InnerException};$fatal=$e.Message}}
+    $deleteSeconds=$phaseWatch.Elapsed.TotalSeconds;$phaseWatch.Restart()
     if(-not $stopped -and -not $fatal){
         # Remove folders emptied by this cleanup, deepest first, through the same verified handle.
         # Never the root (must be strictly inside), never a link, never a folder that still has content.
@@ -335,9 +340,11 @@ function Invoke-SafeCleanupLocation {
             try{[void][CdsaSafeDelete]::TryDelete($dir,$rootFinal,$true,[ref]$length,[ref]$win32,[ref]$finalPath)}catch{}
         }
     }
+    $folderSeconds=$phaseWatch.Elapsed.TotalSeconds
     & $progress 'Done' $true
     $outcome=if($fatal){'Failed'}elseif($stopped){'Cancelled'}elseif($state.Failed -gt 0 -or $listing.InaccessibleFolders -gt 0){'Partial'}else{'Completed'}
-    return [pscustomobject]@{Path=$root;Outcome=$outcome;Error=$fatal;PlannedFiles=$planned;ProcessedFiles=[int]$state.Processed;DeletedFiles=[int]$state.DeletedFiles;DeletedBytes=[int64]$state.DeletedBytes;RemovedBytes=[int64]$state.DeletedBytes;Failed=[int]$state.Failed;FailureSamples=$state.FailureSamples.ToArray();SkippedLinks=$listing.SkippedLinks;InaccessibleFolders=$listing.InaccessibleFolders;InaccessibleSamples=$listing.InaccessibleSamples.ToArray();VanishedFiles=[int]$state.Vanished;StoppedWhileListing=[bool]$listed.Stopped;Mode=$(if($fast){'Fast'}else{'PerFile'})}
+    return [pscustomobject]@{Path=$root;Outcome=$outcome;Error=$fatal;PlannedFiles=$planned;ProcessedFiles=[int]$state.Processed;DeletedFiles=[int]$state.DeletedFiles;DeletedBytes=[int64]$state.DeletedBytes;RemovedBytes=[int64]$state.DeletedBytes;Failed=[int]$state.Failed;FailureSamples=$state.FailureSamples.ToArray();SkippedLinks=$listing.SkippedLinks;InaccessibleFolders=$listing.InaccessibleFolders;InaccessibleSamples=$listing.InaccessibleSamples.ToArray();VanishedFiles=[int]$state.Vanished;StoppedWhileListing=[bool]$listed.Stopped;Mode=$(if($fast){'Fast'}else{'PerFile'})
+        ListSeconds=[math]::Round($listSeconds,3);DeleteSeconds=[math]::Round($deleteSeconds,3);FolderSeconds=[math]::Round($folderSeconds,3);FolderCount=$listing.Directories.Count}
 }
 
 # ---------------- Audit ----------------
@@ -407,6 +414,7 @@ function Invoke-SafeCleanupRun {
     $locations=[Collections.Generic.List[object]]::new()
     $runOutcome='Completed';$stopReason='';$errorText=''
     $freeRunBefore=if($selection.Targets.Count){& $GetFreeSpace $selection.Targets[0].Path}else{$null}
+    $runWatch=[Diagnostics.Stopwatch]::StartNew();$runStartedAt=[datetime]::UtcNow.ToString('o')
     Write-SafeCleanupAudit $HistoryDirectory ([pscustomobject]@{Event='RunStarted';RunId=$RunId;Mode=$Mode;ProcessId=$PID;Locations=@($selection.Targets|ForEach-Object Path);Rejected=@($selection.Rejected|ForEach-Object{[pscustomobject]@{Requested=$_.Requested;Reason=$_.Reason}});FreeBefore=$freeRunBefore})
     try{
         $seq=0
@@ -421,11 +429,15 @@ function Invoke-SafeCleanupRun {
             $location=$null;$locationError=''
             $index=$seq;$count=$selection.Targets.Count
             $progress={param($state) & $OnProgress ([pscustomobject]@{Seq=$index;Count=$count;Phase=$state.Phase;Final=$state.Final;Path=$state.Path;Processed=$state.Processed;Planned=$state.Planned;DeletedFiles=$state.DeletedFiles;DeletedBytes=$state.DeletedBytes;Failed=$state.Failed})}.GetNewClosure()
+            $locationWatch=[Diagnostics.Stopwatch]::StartNew()
             try{$location=Invoke-SafeCleanupLocation -Path $target.Path -ShouldStop $ShouldStop -OnProgress $progress -StopSignal $StopSignal;if($location.Error){$locationError=$location.Error}}
             catch{$locationError=$_.Exception.Message}
+            $cleanSeconds=$locationWatch.Elapsed.TotalSeconds;$locationWatch.Restart()
             # After a stop, do not re-list the whole folder (that could take long); the remaining size is unknown.
             $after=if($location -and $location.Outcome -eq 'Cancelled'){[pscustomobject]@{Bytes=$null;Files=$null}}else{Measure-SafeCleanupLocation $target.Path}
+            $measureSeconds=$locationWatch.Elapsed.TotalSeconds
             $freeAfter=& $GetFreeSpace $target.Path
+            $field={param($name,$default) if($location -and $location.PSObject.Properties[$name]){$location.$name}else{$default}}
             $record=[pscustomobject]@{Event='LocationFinished';RunId=$RunId;Seq=$seq;Path=$target.Path
                 Outcome=$(if($location){$location.Outcome}elseif($locationError -in @($script:RefusedNotApproved,$script:RefusedMissing)){'Refused'}else{'Failed'})
                 EstimatedBytes=$estimatedBytes;EstimatedFiles=$estimatedFiles
@@ -433,7 +445,9 @@ function Invoke-SafeCleanupRun {
                 FailedFiles=$(if($location){$location.Failed}else{0});FailureSamples=$(if($location){$location.FailureSamples}else{@()})
                 SkippedLinks=$(if($location){$location.SkippedLinks}else{0});InaccessibleFolders=$(if($location){$location.InaccessibleFolders}else{0})
                 VanishedFiles=$(if($location){$location.VanishedFiles}else{0});RemainingBytes=$after.Bytes;RemainingFiles=$after.Files
-                FreeBefore=$freeBefore;FreeAfter=$freeAfter;FreeSpaceChange=$(if($null -ne $freeBefore -and $null -ne $freeAfter){[int64]$freeAfter-[int64]$freeBefore}else{$null});Error=$locationError}
+                FreeBefore=$freeBefore;FreeAfter=$freeAfter;FreeSpaceChange=$(if($null -ne $freeBefore -and $null -ne $freeAfter){[int64]$freeAfter-[int64]$freeBefore}else{$null});Error=$locationError
+                InaccessibleSamples=@(& $field 'InaccessibleSamples' @());DurationSeconds=[math]::Round($cleanSeconds+$measureSeconds,3)
+                ListSeconds=(& $field 'ListSeconds' $null);DeleteSeconds=(& $field 'DeleteSeconds' $null);FolderSeconds=(& $field 'FolderSeconds' $null);MeasureSeconds=[math]::Round($measureSeconds,3)}
             # Count the location before writing its record: if the audit write fails, the run totals still
             # include what was deleted (never under-reported).
             $locations.Add($record)
@@ -453,6 +467,7 @@ function Invoke-SafeCleanupRun {
         foreach($t in $selection.Targets){$e=$estimates[$t.Path.ToLowerInvariant()];if($e -and $e.PSObject.Properties['EstimatedBytes'] -and $null -ne $e.EstimatedBytes){if($null -eq $estimatedTotal){$estimatedTotal=[int64]0};$estimatedTotal+=[int64]$e.EstimatedBytes}}
         $summary=[pscustomobject]@{Event='RunFinished';RunId=$RunId;Mode=$Mode;Outcome=$runOutcome;StopReason=$stopReason;Error=$errorText
             LocationsPlanned=$selection.Targets.Count;LocationsFinished=$locations.Count;EstimatedBytes=$estimatedTotal;DeletedBytes=$deleted;DeletedFiles=$deletedFiles;FailedFiles=$failedFiles
+            StartedAt=$runStartedAt;DurationSeconds=[math]::Round($runWatch.Elapsed.TotalSeconds,3)
             FreeBefore=$freeRunBefore;FreeAfter=$freeRunAfter;FreeSpaceChange=$(if($null -ne $freeRunBefore -and $null -ne $freeRunAfter){[int64]$freeRunAfter-[int64]$freeRunBefore}else{$null})}
         Write-SafeCleanupAudit $HistoryDirectory $summary
     }
@@ -550,4 +565,166 @@ function Complete-SafeCleanupRunReport([string]$HistoryDirectory,$Summary,[strin
     Write-SafeCleanupAudit $HistoryDirectory ([pscustomobject]@{Event='RunReported';RunId=$Summary.RunId})
 }
 
-Export-ModuleMember -Function New-SafeCleanupStopSignal,Test-SafeCleanupRunIdUsed,Test-NoLinkInChain,Resolve-SafeCleanupTarget,Get-SafeCleanupTargets,Get-SafeCleanupInventory,Measure-SafeCleanupLocation,Invoke-SafeCleanupLocation,Write-SafeCleanupAudit,Read-SafeCleanupAudit,Invoke-SafeCleanupRun,Get-SafeCleanupMutexName,Test-SafeCleanupRunning,Get-SafeCleanupRunSummaries,Format-SafeCleanupSize,Get-SafeCleanupRunReport,Get-UnreportedSafeCleanupRuns,Complete-SafeCleanupRunReport,Get-SafeCleanupAuditPath
+# ---------------- Results view (read-only presentation of a finished or interrupted run) ----------------
+
+function Split-SafeCleanupSample([string]$Sample){
+    # "<path> : <reason>". Paths cannot contain ':' after the drive letter, so the first " : " is the separator.
+    $i=$Sample.IndexOf(' : ');if($i -lt 0){return [pscustomobject]@{Path=$Sample;Reason=''}}
+    return [pscustomobject]@{Path=$Sample.Substring(0,$i);Reason=$Sample.Substring($i+3)}
+}
+
+function Get-SafeCleanupFailureCategory([string]$Sample){
+    # Classifies one recorded failure sample. The Windows error code (recorded since 1.6.0) is used when present; the
+    # app's own safety reasons are matched by their exact wording; older English samples fall back to Windows' own
+    # message. Anything else is Unknown, never a guess.
+    $reason=(Split-SafeCleanupSample $Sample).Reason
+    if($reason -match '\(error (\d+)\)'){
+        # 32 sharing violation, 33 lock violation, 1224 file mapped in memory (all: another app has it open); 5 access denied.
+        switch([int]$matches[1]){32{return 'InUse'}33{return 'InUse'}1224{return 'InUse'}5{return 'AccessDenied'}default{return 'Unknown'}}
+    }
+    if($reason -match 'replaced by a link after listing|became a link after listing|outside the approved|changed type after listing'){return 'SafetySkip'}
+    if($reason -like '*being used by another process*' -or $reason -like '*locked a portion*' -or $reason -like '*user-mapped section open*'){return 'InUse'}
+    if($reason -like '*Access is denied*'){return 'AccessDenied'}
+    return 'Unknown'
+}
+
+function Get-SafeCleanupDisplayPath([string]$Path){
+    # Display only: shortens the current user's folders to their familiar names (%LOCALAPPDATA%, %APPDATA%, %USERPROFILE%).
+    foreach($pair in @(@('LOCALAPPDATA',$env:LOCALAPPDATA),@('APPDATA',$env:APPDATA),@('USERPROFILE',$env:USERPROFILE))){
+        $root=[string]$pair[1];if(-not $root){continue};$root=$root.TrimEnd('\')
+        if($Path.Equals($root,[StringComparison]::OrdinalIgnoreCase) -or $Path.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)){return '%'+$pair[0]+'%'+$Path.Substring($root.Length)}
+    }
+    return $Path
+}
+
+function Get-SafeCleanupResultView {
+    # Builds everything the results card shows from data the run already recorded: the worker's Result.json
+    # (RunFinished + Locations + Rejected) or, for a run the app did not see finish, the audit summary. Pure function:
+    # no I/O. Reason counts come only from the recorded samples (at most 20 per location), so they are presented as
+    # examples, never as totals for the whole run.
+    param($Finished,[object[]]$Locations=@(),$Started=$null,[object[]]$OpenLocations=@(),[object[]]$Rejected=@(),[string]$DetailsFolder='')
+    $prop={param($o,$n) if($null -ne $o -and $o.PSObject.Properties[$n]){$o.$n}else{$null}}
+    $n0={param($v) ('{0:N0}' -f [int64]$v)}
+    $files={param($v,$noun='file') if([int64]$v -eq 1){"1 $noun"}else{"$(& $n0 $v) ${noun}s"}}
+    $locs=@($Locations|Where-Object{$_})
+    $open=@($OpenLocations|Where-Object{$_})
+    [int64]$deletedBytes=0;[int64]$deletedFiles=0;[int64]$failed=0;[int64]$links=0;[int64]$unreadable=0;[int64]$vanished=0
+    foreach($l in $locs){$deletedBytes+=[int64](& $prop $l 'DeletedBytes');$deletedFiles+=[int64](& $prop $l 'DeletedFiles');$failed+=[int64](& $prop $l 'FailedFiles');$links+=[int64](& $prop $l 'SkippedLinks');$unreadable+=[int64](& $prop $l 'InaccessibleFolders');$vanished+=[int64](& $prop $l 'VanishedFiles')}
+    # The finish record's own totals win: they include a location whose audit record could not be written.
+    if($Finished -and $null -ne (& $prop $Finished 'DeletedFiles')){$deletedFiles=[int64]$Finished.DeletedFiles;$deletedBytes=[int64]$Finished.DeletedBytes;if($null -ne (& $prop $Finished 'FailedFiles')){$failed=[int64]$Finished.FailedFiles}}
+    $runOutcome=if($Finished){[string](& $prop $Finished 'Outcome')}else{'Interrupted'}
+    $kind=switch($runOutcome){'Completed'{'Completed'}'Partial'{'Remaining'}'Cancelled'{'Stopped'}'Interrupted'{'Interrupted'}default{'Failed'}}
+    # A run can finish "Completed" with skipped links only; links are intentional, not remaining work.
+    $title=switch($kind){'Completed'{'Cleanup completed'}'Remaining'{'Cleanup completed - some items remain'}'Stopped'{'Cleanup stopped'}'Interrupted'{'Cleanup interrupted - result partly unknown'}default{'Cleanup failed'}}
+    $tone=switch($kind){'Completed'{'Good'}'Remaining'{'Warning'}'Stopped'{'Neutral'}default{'Bad'}}
+    # Locations that were requested but not cleaned: refused at action time (a row with Outcome Refused) or rejected
+    # before the run (Result.json "Rejected"; duplicates of another selection are not a problem and are left out).
+    $refused=@($locs|Where-Object{(& $prop $_ 'Outcome') -eq 'Refused'})
+    $rejectedReal=@($Rejected|Where-Object{$_ -and [string](& $prop $_ 'Reason') -notlike 'Already covered*'})
+    # Locations the run planned but never reached (stop, failure or interruption before them).
+    $finishedPaths=@($locs|ForEach-Object{([string]$_.Path).ToLowerInvariant()})+@($open|ForEach-Object{([string]$_.Path).ToLowerInvariant()})
+    $notStarted=@(@(& $prop $Started 'Locations')|Where-Object{$_ -and ([string]$_).ToLowerInvariant() -notin $finishedPaths}|ForEach-Object{[string]$_})
+    # Timing
+    $duration=$null;$d=& $prop $Finished 'DurationSeconds';if($null -ne $d){$duration=[double]$d}
+    $parse={param($s) $p=[datetime]::MinValue;if($s -and [datetime]::TryParse([string]$s,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind,[ref]$p)){return $p};return $null}
+    $startedAt=& $parse (& $prop $Finished 'StartedAt');if(-not $startedAt){$startedAt=& $parse (& $prop $Started 'When')}
+    $finishedAt=& $parse (& $prop $Finished 'When')
+    if($null -eq $duration -and $startedAt -and $finishedAt){$duration=($finishedAt-$startedAt).TotalSeconds}
+    if($null -ne $duration -and $duration -lt 0){$duration=$null}  # a clock change; unknown rather than negative
+    $durationText=if($null -eq $duration){'Unknown'}else{$t=[TimeSpan]::FromSeconds([math]::Round($duration));if($t.TotalHours -ge 1){'{0}h {1}m {2}s' -f [int][math]::Floor($t.TotalHours),$t.Minutes,$t.Seconds}elseif($t.TotalMinutes -ge 1){'{0}m {1}s' -f $t.Minutes,$t.Seconds}else{'{0}s' -f [int]$t.TotalSeconds}}
+    $perSecond=if($duration -and $duration -gt 0){[math]::Round($deletedFiles/$duration)}else{0}
+    $rate=if($perSecond -ge 2){"about $(& $n0 $perSecond) files per second"}else{''}
+    $free=& $prop $Finished 'FreeSpaceChange';$estimate=& $prop $Finished 'EstimatedBytes'
+    $freeText=if($null -eq $free){'Unknown'}elseif([int64]$free -ge 0){'+'+(Format-SafeCleanupSize ([int64]$free))}else{Format-SafeCleanupSize ([int64]$free)}
+    # Per-location rows
+    $rows=@(foreach($l in $locs){
+        $remaining=& $prop $l 'RemainingBytes';$remainingFiles=& $prop $l 'RemainingFiles'
+        $lo=[string](& $prop $l 'Outcome')
+        [pscustomobject]@{Path=(Get-SafeCleanupDisplayPath ([string]$l.Path));FullPath=[string]$l.Path
+            Result=switch($lo){'Completed'{'Cleaned'}'Partial'{'Items remain'}'Cancelled'{'Stopped'}'Refused'{'Not cleaned (refused)'}default{'Failed'}}
+            Deleted="$(& $files (& $prop $l 'DeletedFiles')) ($(Format-SafeCleanupSize ([int64](& $prop $l 'DeletedBytes'))))"
+            Remaining=$(if($null -eq $remaining){'Not measured (stopped)'}else{"$(Format-SafeCleanupSize ([int64]$remaining)) in $(& $files $remainingFiles)"})
+            Failed=(& $n0 (& $prop $l 'FailedFiles'));Links=(& $n0 (& $prop $l 'SkippedLinks'))
+            Time=$(if($null -ne (& $prop $l 'DurationSeconds')){'{0:N1} s' -f [double]$l.DurationSeconds}else{''})}
+    })
+    foreach($o in $open){$rows+=[pscustomobject]@{Path=(Get-SafeCleanupDisplayPath ([string]$o.Path));FullPath=[string]$o.Path;Result='Unknown (in progress when interrupted)';Deleted='Unknown';Remaining='Unknown';Failed='Unknown';Links='Unknown';Time=''}}
+    foreach($p in $notStarted){$rows+=[pscustomobject]@{Path=(Get-SafeCleanupDisplayPath $p);FullPath=$p;Result='Not reached';Deleted='0 files';Remaining='Not touched';Failed='0';Links='0';Time=''}}
+    # Failure examples, classified; plus unreadable folders (their own category, counted exactly).
+    $labels=@{InUse='In use by another app';AccessDenied='Access denied';SafetySkip='Skipped for safety (changed during cleanup)';Unknown='Unknown cause'}
+    $examples=[Collections.Generic.List[object]]::new()
+    foreach($l in $locs){
+        # Only text samples count: an empty list can come back from JSON as an empty object ({}).
+        foreach($s in @(& $prop $l 'FailureSamples')){if($s -isnot [string] -or -not $s){continue};$parts=Split-SafeCleanupSample ([string]$s);$cat=Get-SafeCleanupFailureCategory ([string]$s)
+            $detail=$parts.Reason -replace '^Windows refused the deletion \(error (\d+)\): ','Error $1: ' -replace '^Windows refused the deletion: ',''
+            $examples.Add([pscustomobject]@{Category=$cat;Label=$labels[$cat];Path=(Get-SafeCleanupDisplayPath $parts.Path);FullPath=$parts.Path;Detail=$detail})}
+        foreach($s in @(& $prop $l 'InaccessibleSamples')){if($s -isnot [string] -or -not $s){continue};$parts=Split-SafeCleanupSample ([string]$s);$examples.Add([pscustomobject]@{Category='Unreadable';Label='Folder could not be read';Path=(Get-SafeCleanupDisplayPath $parts.Path);FullPath=$parts.Path;Detail=$parts.Reason})}
+    }
+    $fileExamples=@($examples|Where-Object Category -ne 'Unreadable')
+    $counts=[ordered]@{};foreach($c in 'InUse','AccessDenied','SafetySkip','Unknown'){$k=@($fileExamples|Where-Object Category -eq $c).Count;if($k){$counts[$c]=$k}}
+    $reasonLines=[Collections.Generic.List[string]]::new()
+    if($failed -gt 0){
+        $reasonLines.Add("$(& $files $failed) could not be removed and were left in place.")
+        if($fileExamples.Count){
+            $parts=@($counts.Keys|ForEach-Object{"$($counts[$_]) $($labels[$_].ToLowerInvariant())"})
+            $reasonLines.Add("Recorded examples ($($fileExamples.Count) of $(& $n0 $failed)): "+($parts -join ', ')+'. Up to 20 examples are kept per location, so they show which causes occurred, not how many files each cause affected.')
+        }else{$reasonLines.Add('No examples were recorded for this run.')}
+    }
+    if($unreadable -gt 0){$reasonLines.Add("$(& $files $unreadable 'folder') could not be read, so their contents were left alone.")}
+    foreach($r in $refused){$reasonLines.Add("Not cleaned: $(Get-SafeCleanupDisplayPath ([string]$r.Path)) - $([string](& $prop $r 'Error'))".TrimEnd(' ','-'))}
+    foreach($r in $rejectedReal){$p=[string](& $prop $r 'Requested');if(-not $p){$p=[string](& $prop $r 'Path')};$reasonLines.Add("Not cleaned: $(Get-SafeCleanupDisplayPath $p) - $([string](& $prop $r 'Reason'))")}
+    if($notStarted.Count){$reasonLines.Add("$(& $files $notStarted.Count 'location') not reached before the run ended; nothing was touched there.")}
+    if($links -gt 0){$reasonLines.Add("$(& $files $links 'link') skipped on purpose. A link points to another folder; following it could delete files outside the approved location, so links are never followed or removed.")}
+    if($vanished -gt 0){$reasonLines.Add("$(& $files $vanished) already gone when their turn came (removed by their own app).")}
+    # Next actions
+    $actions=[Collections.Generic.List[string]]::new()
+    switch($kind){
+        'Stopped'{$why=[string](& $prop $Finished 'StopReason');$actions.Add("Stopped$(if($why){" ($why)"}) after the current file. Files already deleted stay deleted; nothing else was touched and nothing resumes automatically. Choose Review again to continue with what is left.")}
+        'Failed'{$actions.Add("Cleanup stopped because of an error: $([string](& $prop $Finished 'Error')) Files already deleted stay deleted. Open the details folder, then choose Review again when ready.")}
+        'Interrupted'{$actions.Add('The app or PC stopped before the result was recorded. Amounts marked Unknown cannot be known. Nothing resumes automatically; run a new analysis and review before cleaning again.')}
+    }
+    if($counts.Contains('InUse')){$actions.Add('Close the apps that use these files (for example browsers, chat or sync apps), then choose Review again. Files in use are normal in Temp, and apps often recreate them.')}
+    if($counts.Contains('AccessDenied')){$actions.Add('Files protected by Windows or their app are left alone. The app never changes permissions or runs as administrator to remove them.')}
+    if($counts.Contains('SafetySkip')){$actions.Add('Some items changed while cleanup ran and were skipped for safety. Run a new analysis before cleaning these locations again.')}
+    if($counts.Contains('Unknown') -or ($failed -gt 0 -and -not $fileExamples.Count)){$actions.Add('For other causes, open the details folder; the audit lists the recorded examples.')}
+    if($refused.Count -or $rejectedReal.Count){$actions.Add('Locations that were not cleaned were refused by the safety checks (for example the folder no longer exists or is not an approved location). Run a new analysis to see the current list.')}
+    if($unreadable -gt 0){$actions.Add('Folders that cannot be read are skipped; the app does not change their permissions.')}
+    if($kind -eq 'Completed' -and -not $actions.Count){$actions.Add('Nothing else to do. Caches and temporary files grow back over time; run a new analysis later to check again.')}
+    $notes=[Collections.Generic.List[string]]::new()
+    if($null -ne $estimate){$notes.Add("The review estimated $(Format-SafeCleanupSize ([int64]$estimate)) before cleanup. Actual results differ when files are in use, change or are added while cleanup runs.")}
+    if($null -ne $free -and $deletedBytes -gt 0){$notes.Add('Free space is measured on the drive before and after, so other programs writing at the same time change it, and small files use whole disk blocks. It is shown separately from the size deleted.')}
+    # Review again: every location with something (possibly) left, plus locations never reached. Refused ones are left
+    # out; the worker would refuse them again.
+    $retry=[Collections.Generic.List[string]]::new()
+    foreach($l in $locs){$r=& $prop $l 'RemainingBytes';$rf=& $prop $l 'RemainingFiles';if((& $prop $l 'Outcome') -ne 'Refused' -and ($null -eq $r -or [int64]$r -gt 0 -or ($null -ne $rf -and [int64]$rf -gt 0))){$retry.Add([string]$l.Path)}}
+    foreach($o in $open){$retry.Add([string]$o.Path)}
+    foreach($p in $notStarted){$retry.Add($p)}
+    # Headline and the "left" tile describe what actually happened.
+    $deletedPart="$(& $files $deletedFiles) deleted ($(Format-SafeCleanupSize $deletedBytes))$(if($null -ne $duration){" in $durationText"})"
+    $leftParts=@()
+    if($failed -gt 0){$leftParts+="$(& $files $failed) could not be removed"}
+    if($unreadable -gt 0){$leftParts+="$(& $files $unreadable 'folder') could not be read"}
+    if(($refused.Count+$rejectedReal.Count) -gt 0){$leftParts+="$(& $files ($refused.Count+$rejectedReal.Count) 'location') not cleaned"}
+    $headline=switch($kind){
+        'Completed'{"$deletedPart."}
+        'Remaining'{"$deletedPart$(if($leftParts.Count){'; '+($leftParts -join '; ')})."}
+        'Stopped'{"Stopped safely after $(& $files $deletedFiles) ($(Format-SafeCleanupSize $deletedBytes))."}
+        'Interrupted'{"At least $(& $files $deletedFiles) ($(Format-SafeCleanupSize $deletedBytes)) deleted before the interruption."}
+        default{"$(& $files $deletedFiles) ($(Format-SafeCleanupSize $deletedBytes)) deleted before the error."}
+    }
+    $tile=switch($kind){
+        'Stopped'{@('LEFT FOR LATER','Not all reached','files not yet reached were not touched')}
+        'Failed'{@('LEFT FOR LATER','Not all reached','files not yet reached were not touched')}
+        'Interrupted'{@('LEFT FOR LATER','Unknown','the interrupted location was not re-measured')}
+        default{@('COULD NOT BE REMOVED',(& $n0 $failed),$(if($failed -eq 1){'file left in place'}else{'files left in place'}))}
+    }
+    return [pscustomobject]@{Kind=$kind;Title=$title;Tone=$tone;Headline=$headline
+        FinishedText=$(if($finishedAt){'Finished '+$finishedAt.ToLocalTime().ToString('yyyy-MM-dd HH:mm')}elseif($startedAt){'Started '+$startedAt.ToLocalTime().ToString('yyyy-MM-dd HH:mm')}else{''})
+        DeletedFilesText=(& $files $deletedFiles);DeletedBytesText=(Format-SafeCleanupSize $deletedBytes);DurationText=$durationText;RateText=$rate;FreeText=$freeText
+        EstimateText=$(if($null -ne $estimate){Format-SafeCleanupSize ([int64]$estimate)}else{'Not available'})
+        RemainingFilesText=(& $n0 $failed);LeftTileLabel=$tile[0];LeftTileValue=$tile[1];LeftTileNote=$tile[2]
+        Locations=$rows;Reasons=$reasonLines.ToArray();Actions=$actions.ToArray();Notes=$notes.ToArray()
+        Examples=$examples.ToArray();ExampleCounts=$counts;RetryPaths=$retry.ToArray();DetailsFolder=$DetailsFolder
+        DeletedFiles=$deletedFiles;DeletedBytes=$deletedBytes;FailedFiles=$failed;SkippedLinks=$links;UnreadableFolders=$unreadable;DurationSeconds=$duration}
+}
+
+Export-ModuleMember -Function Get-SafeCleanupFailureCategory,Get-SafeCleanupResultView,Split-SafeCleanupSample,New-SafeCleanupStopSignal,Test-SafeCleanupRunIdUsed,Test-NoLinkInChain,Resolve-SafeCleanupTarget,Get-SafeCleanupTargets,Get-SafeCleanupInventory,Measure-SafeCleanupLocation,Invoke-SafeCleanupLocation,Write-SafeCleanupAudit,Read-SafeCleanupAudit,Invoke-SafeCleanupRun,Get-SafeCleanupMutexName,Test-SafeCleanupRunning,Get-SafeCleanupRunSummaries,Format-SafeCleanupSize,Get-SafeCleanupRunReport,Get-UnreportedSafeCleanupRuns,Complete-SafeCleanupRunReport,Get-SafeCleanupAuditPath

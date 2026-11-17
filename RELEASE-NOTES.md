@@ -1,10 +1,19 @@
 # C Drive Space Analyzer 1.6.0
 
-## 1.6.0 — private release candidate (rc1), awaiting owner testing
+## 1.6.0 — private release candidate (rc2), awaiting owner testing
 
-Not a public release. Build: `C-Drive-Space-Analyzer-v1.6.0-rc1-private.zip`.
+Not a public release. Build: `C-Drive-Space-Analyzer-v1.6.0-rc2-private.zip`. rc2 adds the Safe Cleanup results page below, from the owner's rc1 testing.
 
 ### What you get
+- **A clear Safe Cleanup result (new in rc2).** When a cleanup ends, the Safe Cleanup page shows the result instead of a message box:
+  - the outcome: completed, completed with items remaining, stopped, failed or interrupted
+  - files and data deleted, duration, and the measured free-space change, with the review's estimate shown separately
+  - each location's deleted files, remaining size, files that could not be removed, and skipped links
+  - why items remain: recorded examples sorted into in use, access denied, skipped for safety and unknown. The examples are a sample (up to 20 per location) and are never presented as totals.
+  - why links are skipped (they are never followed), and what you can do next
+  - **Review again** for locations with items left. It uses the same review, confirmation and safety checks; nothing is forced.
+  
+  The cleanup list underneath shows what is left. An earlier run that the app did not see finish is shown the same way at the next start.
 - **Much faster full scans.** On the owner's PC, a read-only scan of all of C: went from about 13 minutes to under a minute, with live progress throughout.
 - **Safe Cleanup in the background.** The window stays responsive. You see live progress, can **Stop after current file** at any time, and get an honest result: the estimate, bytes deleted and free-space change are kept separate. Deletion is about 1.7× faster. Every file is still checked again just before it is deleted, and links are never followed.
 - **A Settings page.** Scan preferences, one shared set of warning thresholds (scans, Today, monitoring and drive cards), and history retention, all checked as you type.

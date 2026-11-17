@@ -76,6 +76,7 @@ $T="$env:TEMP\cdsa-tests"
 .\Tests\Test-SafeCleanup.ps1      -TestDirectory "$T\sc"
 .\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$T\scw"   # also launches the app with -CleanupRestartSelfTest
 .\Tests\Test-SafeCleanupFastMode.ps1 -TestDirectory "$T\scf"  # the worker's fast mode (C# loop, stop signal before every file)
+.\Tests\Test-CleanupResultsView.ps1   # Safe Cleanup results card model and failure classification (no files touched)
 .\Tests\Test-AppData.ps1         -TestDirectory "$T\ad"   # data folder, settings model, migration, every entry point
 .\Tests\Test-MigrationRetention.ps1 -TestDirectory "$T\mr"  # locked/malformed earlier settings + real start-up retention, retry, restart (issue #12)
 $env:CDSA_DATA_ROOT="$T\settings-ui"; powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -SettingsSelfTest  # screenshots in <data folder>\SettingsSelfTest

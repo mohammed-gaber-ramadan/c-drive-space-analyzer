@@ -12,6 +12,16 @@ $script:cleanupWorkerTestArguments=''
 $script:cleanupConfirm={param($Message,$Title) ([Windows.MessageBox]::Show($Message,$Title,'YesNo','Warning')) -eq 'Yes'}
 $script:cleanupCloseConfirm={param($Message) ([Windows.MessageBox]::Show($Message,'Safe Cleanup is running','YesNo','Question')) -eq 'Yes'}
 $script:cleanupNotify={param($Message,$Title) [void][Windows.MessageBox]::Show($Message,$Title)}
+$script:cleanupOpenFolder={param($Path) Start-Process explorer.exe -ArgumentList ('"'+$Path+'"')}
+
+# Results card (Views\CleanupResults.xaml): a persistent, in-page result for the last run, built only from the run's own
+# Result.json or audit records (Get-SafeCleanupResultView). It replaces the old result message box.
+$script:cleanupResultsView=[Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Views\CleanupResults.xaml')))
+(C 'CleanupResultsHost').Child=$script:cleanupResultsView
+function CR([string]$Name){$element=$script:cleanupResultsView.FindName($Name);if(-not $element){throw "Missing cleanup results control: $Name"};return $element}
+(CR 'ResultReviewAgain').Style=$window.FindResource('PrimaryButton')
+foreach($name in 'ResultOpenDetails','ResultDismiss'){(CR $name).Style=$window.FindResource('SecondaryButton')}
+$script:cleanupLastView=$null
 
 function Test-SafeCleanupWorkerActive {return [bool]($script:cleanupProcess -and -not $script:cleanupProcess.HasExited)}
 # True from the moment a review starts until its result is shown, including while the confirmation dialog is
@@ -38,6 +48,7 @@ function Start-SafeCleanupReview([object[]]$Items,[string]$Mode){
         if(Test-AnyOperationActive){return}
         $chosen=@($Items|Where-Object{$_});if($chosen.Count -eq 0){& $script:cleanupNotify 'Tick one or more cleanup-eligible items first.' 'Safe Cleanup';return}
         $script:cleanupMode=$Mode;$script:cleanupRequestedPaths=@($chosen|ForEach-Object{[string]$_.Path});$script:cleanupPreview=$null;$script:cleanupRunId=''
+        Hide-SafeCleanupResults
         $script:cleanupFolder=Join-Path $script:DataPaths.Reports ('Cleanup-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
         $script:cleanupBusy=$true
         Set-ScanningState $true;(C 'CancelScan').IsEnabled=$false
@@ -101,30 +112,84 @@ function Complete-SafeCleanupPreview {
     Start-SafeCleanupWorker 'Clean' ([pscustomobject]@{RunId=$script:cleanupRunId;Mode=$script:cleanupMode;Targets=$targets})
 }
 
-function Get-SafeCleanupOutcomeText($Result){
-    $deleted="$($Result.DeletedFiles) file(s) deleted ($(Format-Size ([int64]$Result.DeletedBytes)))"
-    $estimate=if($null -ne $Result.EstimatedBytes){"Estimated before cleanup: $(Format-Size ([int64]$Result.EstimatedBytes))."}else{'Estimate unavailable.'}
-    $free=if($null -ne $Result.FreeSpaceChange){"Measured free-space change on the drive: $(Format-Size ([int64]$Result.FreeSpaceChange)) (other activity on this PC can affect it)."}else{'Free-space change unknown.'}
-    [int]$inaccessible=0;[int]$links=0;foreach($l in @($Result.Locations)){$inaccessible+=[int]$l.InaccessibleFolders;$links+=[int]$l.SkippedLinks}
-    $issues="$($Result.FailedFiles) file(s) could not be removed; $inaccessible folder(s) could not be read; $links link(s) skipped."
-    switch($Result.Outcome){
-        'Completed'{return "Safe Cleanup finished: $deleted. $estimate $free Root folders were kept."}
-        'Partial'{return "Safe Cleanup finished with some items left: $deleted. $issues $estimate $free"}
-        'Cancelled'{$why=if($Result.StopReason){" ($($Result.StopReason))"}else{''};return "Safe Cleanup stopped safely after the current file$why. $deleted so far; everything not yet reached was left untouched. $free"}
-        default{return "Safe Cleanup stopped because of an error: $($Result.Error). $deleted before the error. Nothing resumes automatically. $free"}
-    }
+function Get-SafeCleanupActivityText($View){
+    # One short line for the pinned panel; the full result is on the Safe Cleanup page.
+    $tail=switch($View.Kind){'Stopped'{' Everything not yet reached was left untouched.'}'Failed'{' Nothing resumes automatically.'}default{''}}
+    return "$($View.Title): $($View.Headline)$tail Details are on the Safe Cleanup page."
 }
 
-function Update-SafeCleanupRows($Result){
-    foreach($location in @($Result.Locations)){
+function Get-SafeCleanupRowPath($Row){$p=[string]$Row.Path;try{$p=[IO.Path]::GetFullPath($p).TrimEnd('\')}catch{};return $p}
+
+function Set-SafeCleanupResultsLayout([bool]$Shown){
+    # While the results are shown they use the whole page area (laptop screens have little height); "Back to cleanup
+    # list" returns to the list, which is refreshed underneath. The card's content scrolls inside it.
+    $rows=(C 'CleanupResultsHost').Parent.RowDefinitions
+    if($Shown){$rows[1].Height=New-Object Windows.GridLength(1,[Windows.GridUnitType]::Star);$rows[2].Height=[Windows.GridLength]::Auto;$cleanupGrid.Visibility='Collapsed';(C 'CleanupActions').Visibility='Collapsed'}
+    else{$rows[1].Height=[Windows.GridLength]::Auto;$rows[2].Height=New-Object Windows.GridLength(1,[Windows.GridUnitType]::Star);$cleanupGrid.Visibility='Visible';(C 'CleanupActions').Visibility='Visible'}
+}
+function Update-SafeCleanupRetryButton([bool]$OperationActive){
+    # Called when the results are shown and by Set-ScanningState whenever any operation starts or ends.
+    $hasRetry=[bool]($script:cleanupLastView -and @($script:cleanupLastView.RetryPaths).Count)
+    (CR 'ResultReviewAgain').IsEnabled=($hasRetry -and -not $OperationActive)
+}
+function Hide-SafeCleanupResults {(CR 'ResultsCard').Visibility='Collapsed';Set-SafeCleanupResultsLayout $false}
+
+function Show-SafeCleanupResults($View){
+    # Fills the results card. Every value comes from the view model; nothing is re-measured here.
+    $script:cleanupLastView=$View
+    $tones=@{Good=@('#E8F6EE','#1E7A46','DONE');Warning=@('#FFF6E5','#B26B00','ITEMS REMAIN');Neutral=@('#EEF3F9','#33445C','STOPPED');Bad=@('#FDECEC','#B42318','FAILED')}
+    $tone=$tones[$View.Tone];if($View.Kind -eq 'Interrupted'){$tone=@($tone[0],$tone[1],'INTERRUPTED')}
+    $brush={param($c) (New-Object Windows.Media.BrushConverter).ConvertFromString($c)}
+    (CR 'ResultHeader').Background=& $brush $tone[0];(CR 'ResultBadge').Background=& $brush $tone[1];(CR 'ResultBadgeText').Text=$tone[2]
+    (CR 'ResultTitle').Text=$View.Title;(CR 'ResultHeadline').Text=$View.Headline;(CR 'ResultWhen').Text=$View.FinishedText
+    (CR 'ResultDeletedFiles').Text=$View.DeletedFilesText;(CR 'ResultDeletedBytes').Text="$($View.DeletedBytesText) of data"
+    (CR 'ResultFree').Text=$View.FreeText;(CR 'ResultDuration').Text=$View.DurationText;(CR 'ResultRate').Text=$View.RateText
+    (CR 'ResultLeftLabel').Text=$View.LeftTileLabel;(CR 'ResultRemaining').Text=$View.LeftTileValue;(CR 'ResultLeftNote').Text=$View.LeftTileNote
+    (CR 'ResultEstimate').Text="Estimate from the review, before cleanup: $($View.EstimateText). Shown for comparison only; the numbers above are what actually happened."
+    (CR 'ResultLocations').ItemsSource=@($View.Locations)
+    $reasons=@($View.Reasons);(CR 'ResultReasonsPanel').Visibility=$(if($reasons.Count){'Visible'}else{'Collapsed'})
+    (CR 'ResultReasons').ItemsSource=$reasons
+    $examples=@($View.Examples);(CR 'ResultExamples').ItemsSource=$examples
+    (CR 'ResultExamplesExpander').Visibility=$(if($examples.Count){'Visible'}else{'Collapsed'});(CR 'ResultExamplesExpander').IsExpanded=$false
+    (CR 'ResultExamplesExpander').Header="Show recorded examples ($($examples.Count))"
+    (CR 'ResultActions').ItemsSource=@($View.Actions);(CR 'ResultNotes').ItemsSource=@($View.Notes)
+    $retry=@($View.RetryPaths)
+    Update-SafeCleanupRetryButton (Test-AnyOperationActive)
+    (CR 'ResultReviewAgain').Content=$(switch($retry.Count){0{'Review again'}1{'Review again (1 location)'}default{"Review again ($($retry.Count) locations)"}})
+    (CR 'ResultRetryNote').Text=$(if($retry.Count){'Uses the same review, confirmation and safety checks as before.'}else{'Nothing is left to clean in these locations.'})
+    (CR 'ResultOpenDetails').IsEnabled=[bool]($View.DetailsFolder -and [IO.Directory]::Exists($View.DetailsFolder))
+    (CR 'ResultScroll').ScrollToTop()
+    Set-SafeCleanupResultsLayout $true
+    (CR 'ResultsCard').Visibility='Visible'
+}
+
+function Update-SafeCleanupRows($View){
+    # Shows each cleaned location's measured remaining size, clears the selection and keeps the summary line and
+    # buttons consistent with what is left.
+    foreach($location in @($View.Locations)){
         foreach($row in @($script:safeRows)){
-            $rowPath=[string]$row.Path;try{$rowPath=[IO.Path]::GetFullPath($rowPath).TrimEnd('\')}catch{}
-            if($rowPath.Equals(([string]$location.Path).TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)){$row.Size=$(if($null -eq $location.RemainingBytes){'Not re-measured (stopped)'}else{Format-Size ([int64]$location.RemainingBytes)});$row.Selected=$false}
+            if((Get-SafeCleanupRowPath $row).Equals(([string]$location.FullPath).TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)){$row.Size=$(if($location.Remaining -like '* in *'){($location.Remaining -replace ' in .*$','')+' left'}else{$location.Remaining})}
         }
     }
     foreach($row in @($script:safeRows)){$row.Selected=$false}
     $cleanupGrid.Items.Refresh();$findingsGrid.Items.Refresh()
+    $count=@($script:safeRows).Count
+    $unmeasured=@($View.Locations|Where-Object{$_.Remaining -notlike '* in *'}).Count
+    $note=if($unmeasured){" Locations marked 'Not measured', 'Not touched' or 'Unknown' were not re-measured."}else{''}
+    (C 'CleanupSummary').Text=$(if($count){"$count cleanup-eligible location(s). Sizes of finished locations were re-measured after the last cleanup ($((Get-Date).ToString('HH:mm'))).$note"}else{'No cleanup-eligible items loaded.'})
 }
+
+(CR 'ResultDismiss').Add_Click({Hide-SafeCleanupResults})
+(CR 'ResultOpenDetails').Add_Click({try{if($script:cleanupLastView -and $script:cleanupLastView.DetailsFolder){& $script:cleanupOpenFolder $script:cleanupLastView.DetailsFolder}}catch{& $script:cleanupNotify $_.Exception.Message 'Open details folder'}})
+(CR 'ResultReviewAgain').Add_Click({
+    # Retry goes through the normal flow: read-only review in the worker, the confirmation, then action-time checks.
+    if(-not $script:cleanupLastView -or (Test-AnyOperationActive)){return}
+    $items=foreach($path in @($script:cleanupLastView.RetryPaths)){
+        $row=@($script:safeRows|Where-Object{(Get-SafeCleanupRowPath $_).Equals($path.TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)})|Select-Object -First 1
+        if($row){$row}else{[pscustomobject]@{Path=$path}}
+    }
+    Start-SafeCleanupReview @($items) 'Review again: locations with items left'
+})
 
 function Complete-SafeCleanupClean {
     $resultPath=Join-Path $script:cleanupOutput 'Result.json';$result=$null
@@ -134,18 +199,28 @@ function Complete-SafeCleanupClean {
     if($result -and $result.PSObject.Properties['RunId'] -and $result.RunId){$script:cleanupRunId=[string]$result.RunId}
     $summary=@(Get-SafeCleanupRunSummaries $script:cleanupHistory|Where-Object RunId -eq $script:cleanupRunId)|Select-Object -First 1
     if($result -and $result.PSObject.Properties['RunId']){
-        Update-SafeCleanupRows $result;Update-DriveCards
-        if($summary){Complete-SafeCleanupRunReport $script:cleanupHistory $summary 'Shown in the app'}
+        $started=if($summary){$summary.Started}else{$null}
+        $rejected=if($result.PSObject.Properties['Rejected']){@($result.Rejected)}else{@()}
+        $view=Get-SafeCleanupResultView -Finished $result -Locations @($result.Locations) -Started $started -Rejected $rejected -DetailsFolder $script:cleanupFolder
+        Update-SafeCleanupRows $view;Update-DriveCards
         $state=switch($result.Outcome){'Completed'{'Complete'}'Partial'{'Complete'}'Cancelled'{'Cancelled'}default{'Failed'}}
-        Complete-SafeCleanupUi (Get-SafeCleanupOutcomeText $result) $state -ShowDialog:(-not $script:cleanupClosing) -DialogTitle 'Safe Cleanup result'
+        # No message box: the persistent results card on the Safe Cleanup page carries the full result.
+        Complete-SafeCleanupUi (Get-SafeCleanupActivityText $view) $state
+        Show-SafeCleanupResults $view
+        # Recorded as reported only after the result is on screen.
+        if($summary){Complete-SafeCleanupRunReport $script:cleanupHistory $summary 'Shown in the app'}
+        if(-not $script:cleanupClosing){Show-Page 2 'Safe Cleanup'}
         return
     }
     # The worker ended without a result (crash or forced stop). Report only what the audit proves.
     if(-not $summary){Complete-SafeCleanupUi 'The cleanup worker stopped before it started cleaning. Nothing was deleted.' 'Failed' -ShowDialog;return}
     $text=Get-SafeCleanupRunReport $summary
     Complete-SafeCleanupRunReport $script:cleanupHistory $summary 'Cleanup worker stopped unexpectedly'
-    Update-DriveCards
-    Complete-SafeCleanupUi "The cleanup worker stopped unexpectedly. $text" 'Failed' -ShowDialog -DialogTitle 'Safe Cleanup interrupted'
+    $view=Get-SafeCleanupResultView -Finished $summary.Finished -Locations @($summary.LocationsFinished) -Started $summary.Started -OpenLocations @($summary.OpenLocations) -DetailsFolder $script:cleanupFolder
+    Update-SafeCleanupRows $view;Update-DriveCards
+    Complete-SafeCleanupUi "The cleanup worker stopped unexpectedly. $text" 'Failed'
+    Show-SafeCleanupResults $view
+    if(-not $script:cleanupClosing){Show-Page 2 'Safe Cleanup'}
 }
 
 function Show-UnreportedSafeCleanupRuns {
@@ -159,9 +234,11 @@ function Show-UnreportedSafeCleanupRuns {
         $text=(@($runs|ForEach-Object{Get-SafeCleanupRunReport $_}) -join "`n`n")
         foreach($run in $runs){Complete-SafeCleanupRunReport $script:cleanupHistory $run 'Found at startup'}
         $allFinished=-not @($runs|Where-Object{-not $_.Finished -or $_.Finished.Outcome -ne 'Completed'}).Count
-        Complete-Activity $text $(if($allFinished){'Complete'}else{'Failed'})
+        Complete-Activity ($text+' Details are on the Safe Cleanup page.') $(if($allFinished){'Complete'}else{'Failed'})
         (C 'ActivityTitle').Text='Earlier Safe Cleanup result'
-        if(-not($CleanupRestartSelfTest)){& $script:cleanupNotify $text 'Earlier Safe Cleanup result'}
+        # The most recent earlier run fills the results card (no message box); every run is in the activity text.
+        $latest=$runs[-1]
+        Show-SafeCleanupResults (Get-SafeCleanupResultView -Finished $latest.Finished -Locations @($latest.LocationsFinished) -Started $latest.Started -OpenLocations @($latest.OpenLocations) -DetailsFolder $script:cleanupHistory)
     }catch{Write-UiError ('Interrupted-cleanup report failed: '+$_.Exception.ToString())}
 }
 
