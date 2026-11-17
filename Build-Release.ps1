@@ -1,5 +1,6 @@
 #requires -Version 5.1
-[CmdletBinding()]param([Parameter(Mandatory)][string]$StagingDirectory,[Parameter(Mandatory)][string]$PackageDirectory)
+# -Label marks a pre-release package in its file name only (for example rc1-private), so the final release builds from the same commit.
+[CmdletBinding()]param([Parameter(Mandatory)][string]$StagingDirectory,[Parameter(Mandatory)][string]$PackageDirectory,[ValidatePattern('^[a-z0-9]+(-[a-z0-9]+)*$')][string]$Label)
 $ErrorActionPreference='Stop'
 $version=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
 
@@ -34,7 +35,7 @@ foreach($name in $runtimeFolders){Copy-Item -LiteralPath (Join-Path $PSScriptRoo
 foreach($relative in $runtimeTestFiles){$target=Join-Path $app $relative;[void][IO.Directory]::CreateDirectory((Split-Path $target -Parent));Copy-Item -LiteralPath (Join-Path $PSScriptRoot $relative) -Destination $target}
 foreach($name in @('Reports','History')){[void][IO.Directory]::CreateDirectory((Join-Path $app $name))}
 [void][IO.Directory]::CreateDirectory($PackageDirectory)
-$zip=Join-Path $PackageDirectory "C-Drive-Space-Analyzer-v$version.zip"
+$zip=Join-Path $PackageDirectory ("C-Drive-Space-Analyzer-v$version"+$(if($Label){"-$Label"}else{''})+'.zip')
 Compress-Archive -LiteralPath $app -DestinationPath $zip -Force
 
 # Verify the archive: nothing outside the allow-list, and empty runtime-data folders only.

@@ -1,4 +1,4 @@
-# Validation - 1.5.1
+# Validation - 1.6.0
 
 ## Unreleased: 1.6.6 Essential Settings and per-user data folder (November 16, 2026)
 

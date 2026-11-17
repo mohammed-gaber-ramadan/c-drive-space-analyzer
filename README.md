@@ -1,6 +1,6 @@
 # C Drive Space Analyzer
 
-A Windows 11 storage dashboard that investigates what is using space on `C:`. Version 1.5.1 adds pinned progress feedback to the Today, application storage and quiet-monitoring release. Existing storage scans, history, reports, multi-item Safe Cleanup, program removal and leftovers review remain available.
+A Windows 11 storage dashboard that investigates what is using space on `C:`. Version 1.6.0 makes full scans and Safe Cleanup much faster, runs cleanup in the background with live progress and a safe Stop, adds a Settings page, and keeps your data in `%LOCALAPPDATA%\CDriveSpaceAnalyzer` so upgrading no longer replaces it. See [RELEASE-NOTES.md](RELEASE-NOTES.md) for upgrade and recovery steps. Existing storage scans, history, reports, program removal, leftovers review, Today and quiet monitoring remain available.
 
 ## Run it
 
