@@ -1,5 +1,19 @@
 # Validation - 1.6.0
 
+## 1.6.0 private release candidate rc1 (November 17, 2026)
+
+Windows 11 Pro 26200, Windows PowerShell 5.1. Tested commit `132c96b` (branch `release/1.6.0-rc`, from `main` at `880b245`, whose post-merge CI passed). Each run used its own disposable data folder (`CDSA_DATA_ROOT`); the real data folder was never used.
+
+- **Regression suite, once, from the repository:** parse check; Test-Maintenance 37, ProgramReview 31, Worker 12, StorageCompanion 38, CompanionWorker 10, ReportsAndRetention 23, SafeCleanup 94 (1 file-symlink skip, needs admin; CI runs it), SafeCleanupWorker 29 (with the restart UI self-test), SafeCleanupFastMode 34 (same skip), AppData 55, MigrationRetention 50, BuildRelease 120, ReleaseConsistency 12. Quick scan benchmark: 62 verification checks; cleanup benchmark (3,000 files): 40 checks, stop seen after 2.05 ms.
+- **Package:** `C-Drive-Space-Analyzer-v1.6.0-rc1-private.zip`, 42 entries (40 files, empty `Reports` and `History`). Every extracted file is byte-identical to the commit.
+- **Customer journeys from a fresh extraction of that ZIP:**
+  - *What consumes storage:* `-SelfTest` (scan of a 12 MB fixture, findings loaded), `-ProgressSelfTest` 22 checks.
+  - *Findings and Safe Cleanup with progress and results:* `-CleanupSelfTest` 36 checks (20,050 files, longest UI gap 395 ms; running, stopping, cancelled, failed, interrupted and complete screens). Deletion safety: Test-SafeCleanupWorker 29 against the packaged runtime.
+  - *Settings and monitoring:* `-SettingsSelfTest` 44 checks; `-CompanionSelfTest` (Today, application storage); Test-QuietSchedule registered a test-owned task, saw it run, and removed it.
+  - *Programs:* `-MaintenanceSelfTest` and `-MaintenanceCancelSelfTest` (read-only inventory; nothing recycled or uninstalled).
+  - *Upgrade keeps data and preferences:* the real `v1.5.1` program, with customized settings (large files 512 MB, log warning 3 GB, depth 4), two scans and a Keep decision, was upgraded by extracting the RC over it, and separately by importing from a new folder. 22 checks: settings, snapshots, reports and Keep decisions carried over unchanged; one verified backup; the old folder's data byte-identical afterwards; a second start changed nothing. Test-MigrationRetention 50 and Test-AppData 55 also passed against the packaged runtime.
+- **Limits:** Settings' whole-window check at 200% scaling was skipped because this screen is too short at that scale (150% passed). Test-AppData needs the repository's development `Settings.json` beside the app (not packaged), so for the packaged run it was copied into the disposable copy. Not run: a clean VM, a OneDrive-redirected or non-English profile, real monitoring on the owner's account, and the owner's hands-on testing.
+
 ## Unreleased: 1.6.6 Essential Settings and per-user data folder (November 16, 2026)
 
 These checks ran on Windows PowerShell 5.1 / Windows 11 on branch `feature/1.6.6-essential-settings`. Every run used an isolated data folder (`CDSA_DATA_ROOT`, or the automatic disposable folder self-tests get). The real `%LOCALAPPDATA%\CDriveSpaceAnalyzer` was checked afterwards and **does not exist**: nothing was migrated into it or changed.
