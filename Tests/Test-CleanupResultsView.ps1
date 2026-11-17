@@ -92,7 +92,9 @@ Assert ($acts -like '*disk error*' -and $acts -like '*skipped for safety*' -and 
 # --- Interrupted (no finish record) ---
 $doneLoc=[pscustomobject]@{Path='C:\A';Outcome='Completed';DeletedFiles=5;DeletedBytes=[int64]5120;FailedFiles=0;FailureSamples=@();SkippedLinks=0;InaccessibleFolders=0;VanishedFiles=0;RemainingBytes=[int64]0;RemainingFiles=0}
 $v=Get-SafeCleanupResultView -Finished $null -Locations @($doneLoc) -Started ([pscustomobject]@{When='2026-11-17T09:00:00Z'}) -OpenLocations @([pscustomobject]@{Path='C:\B'})
-Assert ($v.Kind -eq 'Interrupted' -and $v.Title -like 'Cleanup interrupted*' -and $v.Headline -like 'At least 5 files*') 'interrupted run: known totals are a lower bound'
+Assert ($v.Kind -eq 'Interrupted' -and $v.Title -like 'Cleanup interrupted*' -and $v.Headline -eq 'At least 5 files (5 KB) deleted; how much was deleted in the interrupted location is unknown.' -and $v.DeletedFilesText -eq 'At least 5 files') 'interrupted run: known totals are a lower bound'
+$v0=Get-SafeCleanupResultView -Finished $null -Locations @() -Started ([pscustomobject]@{When='2026-11-17T09:00:00Z'}) -OpenLocations @([pscustomobject]@{Path='C:\B'})
+Assert ($v0.DeletedFilesText -eq 'Unknown' -and $v0.DeletedBytesText -eq 'unknown amount' -and $v0.Headline -eq 'How much was deleted in the interrupted location is unknown.') 'interrupted with nothing finished: deleted is Unknown, never "0 files"'
 Assert (@($v.Locations|Where-Object{$_.Path -eq 'C:\B' -and $_.Deleted -eq 'Unknown'}).Count -eq 1 -and $v.FreeText -eq 'Unknown') 'the open location is Unknown'
 Assert ((($v.Actions -join ' ') -like '*Nothing resumes automatically*') -and $v.FinishedText -like 'Started *') 'interrupted: nothing resumes'
 

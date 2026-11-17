@@ -708,7 +708,7 @@ function Get-SafeCleanupResultView {
         'Completed'{"$deletedPart."}
         'Remaining'{"$deletedPart$(if($leftParts.Count){'; '+($leftParts -join '; ')})."}
         'Stopped'{"Stopped safely after $(& $files $deletedFiles) ($(Format-SafeCleanupSize $deletedBytes))."}
-        'Interrupted'{"At least $(& $files $deletedFiles) ($(Format-SafeCleanupSize $deletedBytes)) deleted before the interruption."}
+        'Interrupted'{if($open.Count){if($deletedFiles -gt 0){"At least $(& $files $deletedFiles) ($(Format-SafeCleanupSize $deletedBytes)) deleted; how much was deleted in the interrupted location is unknown."}else{'How much was deleted in the interrupted location is unknown.'}}else{"At least $(& $files $deletedFiles) ($(Format-SafeCleanupSize $deletedBytes)) deleted before the interruption."}}
         default{"$(& $files $deletedFiles) ($(Format-SafeCleanupSize $deletedBytes)) deleted before the error."}
     }
     $tile=switch($kind){
@@ -719,7 +719,8 @@ function Get-SafeCleanupResultView {
     }
     return [pscustomobject]@{Kind=$kind;Title=$title;Tone=$tone;Headline=$headline
         FinishedText=$(if($finishedAt){'Finished '+$finishedAt.ToLocalTime().ToString('yyyy-MM-dd HH:mm')}elseif($startedAt){'Started '+$startedAt.ToLocalTime().ToString('yyyy-MM-dd HH:mm')}else{''})
-        DeletedFilesText=(& $files $deletedFiles);DeletedBytesText=(Format-SafeCleanupSize $deletedBytes);DurationText=$durationText;RateText=$rate;FreeText=$freeText
+        DeletedFilesText=$(if($kind -eq 'Interrupted' -and $open.Count){if($deletedFiles -gt 0){'At least '+(& $files $deletedFiles)}else{'Unknown'}}else{& $files $deletedFiles})
+        DeletedBytesText=$(if($kind -eq 'Interrupted' -and $open.Count -and $deletedFiles -eq 0){'unknown amount'}else{Format-SafeCleanupSize $deletedBytes});DurationText=$durationText;RateText=$rate;FreeText=$freeText
         EstimateText=$(if($null -ne $estimate){Format-SafeCleanupSize ([int64]$estimate)}else{'Not available'})
         RemainingFilesText=(& $n0 $failed);LeftTileLabel=$tile[0];LeftTileValue=$tile[1];LeftTileNote=$tile[2]
         Locations=$rows;Reasons=$reasonLines.ToArray();Actions=$actions.ToArray();Notes=$notes.ToArray()
