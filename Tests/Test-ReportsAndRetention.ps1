@@ -48,6 +48,10 @@ foreach($name in @('My notes','Scan-notes','Maintenance-old','Progress-UI-abc'))
 $sentinel=Join-Path $root 'Sentinel';[void][IO.Directory]::CreateDirectory($sentinel);[IO.File]::WriteAllText((Join-Path $sentinel 'keep.txt'),'must survive')
 [void](New-Item -ItemType Junction -Path (Join-Path $retentionRoot 'Scan-20200101-120000\link') -Value $sentinel)
 $excluded=Join-Path $retentionRoot 'Companion-20200101-120000-000'
+# The unreadable Settings.json beside these folders (from the check above) means the retention preference is unknown: nothing is pruned.
+$heldRun=Remove-ExpiredReportFolders -ReportsDirectory $retentionRoot -KeepPerKind 5
+Assert ($heldRun.Held -and $heldRun.Removed -eq 0 -and @([IO.Directory]::GetDirectories($retentionRoot)).Count -eq 18) 'An unreadable Settings.json in the same data folder pauses report retention'
+[IO.File]::Delete($settingsFile)
 $r=Remove-ExpiredReportFolders -ReportsDirectory $retentionRoot -KeepPerKind 5 -Exclude @($excluded)
 $left=@([IO.Directory]::GetDirectories($retentionRoot)|ForEach-Object{[IO.Path]::GetFileName($_)})
 Assert ($r.Removed -eq 3 -and $r.Failed -eq 0) 'Oldest folders beyond the per-kind limit are removed'

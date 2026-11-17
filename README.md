@@ -32,13 +32,13 @@ The full storage tool begins a read-only scan when you click **Start analysis**.
 
 For a complete accessible-folder ranking across the partition, tick **Exhaustive full C: folder tree (slower)** before starting. This traverses C: once and calculates each accessible folder’s total, including large folders outside the user profile. It still skips Windows junctions/symbolic links and inaccessible locations; Windows-protected locations remain classified as **Do not touch manually**.
 
-Reports are saved under `Reports\Scan-YYYYMMDD-HHMMSS` beside the script:
+Reports are saved under `Reports\Scan-YYYYMMDD-HHMMSS` in your data folder, `%LOCALAPPDATA%\CDriveSpaceAnalyzer` (shown on the Settings page):
 
 - `C-Drive-Space-Report.html` — easiest report to read
 - `C-Drive-Space-Report.txt` — concise text summary
 - `C-Drive-Space-Report.csv` — spreadsheet-friendly findings
 
-The app keeps the newest 30 `Scan-*`, `Companion-*` and `Maintenance-*` report folders of each kind, and the newest 60 `History\Snapshot-*.json` scan snapshots. Older ones are deleted permanently after each scan and when the dashboard starts. Only folders and files whose names match the app's own timestamped patterns are removed. Anything else you put in `Reports` or `History` is left alone, and links inside report folders are unlinked without being followed. To change the limits, set `ReportsRetainedPerKind` and `SnapshotsRetained` in `Settings.json`: `0` keeps everything, and other values are clamped to 5-1000.
+The app keeps the newest 30 `Scan-*`, `Companion-*` and `Maintenance-*` report folders of each kind, and the newest 60 `History\Snapshot-*.json` scan snapshots (both adjustable on the Settings page). Older ones are deleted permanently after each scan and when the dashboard starts. Only folders and files whose names match the app's own timestamped patterns are removed. Anything else you put in `Reports` or `History` is left alone, and links inside report folders are unlinked without being followed. To change the limits, use the Settings page: `0` keeps everything, other values are 5-1000. A value outside that range in an older or hand-edited `Settings.json` is used as the nearest allowed value.
 
 ## Optional Safe Cleanup
 
@@ -52,7 +52,9 @@ Cleanup removes the contents of each selected location only. It keeps the folder
 
 It measures C: capacity and its main areas, then automatically inspects the current user profile, including `AppData\Local`, `AppData\Roaming`, Microsoft and OneDrive folders, Google Drive logs (when installed), Temp, Store packages, pip/npm/NuGet, VS Code, Codex, Gradle, Maven, and crash dumps. It recursively drills into the largest folders to the selected depth.
 
-Each scan saves a compact local snapshot under `History`. On a later scan the report identifies location growth against the prior snapshot, including configured log/cache thresholds. Change safe defaults such as the large-file size, warning thresholds, and output count in `Settings.json`.
+Each scan saves a compact local snapshot under `History` in the data folder. On a later scan the report identifies location growth against the prior snapshot, including configured log/cache thresholds. Change the large-file size, warning thresholds, retention and scan defaults on the **Settings** page. One set of warning thresholds is shared by full scans, Today, quiet monitoring and the drive cards.
+
+**Your data folder.** Settings, history, Keep decisions, registry backups, audits and reports live in `%LOCALAPPDATA%\CDriveSpaceAnalyzer`, separate from the app files, so extracting a new version never replaces them. The first start of this version copies the earlier data from the app folder once, verifies every copy, makes a backup copy and leaves the original files untouched. The package no longer contains `Settings.json`, so extracting this version over an earlier folder keeps your earlier settings file for that first start to import. If the earlier copy is in a different folder, use **Settings > Import from an earlier app folder**. A file that is in use during the copy is listed on the Settings page; close the program using it and import from the same folder again.
 
 Access-denied locations are skipped and counted; the scan continues. System-managed locations such as Windows, Program Files, WinSxS, DriverStore, and System Volume Information are clearly marked **Do not touch manually**.
 

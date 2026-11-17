@@ -69,7 +69,7 @@ function Start-MaintenanceJob([string]$Request='',[string]$Operation='Inventory'
     if(Test-AnyOperationActive){return}
     try{
         $script:maintenanceMode=if($Request){'Recycle'}else{$Operation}
-        $script:maintenanceFolder=Join-Path $PSScriptRoot ('Reports\Maintenance-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+        $script:maintenanceFolder=Join-Path $script:DataPaths.Reports ('Maintenance-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
         [void][IO.Directory]::CreateDirectory($script:maintenanceFolder)
         $worker=Join-Path $PSScriptRoot 'Maintenance-Worker.ps1'
         $arguments="-NoProfile -ExecutionPolicy Bypass -STA -File `"$worker`" -OutputDirectory `"$script:maintenanceFolder`""
@@ -97,7 +97,7 @@ function Load-MaintenanceResults([string]$Folder){
         $verificationWarnings=@($data.InventoryWarnings|Where-Object{$_ -notlike 'Microsoft Store*' -or $script:pendingProgram.Kind -eq 'Store'})
         $verified=(-not $stillRegistered -and $verificationWarnings.Count -eq 0)
         $freeAfter=([IO.DriveInfo]'C:\').AvailableFreeSpace
-        Write-MaintenanceAudit (Join-Path $PSScriptRoot 'History') ([pscustomobject]@{When=[datetime]::UtcNow.ToString('o');Action='Uninstall verification';ProgramId=$script:pendingProgram.Id;RegistrationAbsent=$verified;FreeBefore=$script:uninstallFreeBefore;FreeAfter=$freeAfter})
+        Write-MaintenanceAudit $script:DataPaths.History ([pscustomobject]@{When=[datetime]::UtcNow.ToString('o');Action='Uninstall verification';ProgramId=$script:pendingProgram.Id;RegistrationAbsent=$verified;FreeBefore=$script:uninstallFreeBefore;FreeAfter=$freeAfter})
         $status=if($verified){'Program registration is absent. Review the leftover results for retained data.'}else{'Removal remains unverified. Complete the vendor/Windows wizard and refresh; see inventory warnings if present.'}
         Set-MaintenanceStatus $status 100
         $script:pendingProgram=$null;$script:uninstallFreeBefore=$null
@@ -119,7 +119,7 @@ $maintenanceTimer.Add_Tick({
         $maintenanceTimer.Stop();$process.WaitForExit();$code=$process.ExitCode
         if($null -eq $code){throw 'The background process ended without an exit code; refresh and try again.'}
         if($script:maintenanceMode -eq 'Uninstall'){
-            Write-MaintenanceAudit (Join-Path $PSScriptRoot 'History') ([pscustomobject]@{When=[datetime]::UtcNow.ToString('o');Action='Vendor process exited';ProgramId=$script:pendingProgram.Id;ExitCode=$code;Note='Registry/package refresh, not process exit, verifies disappearance.'})
+            Write-MaintenanceAudit $script:DataPaths.History ([pscustomobject]@{When=[datetime]::UtcNow.ToString('o');Action='Vendor process exited';ProgramId=$script:pendingProgram.Id;ExitCode=$code;Note='Registry/package refresh, not process exit, verifies disappearance.'})
             $script:maintenanceProcess=$null;Set-MaintenanceBusy $false
             if($code -eq 0 -or $code -eq 3010){Set-MaintenanceStatus 'Uninstaller exited. Refreshing registrations and looking for leftovers...';Start-MaintenanceJob}
             else{Set-MaintenanceStatus "Uninstaller returned $code. Removal is unverified; refresh after completing the vendor workflow.";Complete-Activity (M 'ProgramsStatus').Text 'Failed'}
@@ -176,7 +176,7 @@ foreach($name in @('RefreshPrograms','ScanLeftovers')){(M $name).Add_Click({Star
         $details="Program: $($p.Name)`nPublisher: $($p.Publisher)`nVersion: $($p.Version)`nInstallation: $($p.InstallLocation)`nRegistered size: $($p.ReportedSize)`n`nMethod: $($plan.Method)`nAction: $($plan.Command)`n`n$($plan.Reason)`n`nThe vendor controls program/data removal. After it exits, registrations and leftovers are rescanned. A missing registration does not prove that all files are gone. Close the program and save your work first."
         if(-not(Show-MaintenanceReview 'Review program uninstall' $details)){return}
         $script:uninstallFreeBefore=([IO.DriveInfo]'C:\').AvailableFreeSpace
-        $process=Start-RegisteredUninstall $p (Join-Path $PSScriptRoot 'History') -Confirm:$false
+        $process=Start-RegisteredUninstall $p $script:DataPaths.History -Confirm:$false
         if($process){[void]$process.Handle;$script:pendingProgram=$p;$script:maintenanceMode='Uninstall';$script:maintenanceProcess=$process;$script:maintenanceStarted=Get-Date;Set-MaintenanceBusy $true $false;Set-MaintenanceStatus 'Complete the uninstall in the vendor window. Refresh follows automatically.';$maintenanceTimer.Start()}
         else{$script:pendingProgram=$p;Set-MaintenanceStatus 'Windows Installed Apps opened. When finished, use Refresh programs and leftovers to verify.'}
     }catch{Write-UiError $_.Exception.ToString();[Windows.MessageBox]::Show($_.Exception.Message,'Uninstall could not start')}
@@ -203,7 +203,7 @@ foreach($name in @('RefreshPrograms','ScanLeftovers')){(M $name).Add_Click({Star
         foreach($item in $selected){$nested=$false;foreach($p in $unique){if($p.Kind -eq 'Reviewed app folder' -and (Test-PathInside $item.Path $p.Path)){$nested=$true;break}};if(-not $nested){$unique.Add($item)}};$selected=$unique.ToArray()
         $details="Review $($selected.Count) selected actions.`n`nFiles/folders go to Recycle Bin, including all retained user data inside selected app folders. Exact current-user registry keys are backed up before removal; they cannot go to trash. Inspect data before confirming. Changed/shared items are skipped. Nothing runs automatically.`n`n"+($selected|ForEach-Object{"$($_.Action) | $($_.Size) | $($_.Path)`n$($_.Evidence)`n"}|Out-String)
         if(-not(Show-MaintenanceReview 'Review files for recycling' $details)){return}
-        $requestPath=Join-Path $PSScriptRoot ('History\Recycle-Request-'+[guid]::NewGuid().ToString('N')+'.json')
+        $requestPath=Join-Path $script:DataPaths.History ('Recycle-Request-'+[guid]::NewGuid().ToString('N')+'.json')
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($requestPath));ConvertTo-Json -InputObject $selected -Depth 8|Set-Content -LiteralPath $requestPath -Encoding UTF8
         Start-MaintenanceJob $requestPath
     }catch{Write-UiError $_.Exception.ToString();[Windows.MessageBox]::Show($_.Exception.Message,'Unable to recycle files')}
@@ -211,7 +211,7 @@ foreach($name in @('RefreshPrograms','ScanLeftovers')){(M $name).Add_Click({Star
 (M 'KeepLeftover').Add_Click({
     try{
         $item=(M 'LeftoversGrid').SelectedItem;if(-not $item){return}
-        $path=Join-Path $PSScriptRoot 'History\Kept-Items.json';$kept=@()
+        $path=Join-Path $script:DataPaths.History 'Kept-Items.json';$kept=@()
         if(Test-Path -LiteralPath $path){try{$kept=@(Get-Content -Raw -LiteralPath $path|ConvertFrom-Json)}catch{}}
         $kept=@(@($kept|Where-Object Path -ne $item.Path)+@([pscustomobject]@{Path=$item.Path;When=[datetime]::UtcNow.ToString('o')}))
         ConvertTo-Json -InputObject $kept|Set-Content -LiteralPath $path -Encoding UTF8
@@ -221,11 +221,11 @@ foreach($name in @('RefreshPrograms','ScanLeftovers')){(M $name).Add_Click({Star
 })
 (M 'ResetKeep').Add_Click({
     if(-not(Show-MaintenanceReview 'Reset keep decisions' 'This clears your saved Keep choices. It does not remove files or registry keys. Scan again to refresh eligibility.')){return}
-    try{[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'History\Kept-Items.json'),'[]');Set-MaintenanceStatus 'Keep decisions reset. Scan again to refresh the list.'}catch{[Windows.MessageBox]::Show($_.Exception.Message,'Reset failed')}
+    try{[IO.File]::WriteAllText((Join-Path $script:DataPaths.History 'Kept-Items.json'),'[]');Set-MaintenanceStatus 'Keep decisions reset. Scan again to refresh the list.'}catch{[Windows.MessageBox]::Show($_.Exception.Message,'Reset failed')}
 })
 (M 'RestoreRegistry').Add_Click({
     try{
-        $picker=New-Object Microsoft.Win32.OpenFileDialog;$picker.Filter='Registry residue backup (*.json)|*.json';$picker.InitialDirectory=Join-Path $PSScriptRoot 'History\Registry-Backups'
+        $picker=New-Object Microsoft.Win32.OpenFileDialog;$picker.Filter='Registry residue backup (*.json)|*.json';$picker.InitialDirectory=Join-Path $script:DataPaths.History 'Registry-Backups'
         if($picker.ShowDialog($window) -ne $true){return}
         $path=$picker.FileName
         if(-not(Show-MaintenanceReview 'Restore registry backup' "Restore the backed-up exact current-user key from:`n$path`n`nAn existing key is never overwritten. Only backups produced by this feature are supported.")){return}
@@ -241,6 +241,7 @@ foreach($name in @('CancelPrograms','CancelLeftovers')){(M $name).Add_Click({
     if($script:maintenanceMode -eq 'Inventory' -and $script:maintenanceProcess){$maintenanceTimer.Stop();if(-not $script:maintenanceProcess.HasExited){Stop-Process -Id $script:maintenanceProcess.Id -Force};$script:maintenanceProcess=$null;Set-MaintenanceBusy $false;Set-MaintenanceStatus 'Inventory cancelled. No program was uninstalled and no files were removed.';Complete-Activity (M 'ProgramsStatus').Text 'Cancelled'}
 })}
 $window.Add_Closing({param($sender,$e)
+    if($e.Cancel){return}
     if($script:maintenanceProcess -and -not $script:maintenanceProcess.HasExited){
         if($script:maintenanceMode -ne 'Inventory'){$e.Cancel=$true;[Windows.MessageBox]::Show('Finish the uninstall or recycling operation before closing.','Operation active');return}
         $maintenanceTimer.Stop();Stop-Process -Id $script:maintenanceProcess.Id -Force

@@ -1,11 +1,19 @@
 #requires -Version 5.1
-param([switch]$SelfTest,[string]$SelfTestTarget,[switch]$MaintenanceSelfTest,[switch]$MaintenanceCancelSelfTest,[switch]$CompanionSelfTest,[switch]$ProgressSelfTest,[switch]$CleanupSelfTest,[switch]$CleanupRestartSelfTest)
+param([switch]$SelfTest,[string]$SelfTestTarget,[switch]$MaintenanceSelfTest,[switch]$MaintenanceCancelSelfTest,[switch]$CompanionSelfTest,[switch]$ProgressSelfTest,[switch]$CleanupSelfTest,[switch]$CleanupRestartSelfTest,[switch]$SettingsSelfTest)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Xaml
 
 $enginePath=Join-Path $PSScriptRoot 'C-Drive-Space-Analyzer.ps1'
 . $enginePath -LibraryMode
+
+# Per-user data folder and shared settings (1.6.6, Modules\AppData.psm1). Self-tests never touch the real data folder:
+# without an explicit CDSA_DATA_ROOT they get a disposable one, and they do not import the app folder's data.
+$script:IsSelfTest=[bool]($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest -or $ProgressSelfTest -or $CleanupSelfTest -or $CleanupRestartSelfTest -or $SettingsSelfTest)
+if($script:IsSelfTest -and -not $env:CDSA_DATA_ROOT){$env:CDSA_DATA_ROOT=Join-Path $env:TEMP ('CDSA-SelfTest-'+[guid]::NewGuid().ToString('N'))}
+$script:AppVersion=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
+$script:DataPaths=Invoke-StartupDataMaintenance -AppDirectory $PSScriptRoot -AppVersion $script:AppVersion -NoMigration:$script:IsSelfTest
+$script:SharedSettings=Get-AnalyzerSettings
 
 [xml]$xaml=@'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -25,7 +33,7 @@ $enginePath=Join-Path $PSScriptRoot 'C-Drive-Space-Analyzer.ps1'
   <Grid.ColumnDefinitions><ColumnDefinition Width="230"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
   <Border Grid.Column="0" Background="{StaticResource Navy}"><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <StackPanel Margin="20,25,15,20"><TextBlock Text="C DRIVE" FontSize="22" FontWeight="Bold" Foreground="White"/><TextBlock Text="SPACE ANALYZER" FontSize="12" Foreground="#78A9EC" FontWeight="SemiBold"/></StackPanel>
-<StackPanel Grid.Row="1"><Button Name="NavToday" Content="Today" Style="{StaticResource NavButton}"/><Button Name="NavOverview" Content="Full storage analysis" Style="{StaticResource NavButton}"/><Button Name="NavFindings" Content="Findings" Style="{StaticResource NavButton}"/><Button Name="NavCleanup" Content="Safe Cleanup" Style="{StaticResource NavButton}"/><Button Name="NavPrograms" Content="Installed Programs" Style="{StaticResource NavButton}"/><Button Name="NavLeftovers" Content="Temp Files and Leftovers" Style="{StaticResource NavButton}"/><Button Name="NavMonitoring" Content="Quiet monitoring" Style="{StaticResource NavButton}"/><Button Name="NavReports" Content="Reports &amp; History" Style="{StaticResource NavButton}"/><Button Name="NavAbout" Content="About" Style="{StaticResource NavButton}"/></StackPanel>
+<StackPanel Grid.Row="1"><Button Name="NavToday" Content="Today" Style="{StaticResource NavButton}"/><Button Name="NavOverview" Content="Full storage analysis" Style="{StaticResource NavButton}"/><Button Name="NavFindings" Content="Findings" Style="{StaticResource NavButton}"/><Button Name="NavCleanup" Content="Safe Cleanup" Style="{StaticResource NavButton}"/><Button Name="NavPrograms" Content="Installed Programs" Style="{StaticResource NavButton}"/><Button Name="NavLeftovers" Content="Temp Files and Leftovers" Style="{StaticResource NavButton}"/><Button Name="NavMonitoring" Content="Quiet monitoring" Style="{StaticResource NavButton}"/><Button Name="NavReports" Content="Reports &amp; History" Style="{StaticResource NavButton}"/><Button Name="NavSettings" Content="Settings" Style="{StaticResource NavButton}"/><Button Name="NavAbout" Content="About" Style="{StaticResource NavButton}"/></StackPanel>
    <StackPanel Grid.Row="2" Margin="20"><TextBlock Text="LOCAL &amp; PRIVATE" Foreground="#65D49B" FontWeight="SemiBold"/><TextBlock Text="No data leaves this PC" Foreground="#96A8C0" FontSize="11" Margin="0,4,0,0"/></StackPanel>
   </Grid></Border>
   <Grid Grid.Column="1"><Grid.RowDefinitions><RowDefinition Height="72"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="42"/></Grid.RowDefinitions>
@@ -71,25 +79,27 @@ function Test-AnyOperationActive {if($script:cleanupBusy){return $true};foreach(
 function Update-DriveCards {
  $d=Get-PSDrive C;[int64]$cap=$d.Used+$d.Free;$pct=if($cap){[math]::Round($d.Free/$cap*100,1)}else{0}
  (C 'CapacityText').Text=Format-Size $cap;(C 'UsedText').Text=Format-Size $d.Used;(C 'FreeText').Text=Format-Size $d.Free
- $h=if($d.Free -lt 10GB){'Critical'}elseif($d.Free -lt 20GB){'Low'}else{'Good'};(C 'HealthText').Text="$h ($pct% free)";(C 'HealthText').Foreground=if($h -eq 'Good'){'#18864B'}elseif($h -eq 'Low'){'#B86B00'}else{'#C73737'}
+ # Shared warning thresholds (Settings page); defaults keep the earlier 10 GB critical / 20 GB low colours.
+ $critical=[double]$script:SharedSettings.LowFreeSpaceGB*1GB;$low=[math]::Max([double]$script:SharedSettings.LowFreeWarningGB,[double]$script:SharedSettings.LowFreeSpaceGB)*1GB
+ $h=if($d.Free -lt $critical){'Critical'}elseif($d.Free -lt $low){'Low'}else{'Good'};(C 'HealthText').Text="$h ($pct% free)";(C 'HealthText').Foreground=if($h -eq 'Good'){'#18864B'}elseif($h -eq 'Low'){'#B86B00'}else{'#C73737'}
 }
 function Show-Page([int]$index,[string]$title){
  $mainTabs.SelectedIndex=$index;$pageTitle.Text=$title
- foreach($entry in @{NavToday=7;NavOverview=0;NavFindings=1;NavCleanup=2;NavReports=3;NavAbout=4;NavPrograms=5;NavLeftovers=6;NavMonitoring=8}.GetEnumerator()){
+ foreach($entry in @{NavToday=7;NavOverview=0;NavFindings=1;NavCleanup=2;NavReports=3;NavAbout=4;NavPrograms=5;NavLeftovers=6;NavMonitoring=8;NavSettings=10}.GetEnumerator()){
   $button=C $entry.Key;$button.Background=$(if($entry.Value -eq $index){'#243C5B'}else{'Transparent'});$button.Foreground=$(if($entry.Value -eq $index){'White'}else{'#C9D6E8'})
  }
 }
 @(@('NavOverview',0,'Full storage analysis'),@('NavFindings',1,'Findings'),@('NavCleanup',2,'Safe Cleanup'),@('NavReports',3,'Reports & History'),@('NavAbout',4,'About'))|ForEach-Object{$n=$_[0];$i=[int]$_[1];$t=$_[2];(C $n).Add_Click({Show-Page $i $t}.GetNewClosure())}
 
 function Refresh-Reports {
- $list=C 'ReportsList';$list.Items.Clear();$root=Join-Path $PSScriptRoot 'Reports'
+ $list=C 'ReportsList';$list.Items.Clear();$root=$script:DataPaths.Reports
  if(Test-Path $root){Get-ChildItem $root -Directory|Sort-Object LastWriteTime -Descending|ForEach-Object{[void]$list.Items.Add("$($_.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))   $($_.FullName)")}}
 }
 function Write-UiError([string]$Message) {
- try{$folder=Join-Path $PSScriptRoot 'History';New-Item -ItemType Directory -Force -Path $folder|Out-Null;Set-Content -LiteralPath (Join-Path $folder 'Last-UI-Error.txt') -Value ("{0}`r`n{1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),$Message) -Encoding UTF8}catch{}
+ try{$folder=$script:DataPaths.History;New-Item -ItemType Directory -Force -Path $folder|Out-Null;Set-Content -LiteralPath (Join-Path $folder 'Last-UI-Error.txt') -Value ("{0}`r`n{1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),$Message) -Encoding UTF8}catch{}
 }
 function Set-ScanningState([bool]$active) {
- foreach($name in @('NavToday','NavMonitoring','NavOverview','NavFindings','NavCleanup','NavPrograms','NavLeftovers','NavReports','NavAbout','OpenReportsTop','StartScanTop','StartScan','ExhaustiveCheck','DepthCombo','MinSizeText','SearchBox','RefreshReports','ReportsList','SelectAllCleanup','ClearCleanupSelection','CleanSelected','CleanAll','CleanupGrid','FindingsGrid')){(C $name).IsEnabled=(-not $active)}
+ foreach($name in @('NavToday','NavMonitoring','NavOverview','NavFindings','NavCleanup','NavPrograms','NavLeftovers','NavReports','NavSettings','NavAbout','OpenReportsTop','StartScanTop','StartScan','ExhaustiveCheck','DepthCombo','MinSizeText','SearchBox','RefreshReports','ReportsList','SelectAllCleanup','ClearCleanupSelection','CleanSelected','CleanAll','CleanupGrid','FindingsGrid')){(C $name).IsEnabled=(-not $active)}
  foreach($control in $script:maintenanceControls.Values){$control.IsEnabled=(-not $active)}
  foreach($control in $script:companionControls.Values){$control.IsEnabled=(-not $active)}
  if(-not $active -and $script:companionControls.Count){(D 'CancelCompanion').IsEnabled=$false;(D 'CancelAppStorage').IsEnabled=$false;(D 'AppStorageRefresh').IsEnabled=($null -ne $script:storageProgram)}
@@ -109,7 +119,7 @@ function Load-ScanResults {
 function Start-Analysis {
  if(Test-AnyOperationActive){return}
  try{
-  $stamp=Get-Date -Format 'yyyyMMdd-HHmmss';$script:scanFolder=Join-Path $PSScriptRoot "Reports\Scan-$stamp";New-Item -ItemType Directory -Force -Path $script:scanFolder|Out-Null
+  $stamp=Get-Date -Format 'yyyyMMdd-HHmmss';$script:scanFolder=Join-Path $script:DataPaths.Reports "Scan-$stamp";New-Item -ItemType Directory -Force -Path $script:scanFolder|Out-Null
   $script:progressFile=Join-Path $script:scanFolder 'Scan-Progress.json';$script:errorFile=Join-Path $script:scanFolder 'Scan-Error.txt';$script:outputFile=Join-Path $script:scanFolder 'Scan-Output.txt';$script:scanStarted=Get-Date;$script:lastProgressUpdate=$script:scanStarted;$script:maxProgress=0
   $depth=[int]((C 'DepthCombo').SelectedItem.Content);$minValue=0;if(-not [int]::TryParse((C 'MinSizeText').Text,[ref]$minValue) -or $minValue -lt 1){throw 'Minimum folder size must be a positive whole number.'}
   $args="-NoProfile -ExecutionPolicy Bypass -File `"$enginePath`" -NoUI -Depth $depth -MinimumSizeMB $minValue -OutputDirectory `"$script:scanFolder`" -ProgressFile `"$script:progressFile`"";if((C 'ExhaustiveCheck').IsChecked){$args+=' -FullDriveTree'};if($SelfTestTarget){$args+=" -TargetPaths `"$SelfTestTarget`" -SkipLargeFiles"}
@@ -136,27 +146,29 @@ $timer.Add_Tick({
 # Literal, case-insensitive search: wildcard characters such as [ or * in the query are matched as typed.
 function Test-FindingMatch($Row,[string]$Query){foreach($field in @($Row.Path,$Row.Category,$Row.Safety)){if(([string]$field).IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -ge 0){return $true}};return $false}
 (C 'SearchBox').Add_TextChanged({$q=(C 'SearchBox').Text.Trim();$findingsGrid.ItemsSource=if($q){@($script:allRows|Where-Object{Test-FindingMatch $_ $q})}else{$script:allRows}})
-(C 'OpenReportsTop').Add_Click({$p=if($script:reportFolder){$script:reportFolder}else{Join-Path $PSScriptRoot 'Reports'};if(Test-Path $p){Start-Process explorer.exe $p}})
+(C 'OpenReportsTop').Add_Click({$p=if($script:reportFolder){$script:reportFolder}else{$script:DataPaths.Reports};if(Test-Path $p){Start-Process explorer.exe $p}})
 (C 'RefreshReports').Add_Click({Refresh-Reports})
 (C 'ReportsList').Add_MouseDoubleClick({$text=(C 'ReportsList').SelectedItem;if($text){$p=($text -replace '^.*?\s{3}','');if(Test-Path $p){Start-Process explorer.exe $p}}})
 (C 'SelectAllCleanup').Add_Click({foreach($item in $script:safeRows){$item.Selected=$true};$cleanupGrid.Items.Refresh()})
 (C 'ClearCleanupSelection').Add_Click({foreach($item in $script:safeRows){$item.Selected=$false};$cleanupGrid.Items.Refresh()})
 # Safe Cleanup itself (preview, confirmation, background worker, stop/close/restart handling) lives in SafeCleanup-UI.ps1.
-$window.Add_Closing({param($sender,$eventArgs);if($script:scanProcess -and -not $script:scanProcess.HasExited){$answer=[Windows.MessageBox]::Show('A scan is still running. Cancel it and close?','C Drive Space Analyzer','YesNo','Question');if($answer -ne 'Yes'){$eventArgs.Cancel=$true}else{Stop-Process -Id $script:scanProcess.Id -Force}}})
+$window.Add_Closing({param($sender,$eventArgs);if(-not (Confirm-CloseWithUnsavedSettings)){$eventArgs.Cancel=$true;return};if($script:scanProcess -and -not $script:scanProcess.HasExited){$answer=[Windows.MessageBox]::Show('A scan is still running. Cancel it and close?','C Drive Space Analyzer','YesNo','Question');if($answer -ne 'Yes'){$eventArgs.Cancel=$true}else{Stop-Process -Id $script:scanProcess.Id -Force}}})
 
 . (Join-Path $PSScriptRoot 'ProgramMaintenance-UI.ps1')
 . (Join-Path $PSScriptRoot 'Companion-UI.ps1')
 . (Join-Path $PSScriptRoot 'SafeCleanup-UI.ps1')
+. (Join-Path $PSScriptRoot 'Settings-UI.ps1')
 (C 'AboutVersion').Text='Version '+(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
 # Prune old application report folders and snapshots on startup (Companion/Maintenance folders accumulate between scans).
-try{$retentionSettings=Get-AnalyzerSettings;[void](Remove-ExpiredReportFolders -ReportsDirectory (Join-Path $PSScriptRoot 'Reports') -KeepPerKind (Get-RetentionCount $retentionSettings.ReportsRetainedPerKind 30));[void](Remove-ExpiredSnapshots -HistoryDirectory (Join-Path $PSScriptRoot 'History') -Keep (Get-RetentionCount $retentionSettings.SnapshotsRetained 60))}catch{Write-UiError ('Retention skipped: '+$_.Exception.Message)}
+if($script:DataPaths.RetentionError){Write-UiError ('Retention skipped: '+$script:DataPaths.RetentionError)}
 Update-DriveCards;Refresh-Reports
 Show-Page 7 'Today'
 # Report Safe Cleanup runs whose outcome was never shown (app closed, crashed or the PC stopped). Never resumes deletion.
-if(-not($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest -or $ProgressSelfTest -or $CleanupSelfTest -or $CleanupRestartSelfTest)){$window.Add_ContentRendered({Show-UnreportedSafeCleanupRuns})}
+if(-not $script:IsSelfTest){$window.Add_ContentRendered({Show-UnreportedSafeCleanupRuns;Show-PendingSettingsChoice})}
 if($CleanupSelfTest -or $CleanupRestartSelfTest){. (Join-Path $PSScriptRoot 'Tests\Cleanup-UI.SelfTest.ps1')}
 if($SelfTest){$window.Add_ContentRendered({(C 'MinSizeText').Text='1';Start-Analysis})}
 if($ProgressSelfTest){. (Join-Path $PSScriptRoot 'Tests\Progress-UI.SelfTest.ps1')}
+if($SettingsSelfTest){. (Join-Path $PSScriptRoot 'Tests\Settings-UI.SelfTest.ps1')}
 [void]$window.ShowDialog()
 if($CleanupSelfTest -or $CleanupRestartSelfTest){Complete-CleanupSelfTest}
-if(($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest -or $ProgressSelfTest -or $CleanupSelfTest -or $CleanupRestartSelfTest) -and $window.Tag -ne 'PASS'){exit 1}
+if($script:IsSelfTest -and $window.Tag -ne 'PASS'){exit 1}

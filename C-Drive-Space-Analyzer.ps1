@@ -24,6 +24,7 @@ Import-Module (Join-Path $PSScriptRoot 'Modules\CleanupPolicy.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Modules\HistoryRetention.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Modules\SafeCleanup.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Modules\ScanInventory.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Modules\AppData.psm1')
 $script:ApprovedRootSet=$null;$script:Inventory=$null;$script:ScanProgress=$null;$script:ScanPercent=0;$script:FallbackRoots=$null
 
 function Format-Size([Int64]$Bytes) {
@@ -111,18 +112,16 @@ function Add-Finding {
 }
 
 function Get-AnalyzerSettings {
-    param([string]$SettingsPath=(Join-Path $PSScriptRoot 'Settings.json'))
-    $settingsPath = $SettingsPath
+    # Effective shared settings (Modules\AppData.psm1 is the one authority). Default file: the per-user data folder.
+    # Missing or invalid keys use defaults in memory; the file is never written here (an unreadable file is kept as is).
+    param([string]$SettingsPath)
+    if(-not $SettingsPath){$SettingsPath=(Get-CdsaPaths).Settings}
+    $state=Read-CdsaSettings $SettingsPath
+    foreach($issue in $state.Issues){Write-Warning $issue}
+    $values=$state.Values
     $appVersion=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
-    $defaults = [ordered]@{ Version=$appVersion; LargeFolderMB=100; LargeFileMB=1024; LogWarningGB=1; CacheWarningGB=2; GrowthWarningGB=1; GrowthWarningPercent=100; LowFreeSpaceGB=10; LargestFiles=50; ScanDepth=3; IgnoreDirectories=@('C:\System Volume Information'); MonitoringEnabled=$false; AppLogMaxMB=5; AppLogRetained=5; SnapshotsRetained=60; ReportsRetainedPerKind=30 }
-    if (Test-Path -LiteralPath $settingsPath) {
-        # Missing keys are filled in memory only. Probe with PSObject.Properties: under StrictMode a bare
-        # missing-property read throws, which previously fell through and overwrote the user's file.
-        try { $loaded=Get-Content -Raw -LiteralPath $settingsPath | ConvertFrom-Json; foreach($p in $defaults.Keys){if($null -eq $loaded.PSObject.Properties[$p] -or $null -eq $loaded.$p){$loaded | Add-Member -NotePropertyName $p -NotePropertyValue $defaults[$p] -Force}}; return $loaded }
-        catch { Write-Warning "Settings.json is unreadable; using defaults without overwriting it. $($_.Exception.Message)"; return [pscustomobject]$defaults }
-    }
-    $defaults | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $settingsPath -Encoding UTF8
-    return [pscustomobject]$defaults
+    $values|Add-Member -NotePropertyName Version -NotePropertyValue $appVersion -Force
+    return $values
 }
 
 function New-ScanInventoryFor {
@@ -152,7 +151,7 @@ function Get-LargeFiles {
 }
 
 function Get-PreviousSnapshot {
-    param([string]$HistoryDirectory=(Join-Path $PSScriptRoot 'History'))
+    param([string]$HistoryDirectory=((Get-CdsaPaths).History))
     if(-not [IO.Directory]::Exists($HistoryDirectory)){return $null}
     # Snapshot names embed a sortable timestamp; skip unreadable files and fall back to older ones.
     foreach($file in @(Get-ChildItem -LiteralPath $HistoryDirectory -Filter 'Snapshot-*.json' -File|Where-Object Name -match '^Snapshot-\d{8}-\d{6}\.json$'|Sort-Object Name -Descending)){
@@ -162,7 +161,7 @@ function Get-PreviousSnapshot {
 }
 
 function Save-HistorySnapshot {
-    param([object[]]$Rows,[string]$HistoryDirectory=(Join-Path $PSScriptRoot 'History'),[int]$Keep=60)
+    param([object[]]$Rows,[string]$HistoryDirectory=((Get-CdsaPaths).History),[int]$Keep=60)
     if($null -eq $Rows){$Rows=@()}
     $historyPath=$HistoryDirectory; New-Item -ItemType Directory -Force -Path $historyPath | Out-Null
     [int64]$recoverable=0; foreach($row in $Rows){if($row.Safety -eq 'Safe to clean'){$recoverable += [int64]$row.Bytes}}
@@ -185,6 +184,18 @@ function Get-GrowthAnomalies {
         if($Previous -and $Previous.PSObject.Properties['Findings'] -and $Previous.Findings){$old=$Previous.Findings|Where-Object Path -eq $row.Path|Select-Object -First 1;if($old){$growth=[int64]$row.Bytes-[int64]$old.Bytes;$pct=$(if([int64]$old.Bytes -gt 0){[math]::Round($growth/[int64]$old.Bytes*100,1)}else{0});if($growth -ge $GrowthBytes -or $pct -ge $GrowthPercent){$severity=$(if($growth -ge 5GB){'CRITICAL'}elseif($growth -ge 1GB){'HIGH'}else{'WARNING'});$out.Add([pscustomobject]@{Severity=$severity;Path=$row.Path;Current=$row.Bytes;Previous=[int64]$old.Bytes;Growth=$growth;GrowthPercent=$pct;Reason='Abnormal growth since previous scan';Recommendation='Review recent changes and the owning application before cleanup.'})|Out-Null}}}
     }
     return @($out)
+}
+
+function Invoke-StartupDataMaintenance {
+    # The dashboard's start-up data steps, in order: data folder and one-time migration (Initialize-CdsaData), then
+    # pruning of the app's own old report folders and snapshots under the saved retention settings. Returns the paths,
+    # with RetentionError when pruning failed (the UI logs it). Shared so tests run the same orchestration as start-up.
+    param([Parameter(Mandatory)][string]$AppDirectory,[string]$AppVersion='',[switch]$NoMigration)
+    $paths=Initialize-CdsaData -AppDirectory $AppDirectory -AppVersion $AppVersion -NoMigration:$NoMigration
+    $retentionError=$null
+    try{$retentionSettings=Get-AnalyzerSettings;[void](Remove-ExpiredReportFolders -ReportsDirectory $paths.Reports -KeepPerKind (Get-RetentionCount $retentionSettings.ReportsRetainedPerKind 30));[void](Remove-ExpiredSnapshots -HistoryDirectory $paths.History -Keep (Get-RetentionCount $retentionSettings.SnapshotsRetained 60))}catch{$retentionError=$_.Exception.Message}
+    $paths|Add-Member -NotePropertyName RetentionError -NotePropertyValue $retentionError -Force
+    return $paths
 }
 
 function Send-ScanProgress {
@@ -339,9 +350,9 @@ function Write-ScanStatistics {
 }
 
 function Write-Reports {
-    param([object[]]$Rows,[string]$Folder,[string]$ReportsRoot=(Join-Path $PSScriptRoot 'Reports'))
+    param([object[]]$Rows,[string]$Folder,[string]$ReportsRoot=((Get-CdsaPaths).Reports))
     if($null -eq $Rows){$Rows=@()}
-    if (-not $Folder) { $Folder = Join-Path $PSScriptRoot ('Reports\Scan-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
+    if (-not $Folder) { $Folder = Join-Path $ReportsRoot ('Scan-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
     New-Item -ItemType Directory -Force -Path $Folder | Out-Null
     $summary = [ordered]@{ 'Scan time'=(Get-Date); 'C: capacity'=(Format-Size $script:Drive.Size); 'C: used'=(Format-Size ($script:Drive.Size-$script:Drive.FreeSpace)); 'C: free'=(Format-Size $script:Drive.FreeSpace); 'Access issues skipped'=$script:AccessIssues }
     [int64]$recoverable = 0; foreach($row in $Rows){if($row.Safety -eq 'Safe to clean'){$recoverable += [int64]$row.Bytes}}
@@ -427,7 +438,7 @@ function Start-UI {
         try{
             $status.Text='Cleaning selected safe location...';$form.Refresh()
             # Same validated run as the WPF worker: audit records before and after, per-location free space.
-            $historyDirectory=Join-Path $PSScriptRoot 'History'
+            $historyDirectory=(Get-CdsaPaths).History
             # Takes the same one-at-a-time lock as the background worker (refuses if another cleanup is running).
             $run=Invoke-SafeCleanupRun -Targets @([pscustomobject]@{Path=$item.Path;EstimatedBytes=$before.Bytes;EstimatedFiles=$before.Files}) -HistoryDirectory $historyDirectory -Mode 'Legacy single location'
             # This window shows the result now, so the next WPF start must not report it again.
@@ -450,6 +461,11 @@ function Start-UI {
 if ($LibraryMode) {
     return
 } elseif ($NoUI) {
+    # The CLI uses the same per-user data folder and settings as the dashboard (one-time migration included).
+    [void](Initialize-CdsaData -AppDirectory $PSScriptRoot -AppVersion ((Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version))
+    $cliSettings=Get-AnalyzerSettings
+    if(-not $PSBoundParameters.ContainsKey('MinimumSizeMB')){$MinimumSizeMB=[int]$cliSettings.DefaultMinimumSizeMB}
+    if(-not $PSBoundParameters.ContainsKey('Depth')){$Depth=[int]$cliSettings.DefaultScanDepth}
     $rows=Invoke-Analysis { param($pct,$message)
         if($ProgressFile){
             # GUI scans use a tiny overwrite-only status file. Progress reporting must never stop the analysis.
@@ -460,4 +476,8 @@ if ($LibraryMode) {
     }
     $folder=Write-Reports $rows $OutputDirectory
     Write-Host "Completed. Reports: $folder" -ForegroundColor Green
-} else { Start-UI }
+} else {
+    # The legacy window uses the same per-user data folder (one-time migration first, so earlier audits are not shadowed).
+    [void](Initialize-CdsaData -AppDirectory $PSScriptRoot -AppVersion ((Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version))
+    Start-UI
+}

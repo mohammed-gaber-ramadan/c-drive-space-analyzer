@@ -1,6 +1,7 @@
 #requires -Version 5.1
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'ProgramMaintenance.psm1')
+Import-Module (Join-Path $PSScriptRoot 'AppData.psm1')
 
 function Format-CompanionSize([int64]$Bytes){
     if($Bytes -ge 1GB){return ('{0:N2} GB' -f ($Bytes/1GB))}
@@ -124,6 +125,11 @@ function Read-QuietSettings([string]$HistoryDirectory){
     $interval=6;if(-not [int]::TryParse([string]$default.IntervalHours,[ref]$interval)){$interval=6};$default.IntervalHours=[math]::Max(1,[math]::Min(24,$interval))
     foreach($key in @('LowFreeGB','LogWarningGB','CacheWarningGB','GrowthWarningGB')){$number=1.0;if(-not [double]::TryParse([string]$default.$key,[ref]$number) -or [double]::IsNaN($number) -or [double]::IsInfinity($number)){$number=$(if($key -eq 'LowFreeGB'){10}else{1})};$default.$key=[math]::Max(1,[math]::Min(1000,$number))}
     $valid=@(Get-DefaultWatchDefinitions|ForEach-Object Id);$default.WatchIds=@($default.WatchIds|Where-Object{$_ -in $valid}|Select-Object -Unique)
+    # Shared warning thresholds (1.6.6) come from the one settings file beside History ($HistoryDirectory\..\Settings.json),
+    # so Today, quiet monitoring, full scans and the drive cards always agree. Quiet-Settings.json keeps only the schedule,
+    # watched locations, notifications and snooze; any thresholds still stored there are ignored.
+    $shared=(Read-CdsaSettings (Join-Path (Split-Path ([IO.Path]::GetFullPath($HistoryDirectory)) -Parent) 'Settings.json')).Values
+    $default.LowFreeGB=[double]$shared.LowFreeSpaceGB;$default.LogWarningGB=[double]$shared.LogWarningGB;$default.CacheWarningGB=[double]$shared.CacheWarningGB;$default.GrowthWarningGB=[double]$shared.GrowthWarningGB
     $snooze=[datetime]::MinValue;if($default.SnoozeUntilUtc -and (-not [datetime]::TryParse([string]$default.SnoozeUntilUtc,[ref]$snooze) -or $snooze -le [datetime]::UtcNow)){$default.SnoozeUntilUtc=''}
     return $default
 }
@@ -225,7 +231,9 @@ function Set-QuietSchedule {
     if($Enabled){
         $Settings.Enabled=$false;Write-CompanionJson (Join-Path $HistoryDirectory 'Quiet-Settings.json') $Settings
         $exe=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $action=New-ScheduledTaskAction -Execute $exe -Argument ("-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$scriptPath`" -Scheduled")
+        # The task names its data folder explicitly, so the monitor reads the same place as the app that enabled it.
+        $dataRoot=Split-Path ([IO.Path]::GetFullPath($HistoryDirectory)) -Parent;if($dataRoot.EndsWith('\')){$dataRoot+='.'}  # 'X:\' would end the quoted argument with \"
+        $action=New-ScheduledTaskAction -Execute $exe -Argument ("-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File `"$scriptPath`" -Scheduled -DataRoot `"$dataRoot`"")
         $principal=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
         $trigger=New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(5)) -RepetitionInterval ([TimeSpan]::FromHours([int]$Settings.IntervalHours)) -RepetitionDuration ([TimeSpan]::FromDays(3650))
         $options=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::FromMinutes(3)) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries

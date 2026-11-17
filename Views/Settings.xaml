@@ -1,0 +1,75 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <Grid.Resources>
+  <Style TargetType="TextBox">
+   <Setter Property="Padding" Value="6,4"/><Setter Property="BorderBrush" Value="#B9C6D6"/><Setter Property="BorderThickness" Value="1"/>
+   <Style.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="#1769E0"/><Setter Property="BorderThickness" Value="2"/></Trigger></Style.Triggers>
+  </Style>
+ </Grid.Resources>
+ <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+ <ScrollViewer Grid.Row="0" Name="SettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+  <StackPanel Margin="26,26,26,16" MaxWidth="1100" HorizontalAlignment="Left">
+   <TextBlock Text="Settings" FontSize="25" FontWeight="SemiBold"/>
+   <TextBlock Text="One set of preferences used by full scans, Today, quiet monitoring and the drive cards. Saving never starts a cleanup and never turns monitoring on." Foreground="#627188" Margin="0,8,0,18" TextWrapping="Wrap"/>
+   <Border Name="SettingsConflictBanner" Visibility="Collapsed" Background="#FFF6E5" BorderBrush="#E3A33B" BorderThickness="1" CornerRadius="10" Padding="16" Margin="0,0,0,16">
+    <StackPanel>
+     <TextBlock Text="Choose which earlier value to keep" FontSize="16" FontWeight="SemiBold" Foreground="#6B4400"/>
+     <TextBlock Text="Your earlier full-scan settings and your Today and monitoring settings used different values for the same warning. Both are kept until you choose; the first value is in use meanwhile." Foreground="#6B4400" Margin="0,6,0,10" TextWrapping="Wrap"/>
+     <StackPanel Name="SettingsConflictList"/>
+    </StackPanel>
+   </Border>
+   <Border Name="SettingsIssueBanner" Visibility="Collapsed" Background="#FDECEC" BorderBrush="#D46A6A" BorderThickness="1" CornerRadius="10" Padding="16" Margin="0,0,0,16">
+    <TextBlock Name="SettingsIssueText" Foreground="#7A1F1F" TextWrapping="Wrap"/>
+   </Border>
+   <Border Style="{DynamicResource Card}" Margin="0,0,0,16">
+    <StackPanel>
+     <TextBlock Text="Scan preferences" FontSize="18" FontWeight="SemiBold"/>
+     <TextBlock Text="What a full scan lists. These change what is shown, not what counts as a warning." Foreground="#627188" Margin="0,4,0,8" TextWrapping="Wrap"/>
+     <StackPanel Name="ScanFields"/>
+    </StackPanel>
+   </Border>
+   <Border Style="{DynamicResource Card}" Margin="0,0,0,16">
+    <StackPanel>
+     <TextBlock Text="Shared warnings" FontSize="18" FontWeight="SemiBold"/>
+     <TextBlock Text="Used by full scans, Today, quiet monitoring and the drive cards." Foreground="#627188" Margin="0,4,0,8" TextWrapping="Wrap"/>
+     <StackPanel Name="WarningFields"/>
+     <WrapPanel Margin="0,10,0,0">
+      <TextBlock Text="Check schedules, watched locations and notifications are on the Quiet monitoring page." Foreground="#627188" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,6"/>
+      <Button Name="SettingsOpenMonitoring" Content="Open Quiet monitoring" Style="{DynamicResource SecondaryButton}" Margin="0,0,0,6"/>
+     </WrapPanel>
+    </StackPanel>
+   </Border>
+   <Border Style="{DynamicResource Card}" Margin="0,0,0,8">
+    <StackPanel>
+     <TextBlock Text="Data and retention" FontSize="18" FontWeight="SemiBold"/>
+     <TextBlock Text="Where this app keeps your settings, history, Keep decisions, registry backups, audits and reports, and how much history it keeps." Foreground="#627188" Margin="0,4,0,8" TextWrapping="Wrap"/>
+     <StackPanel Name="RetentionFields"/>
+     <TextBlock Text="Data folder" FontWeight="SemiBold" Margin="0,14,0,4"/>
+     <DockPanel LastChildFill="True">
+      <Button Name="SettingsOpenDataFolder" DockPanel.Dock="Right" Content="Open folder" Style="{DynamicResource SecondaryButton}" Margin="10,0,0,0"/>
+      <TextBox Name="SettingsDataFolder" IsReadOnly="True" Background="#F1F4F8" TextWrapping="Wrap" AutomationProperties.Name="Data folder path"/>
+     </DockPanel>
+     <TextBlock Text="Migration" FontWeight="SemiBold" Margin="0,14,0,4"/>
+     <TextBlock Name="SettingsMigrationStatus" Foreground="#3B4A60" TextWrapping="Wrap"/>
+     <WrapPanel Margin="0,10,0,0">
+      <Button Name="SettingsRetry" Content="Retry reading earlier settings" Style="{DynamicResource PrimaryButton}" Margin="0,0,10,6" Visibility="Collapsed"/>
+      <Button Name="SettingsImport" Content="Import from an earlier app folder..." Style="{DynamicResource SecondaryButton}" Margin="0,0,10,6"/>
+      <TextBlock Text="Copies settings, history and backups from another copy of this app. Nothing there is changed, and nothing here is overwritten." Foreground="#627188" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,0,6"/>
+     </WrapPanel>
+    </StackPanel>
+   </Border>
+  </StackPanel>
+ </ScrollViewer>
+ <Border Grid.Row="1" Background="White" BorderBrush="#D7DFEA" BorderThickness="0,1,0,0" Padding="26,12">
+  <DockPanel LastChildFill="True">
+   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+    <Button Name="SettingsReset" Content="Reset defaults" Style="{DynamicResource SecondaryButton}" Margin="0,0,10,0"/>
+    <Button Name="SettingsDiscard" Content="Discard changes" Style="{DynamicResource SecondaryButton}" Margin="0,0,10,0"/>
+    <Button Name="SettingsSave" Content="Save changes" Style="{DynamicResource PrimaryButton}"/>
+   </StackPanel>
+   <StackPanel VerticalAlignment="Center">
+    <TextBlock Name="SettingsDirtyText" Text="Unsaved changes" Foreground="#9A5B00" FontWeight="SemiBold" Visibility="Collapsed"/>
+    <TextBlock Name="SettingsFeedback" TextWrapping="Wrap"/>
+   </StackPanel>
+  </DockPanel>
+ </Border>
+</Grid>

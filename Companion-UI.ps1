@@ -1,7 +1,7 @@
 Import-Module (Join-Path $PSScriptRoot 'Modules\StorageCompanion.psm1') -Force
 $script:companionControls=@{};$script:companionProcess=$null;$script:companionMode='';$script:companionFolder='';$script:storageProgram=$null;$script:companionPhase=0
-$script:companionHistory=Join-Path $PSScriptRoot 'History'
-if($CompanionSelfTest){$script:companionHistory=Join-Path $PSScriptRoot ('History\Companion-Test-'+[guid]::NewGuid().ToString('N'));$testSettings=New-QuietSettings;$testSettings.WatchIds=@();Write-CompanionJson (Join-Path $script:companionHistory 'Quiet-Settings.json') $testSettings}
+$script:companionHistory=$script:DataPaths.History
+if($CompanionSelfTest){$script:companionHistory=Join-Path $script:DataPaths.History ('Companion-Test-'+[guid]::NewGuid().ToString('N'));$testSettings=New-QuietSettings;$testSettings.WatchIds=@();Write-CompanionJson (Join-Path $script:companionHistory 'Quiet-Settings.json') $testSettings}
 foreach($viewName in @('Today','Monitoring','ApplicationStorage')){
     $xml=[IO.File]::ReadAllText((Join-Path $PSScriptRoot "Views\$viewName.xaml"));$view=[Windows.Markup.XamlReader]::Parse($xml)
     $tab=New-Object Windows.Controls.TabItem;$tab.Content=$view;[void]$mainTabs.Items.Add($tab)
@@ -35,20 +35,21 @@ function Load-MonitorSettings {
     (D 'MonitorInterval').Text=[string]$settings.IntervalHours;(D 'MonitorLowGB').Text=[string]$settings.LowFreeGB;(D 'MonitorLogGB').Text=[string]$settings.LogWarningGB;(D 'MonitorCacheGB').Text=[string]$settings.CacheWarningGB;(D 'MonitorGrowthGB').Text=[string]$settings.GrowthWarningGB;(D 'MonitorNotifications').IsChecked=[bool]$settings.Notifications
     (D 'MonitorState').Text=if($settings.Enabled){'Enabled - read-only scheduled checks'}else{'Off - no scheduled monitoring'}
     if($settings.SnoozeUntilUtc){(D 'MonitorState').Text+=' | Snoozed until '+$settings.SnoozeUntilUtc}
+    # Settings copied from an earlier app folder can say 'on' while no task exists for this folder (tasks belong to one folder).
+    if($settings.Enabled -and -not $script:IsSelfTest){try{if(-not (Get-QuietNativeTask (Get-QuietTaskName $PSScriptRoot))){(D 'MonitorState').Text='On in your earlier settings, but no monitoring task exists for this app folder yet. Save and enable to resume here, or Disable to turn it off.'}}catch{}}
 }
 function Get-MonitorFormSettings {
     [void](D 'MonitorWatches').CommitEdit([Windows.Controls.DataGridEditingUnit]::Cell,$true);[void](D 'MonitorWatches').CommitEdit([Windows.Controls.DataGridEditingUnit]::Row,$true)
     $settings=Read-QuietSettings $script:companionHistory
-    foreach($pair in @{IntervalHours='MonitorInterval';LowFreeGB='MonitorLowGB';LogWarningGB='MonitorLogGB';CacheWarningGB='MonitorCacheGB';GrowthWarningGB='MonitorGrowthGB'}.GetEnumerator()){
-        $value=0;if(-not [int]::TryParse((D $pair.Value).Text,[ref]$value) -or $value -lt 1 -or $value -gt $(if($pair.Key -eq 'IntervalHours'){24}else{1000})){throw 'Enter whole-number thresholds from 1 to 1000 GB and an interval from 1 to 24 hours.'};$settings.($pair.Key)=$value
-    }
+    # Only the schedule is edited here; warning thresholds are shared and edited on the Settings page (1.6.6).
+    $value=0;if(-not [int]::TryParse((D 'MonitorInterval').Text,[ref]$value) -or $value -lt 1 -or $value -gt 24){throw 'Enter a check interval from 1 to 24 hours.'};$settings.IntervalHours=$value
     $settings.WatchIds=@($script:watchRows|Where-Object Selected|ForEach-Object Id);$settings.Notifications=[bool](D 'MonitorNotifications').IsChecked
     return $settings
 }
 function Start-CompanionJob([string]$Mode='QuickCheck'){
     if(Test-AnyOperationActive){return}
     try{
-        $script:companionMode=$Mode;$script:companionFolder=Join-Path $PSScriptRoot ('Reports\Companion-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'));[void][IO.Directory]::CreateDirectory($script:companionFolder)
+        $script:companionMode=$Mode;$script:companionFolder=Join-Path $script:DataPaths.Reports ('Companion-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'));[void][IO.Directory]::CreateDirectory($script:companionFolder)
         $worker=Join-Path $PSScriptRoot 'Companion-Worker.ps1'
         $arguments="-NoProfile -ExecutionPolicy Bypass -STA -File `"$worker`" -Mode $Mode -OutputDirectory `"$script:companionFolder`" -HistoryDirectory `"$script:companionHistory`""
         if($Mode -eq 'AppStorage'){
@@ -101,7 +102,7 @@ foreach($name in @('TodayReviewCleanup','AppStorageCleanup')){(D $name).Add_Clic
 (D 'EnableMonitor').Add_Click({
     try{
         $settings=Get-MonitorFormSettings
-        $details="Enable a limited-permission Windows scheduled task every $($settings.IntervalHours) hours while signed in?`n`nRead-only checks: $($settings.WatchIds -join ', ')`nNo cleanup, uninstall or network calls. Only new/escalated threshold alerts notify. The first scheduled run begins in about five minutes.`n`nApplication folder: $PSScriptRoot"
+        $details="Enable a limited-permission Windows scheduled task every $($settings.IntervalHours) hours while signed in?`n`nRead-only checks: $($settings.WatchIds -join ', ')`nNo cleanup, uninstall or network calls. Only new/escalated threshold alerts notify. The first scheduled run begins in about five minutes.`n`nApplication folder: $PSScriptRoot`nData folder: $($script:DataPaths.DataRoot)"
         if(-not(Show-MaintenanceReview 'Enable quiet monitoring' $details)){return}
         $settings.SnoozeUntilUtc='';Set-QuietSchedule $PSScriptRoot $script:companionHistory $settings $true -Confirm:$false
         Load-MonitorSettings;Update-Today
@@ -109,7 +110,7 @@ foreach($name in @('TodayReviewCleanup','AppStorageCleanup')){(D $name).Add_Clic
 })
 (D 'DisableMonitor').Add_Click({try{$settings=Read-QuietSettings $script:companionHistory;Set-QuietSchedule $PSScriptRoot $script:companionHistory $settings $false -Confirm:$false;Load-MonitorSettings;Update-Today}catch{[Windows.MessageBox]::Show($_.Exception.Message,'Monitoring could not be disabled')}})
 (D 'SnoozeMonitor').Add_Click({try{$settings=Read-QuietSettings $script:companionHistory;$settings.SnoozeUntilUtc=[datetime]::UtcNow.AddHours(24).ToString('o');Write-CompanionJson (Join-Path $script:companionHistory 'Quiet-Settings.json') $settings;Load-MonitorSettings;Update-Today}catch{[Windows.MessageBox]::Show($_.Exception.Message,'Snooze failed')}})
-$window.Add_Closing({param($sender,$e) if($script:companionProcess -and -not $script:companionProcess.HasExited){$companionTimer.Stop();Stop-Process -Id $script:companionProcess.Id -Force}})
+$window.Add_Closing({param($sender,$e) if($e.Cancel){return};if($script:companionProcess -and -not $script:companionProcess.HasExited){$companionTimer.Stop();Stop-Process -Id $script:companionProcess.Id -Force}})
 Load-MonitorSettings;Update-Today
 if($CompanionSelfTest){$window.Add_ContentRendered({
     if($mainTabs.SelectedIndex -ne 7 -or $window.WindowState -ne [Windows.WindowState]::Maximized){throw 'Startup must display Today maximized.'}

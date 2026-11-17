@@ -4,7 +4,7 @@
 # between files); the cleanup worker is never force-terminated. Runs whose result was never shown are reported
 # on the next start, and deletion never resumes automatically.
 Import-Module (Join-Path $PSScriptRoot 'Modules\SafeCleanup.psm1')
-$script:cleanupHistory=Join-Path $PSScriptRoot 'History'
+$script:cleanupHistory=$script:DataPaths.History
 $script:cleanupProcess=$null;$script:cleanupPhase='';$script:cleanupFolder='';$script:cleanupOutput='';$script:cleanupMode='';$script:cleanupRunId=''
 $script:cleanupStopRequested=$false;$script:cleanupPreview=$null;$script:cleanupRequestedPaths=@()
 # Test seams (replaced only by Tests\Cleanup-UI.SelfTest.ps1).
@@ -38,7 +38,7 @@ function Start-SafeCleanupReview([object[]]$Items,[string]$Mode){
         if(Test-AnyOperationActive){return}
         $chosen=@($Items|Where-Object{$_});if($chosen.Count -eq 0){& $script:cleanupNotify 'Tick one or more cleanup-eligible items first.' 'Safe Cleanup';return}
         $script:cleanupMode=$Mode;$script:cleanupRequestedPaths=@($chosen|ForEach-Object{[string]$_.Path});$script:cleanupPreview=$null;$script:cleanupRunId=''
-        $script:cleanupFolder=Join-Path $PSScriptRoot ('Reports\Cleanup-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+        $script:cleanupFolder=Join-Path $script:DataPaths.Reports ('Cleanup-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
         $script:cleanupBusy=$true
         Set-ScanningState $true;(C 'CancelScan').IsEnabled=$false
         Start-Activity 'Cleanup' 'Preparing Safe Cleanup review' 'Measuring the selected locations (read-only)...' $true
@@ -185,6 +185,7 @@ $cleanupTimer.Add_Tick({
 (C 'CleanAll').Add_Click({Start-SafeCleanupReview @($script:safeRows) 'Review all safe cleanup items'})
 
 $window.Add_Closing({param($sender,$e)
+    if($e.Cancel){return}
     if(-not(Test-SafeCleanupWorkerActive)){return}
     if($script:cleanupPhase -eq 'Preview'){
         # Read-only review: stop it and close.

@@ -13,11 +13,19 @@ Write "None" if there is no issue.
 ## Change summary
 <!-- What changes and why. Scope: what this PR deliberately does NOT do. -->
 
+## User outcomes and safety invariants
+<!-- Written before implementation. What the user must end up with, and what must stay true throughout (for example "no imported history is removed while retention preferences are unknown"). Tests and review are checked against these. -->
+
+## Bug regression evidence
+<!-- Bug fixes only ("Not applicable" otherwise). The regression test's result on the buggy commit (failing for the reported reason) and on the fix (passing), with commits. If that wasn't practical, say why. -->
+
 ## Risks and safety impact
 <!-- What could go wrong, who is affected, how we recover. Say whether any destructive path is touched. -->
 
 ## Test evidence
 <!-- Only checks that ACTUALLY ran, with their results. Expected values must come from the fixture/spec, not from the code under test. List any KNOWN DEVIATION lines. -->
+
+Final commit: `<sha>` · Package: `<zip name>`, SHA-256 `<hash>`, contents checked against the build allow-list. (Docs-only PRs that add no files: "Package: not applicable".)
 
 | Check | Where | Result |
 |---|---|---|
@@ -41,7 +49,7 @@ Write "None" if there is no issue.
 - [ ] Not yet released (merged changes stay "fixed on `main`, unreleased" until a release ships them)
 
 ## Review
-<!-- Fresh-context AI review: what it covered and what it found. It is not independent human assurance. -->
+<!-- Fresh-context AI review: what it was given (criteria, invariants, callers, tests, safety rules), each finding and its resolution or reason declined, and which checks were rerun. It is not independent human assurance. -->
 
 ## Owner acceptance
 <!-- Left for the owner. Do not fill in on the owner's behalf. -->
