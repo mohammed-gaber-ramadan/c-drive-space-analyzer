@@ -1,0 +1,114 @@
+#requires -Version 5.1
+# Today results model (1.7): turns one completed scan's findings into two short ranked lists.
+# Pure and read-only: it never touches the file system, never decides cleanup eligibility (the rows carry the verdict
+# from Test-KnownSafeCleanupPath, Modules\CleanupPolicy.psm1) and never deletes anything. Safe Cleanup re-validates
+# every location at action time through its own review and confirmation.
+Set-StrictMode -Version Latest
+
+function Format-ScanResultSize([int64]$Bytes){
+    # Same format as the scan reports (Format-Size in C-Drive-Space-Analyzer.ps1).
+    if($Bytes -ge 1GB){return ('{0:N2} GB' -f ($Bytes/1GB))}
+    if($Bytes -ge 1MB){return ('{0:N1} MB' -f ($Bytes/1MB))}
+    return ('{0:N0} KB' -f ($Bytes/1KB))
+}
+
+function ConvertTo-ScanResultKey([string]$Path){
+    # Comparison key only (case-insensitive, no trailing separator, forward slashes treated as separators).
+    # It is never used to open or act on a path; actions use the row's own Path unchanged.
+    if([string]::IsNullOrWhiteSpace($Path)){return ''}
+    $p=$Path.Trim().Replace('/','\')
+    if($p.Length -gt 3){$p=$p.TrimEnd('\')}
+    return $p.ToUpperInvariant()
+}
+
+function Test-ScanResultInside([string]$Child,[string]$Parent){
+    # True when Child is strictly inside Parent. "C:\Temp2" is not inside "C:\Temp".
+    $c=ConvertTo-ScanResultKey $Child;$p=ConvertTo-ScanResultKey $Parent
+    if(-not $c -or -not $p -or $c -eq $p){return $false}
+    $prefix=if($p.EndsWith('\')){$p}else{$p+'\'}
+    return $c.StartsWith($prefix,[StringComparison]::Ordinal)
+}
+
+function Get-ScanResultName($Row){
+    # Readable name: the scan's own descriptive source label when it names the location, else the folder name.
+    $generic=@('C: top-level area','Recursive largest folder','Exhaustive C: folder tree')
+    $source=[string]$(if($Row.PSObject.Properties['Source']){$Row.Source}else{''})
+    $path=[string]$Row.Path
+    $leaf=try{[IO.Path]::GetFileName($path.TrimEnd('\'))}catch{''}
+    if(-not $leaf){$leaf=$path}
+    if($leaf -ieq '$Recycle.Bin'){return 'Recycle Bin'}
+    if($source -and $source -notin $generic){return $source}
+    return $leaf
+}
+
+function Get-ScanResultDisplayPath([string]$Path,[int]$MaxLength=64){
+    # Display only: keeps the drive and the last two folders, so the folder name is never the part that is cut off.
+    if(-not $Path -or $Path.Length -le $MaxLength){return $Path}
+    $parts=@($Path.TrimEnd('\').Split('\')|Where-Object{$_});$dots=[string][char]0x2026
+    if($parts.Count -lt 4){return $Path}
+    $short=$parts[0]+'\'+$dots+'\'+$parts[-2]+'\'+$parts[-1]
+    if($short.Length -gt $MaxLength){$short=$dots+'\'+$parts[-1]}
+    return $short
+}
+
+function Get-ScanResultBytes($Row){
+    # Bytes come from the scan report's Bytes column. A row without a readable value ranks last and is never estimated.
+    if(-not $Row.PSObject.Properties['Bytes']){return [int64]-1}
+    $value=[int64]0
+    if([int64]::TryParse([string]$Row.Bytes,[ref]$value) -and $value -ge 0){return $value}
+    return [int64]-1
+}
+
+function Get-ScanResultsSummary {
+    # Rows: the loaded scan findings (Path, Bytes, Source, Category, Safety, CleanupEligible). Returns:
+    #  TopSpace       - the largest measured areas, ranked. Sizes overlap (a folder includes the folders inside it),
+    #                   so they are never added together; a row inside a larger listed row says so.
+    #  CleanupOptions - cleanup-eligible locations, ranked. A location inside another eligible location is not listed
+    #                   separately and is counted once (inside its parent), matching Safe Cleanup's own "already
+    #                   covered" rule.
+    #  CleanupEstimateBytes - sum over the outermost eligible locations only (all of them, not just the shown ones).
+    param([object[]]$Rows=@(),[int64]$AccessIssues=0,[int]$TopCount=5,[int]$CleanupCount=5)
+    $seen=@{};$valid=[Collections.Generic.List[object]]::new()
+    $index=0
+    foreach($row in @($Rows)){
+        if($null -eq $row -or -not $row.PSObject.Properties['Path']){continue}
+        $key=ConvertTo-ScanResultKey ([string]$row.Path);if(-not $key){continue}
+        if($seen.ContainsKey($key)){continue};$seen[$key]=$true
+        $bytes=Get-ScanResultBytes $row
+        $eligible=[bool]($row.PSObject.Properties['CleanupEligible'] -and [string]$row.CleanupEligible -eq 'Yes')
+        $valid.Add([pscustomobject]@{Row=$row;Key=$key;Bytes=$bytes;Eligible=$eligible;Order=$index});$index++
+    }
+    $ranked=@($valid|Sort-Object @{e={$_.Bytes};Descending=$true},@{e={$_.Order};Descending=$false})
+
+    # What uses the most space: drive roots are not an answer ("C:\" contains everything), unmeasured rows are skipped.
+    $top=[Collections.Generic.List[object]]::new()
+    foreach($entry in $ranked){
+        if($top.Count -ge $TopCount){break}
+        if($entry.Bytes -le 0 -or $entry.Key -match '^[A-Z]:\\?$'){continue}
+        $parent=$null;foreach($shown in $top){if(Test-ScanResultInside $entry.Row.Path $shown.Path){$parent=$shown;break}}
+        $note=if($parent){"Part of $($parent.Name) above - not extra space"}else{''}
+        $top.Add([pscustomobject]@{Rank=$top.Count+1;Name=(Get-ScanResultName $entry.Row);Size=(Format-ScanResultSize $entry.Bytes);Bytes=$entry.Bytes;Path=[string]$entry.Row.Path;DisplayPath=(Get-ScanResultDisplayPath ([string]$entry.Row.Path));Detail=[string]$(if($entry.Row.PSObject.Properties['Category']){$entry.Row.Category}else{''});Safety=[string]$(if($entry.Row.PSObject.Properties['Safety']){$entry.Row.Safety}else{''});InsideNote=$note;Eligible=$entry.Eligible;Row=$entry.Row})
+    }
+
+    # Safe cleanup options: outermost eligible locations only; nested eligible ones are already inside their parent.
+    $eligibleRows=@($ranked|Where-Object{$_.Eligible -and $_.Bytes -ge 0})
+    $outer=[Collections.Generic.List[object]]::new();$nested=0
+    foreach($entry in $eligibleRows){
+        $inside=$false;foreach($other in $eligibleRows){if(Test-ScanResultInside $entry.Row.Path $other.Row.Path){$inside=$true;break}}
+        if($inside){$nested++}else{$outer.Add($entry)}
+    }
+    [int64]$estimate=0;foreach($entry in $outer){$estimate+=$entry.Bytes}
+    $options=[Collections.Generic.List[object]]::new()
+    foreach($entry in @($outer|Select-Object -First $CleanupCount)){
+        $options.Add([pscustomobject]@{Rank=$options.Count+1;Name=(Get-ScanResultName $entry.Row);Size=(Format-ScanResultSize $entry.Bytes);Bytes=$entry.Bytes;Path=[string]$entry.Row.Path;DisplayPath=(Get-ScanResultDisplayPath ([string]$entry.Row.Path));Detail=[string]$(if($entry.Row.PSObject.Properties['Category']){$entry.Row.Category}else{''});InsideNote='';Eligible=$true;Row=$entry.Row})
+    }
+    $estimateText=if($outer.Count){"Up to $(Format-ScanResultSize $estimate) in $($outer.Count) location$(if($outer.Count -ne 1){'s'})"}else{'Nothing to clean safely'}
+    $coverage=if($AccessIssues -gt 0){"Partial coverage: $AccessIssues folder$(if($AccessIssues -ne 1){'s'}) could not be read (access denied or in use), so real sizes may be larger than shown."}else{'Every folder in the scanned areas was readable.'}
+    return [pscustomobject]@{
+        TopSpace=$top.ToArray();CleanupOptions=$options.ToArray()
+        CleanupEstimateBytes=$estimate;CleanupEstimateText=$estimateText;CleanupLocationCount=$outer.Count;CleanupHiddenCount=[math]::Max(0,$outer.Count-$options.Count);NestedCleanupCount=$nested
+        FindingCount=$valid.Count;AccessIssues=$AccessIssues;Partial=($AccessIssues -gt 0);CoverageText=$coverage
+    }
+}
+
+Export-ModuleMember -Function Format-ScanResultSize,ConvertTo-ScanResultKey,Test-ScanResultInside,Get-ScanResultName,Get-ScanResultDisplayPath,Get-ScanResultBytes,Get-ScanResultsSummary

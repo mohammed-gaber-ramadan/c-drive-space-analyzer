@@ -32,6 +32,7 @@ Read before changing behaviour: `ARCHITECTURE.md`, `SAFETY-MODEL.md`, `CONTRIBUT
 | `Run C Drive Space Analyzer.cmd` | STA launcher for the WPF dashboard |
 | `C-Drive-Space-Analyzer-UI.ps1` | Main WPF shell (inline XAML), full-scan page, findings, Safe Cleanup, reports, self-test switches. Dot-sources the files below. |
 | `Activity-UI.ps1` | Pinned activity/progress panel shared by all operations |
+| `TodayScan-UI.ps1` / `Modules/ScanResults.psm1` | Today's one-click read-only scan and results card (two ranked lists with navigation-only actions) and its pure model |
 | `ProgramMaintenance-UI.ps1` / `Companion-UI.ps1` | Page controllers for Programs/Leftovers and Today/App storage/Monitoring. They load `Views/*.xaml`. Control lookups use `C` (main), `M` (maintenance) and `D` (companion). |
 | `C-Drive-Space-Analyzer.ps1` | Scan engine: `-NoUI` CLI, `-LibraryMode` (dot-sourced by the UI), and a legacy WinForms UI when run with no switches |
 | `Maintenance-Worker.ps1` | Background process: program inventory, leftovers, recycle/registry requests, WinGet query |
@@ -77,9 +78,11 @@ $T="$env:TEMP\cdsa-tests"
 .\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$T\scw"   # also launches the app with -CleanupRestartSelfTest
 .\Tests\Test-SafeCleanupFastMode.ps1 -TestDirectory "$T\scf"  # the worker's fast mode (C# loop, stop signal before every file)
 .\Tests\Test-CleanupResultsView.ps1   # Safe Cleanup results card model and failure classification (no files touched)
+.\Tests\Test-ScanResultsView.ps1  -TestDirectory "$T\srv"  # Today results model (ranking, overlap, estimate) + junction root not eligible
 .\Tests\Test-AppData.ps1         -TestDirectory "$T\ad"   # data folder, settings model, migration, every entry point
 .\Tests\Test-MigrationRetention.ps1 -TestDirectory "$T\mr"  # locked/malformed earlier settings + real start-up retention, retry, restart (issue #12)
 $env:CDSA_DATA_ROOT="$T\settings-ui"; powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -SettingsSelfTest  # screenshots in <data folder>\SettingsSelfTest
+$env:CDSA_DATA_ROOT="$T\today-ui"; powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -TodayScanSelfTest -SelfTestTarget "$T\today"  # Today -> scan -> results -> every action; cancel/fail/no-cleanup/partial; screenshots in the fixture
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -CleanupSelfTest -SelfTestTarget "$T\ui"  # 20k-file UI run, stop/fail/crash/close; screenshots in the fixture
 .\Tests\Test-ReleaseConsistency.ps1
 .\Tests\Test-BuildRelease.ps1    -TestDirectory "$T\br"   # builds from a normal checkout and a git worktree in a throwaway repo (issue #8)

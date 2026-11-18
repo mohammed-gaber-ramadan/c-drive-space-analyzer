@@ -113,6 +113,7 @@ function Publish-SharedSettings {
     $script:SharedSettings=Get-AnalyzerSettings
     Update-DriveCards
     try{Load-MonitorSettings;Update-Today}catch{}
+    if(Get-Command Update-TodayScanDefaults -ErrorAction SilentlyContinue){Update-TodayScanDefaults}
     if(-not (Test-AnyOperationActive)){
         (C 'MinSizeText').Text=[string]$script:SharedSettings.DefaultMinimumSizeMB
         $depthIndex=[int]$script:SharedSettings.DefaultScanDepth-1;if($depthIndex -ge 0 -and $depthIndex -lt (C 'DepthCombo').Items.Count){(C 'DepthCombo').SelectedIndex=$depthIndex}

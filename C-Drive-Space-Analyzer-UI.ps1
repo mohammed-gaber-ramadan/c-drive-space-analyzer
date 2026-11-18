@@ -1,5 +1,5 @@
 #requires -Version 5.1
-param([switch]$SelfTest,[string]$SelfTestTarget,[switch]$MaintenanceSelfTest,[switch]$MaintenanceCancelSelfTest,[switch]$CompanionSelfTest,[switch]$ProgressSelfTest,[switch]$CleanupSelfTest,[switch]$CleanupRestartSelfTest,[switch]$SettingsSelfTest)
+param([switch]$SelfTest,[string]$SelfTestTarget,[switch]$MaintenanceSelfTest,[switch]$MaintenanceCancelSelfTest,[switch]$CompanionSelfTest,[switch]$ProgressSelfTest,[switch]$CleanupSelfTest,[switch]$CleanupRestartSelfTest,[switch]$SettingsSelfTest,[switch]$TodayScanSelfTest)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Xaml
@@ -9,7 +9,7 @@ $enginePath=Join-Path $PSScriptRoot 'C-Drive-Space-Analyzer.ps1'
 
 # Per-user data folder and shared settings (1.6.6, Modules\AppData.psm1). Self-tests never touch the real data folder:
 # without an explicit CDSA_DATA_ROOT they get a disposable one, and they do not import the app folder's data.
-$script:IsSelfTest=[bool]($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest -or $ProgressSelfTest -or $CleanupSelfTest -or $CleanupRestartSelfTest -or $SettingsSelfTest)
+$script:IsSelfTest=[bool]($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest -or $ProgressSelfTest -or $CleanupSelfTest -or $CleanupRestartSelfTest -or $SettingsSelfTest -or $TodayScanSelfTest)
 if($script:IsSelfTest -and -not $env:CDSA_DATA_ROOT){$env:CDSA_DATA_ROOT=Join-Path $env:TEMP ('CDSA-SelfTest-'+[guid]::NewGuid().ToString('N'))}
 $script:AppVersion=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
 $script:DataPaths=Invoke-StartupDataMaintenance -AppDirectory $PSScriptRoot -AppVersion $script:AppVersion -NoMigration:$script:IsSelfTest
@@ -69,7 +69,7 @@ $window=[Windows.Markup.XamlReader]::Load($reader)
 function C([string]$name){$control=$window.FindName($name);if($null -eq $control){throw "Required UI control was not found: $name"};return $control}
 
 $mainTabs=C 'MainTabs';$pageTitle=C 'PageTitle';$findingsGrid=C 'FindingsGrid';$cleanupGrid=C 'CleanupGrid';$scanProgress=C 'ScanProgress';$scanStatus=C 'ScanStatus';$footer=C 'FooterStatus';$percentText=C 'PercentText';$heartbeatText=C 'HeartbeatText'
-$script:scanProcess=$null;$script:scanFolder=$null;$script:progressFile=$null;$script:errorFile=$null;$script:outputFile=$null;$script:scanStarted=$null;$script:lastProgressUpdate=$null;$script:maxProgress=0;$script:allRows=@();$script:safeRows=@();$script:reportFolder=$null
+$script:scanProcess=$null;$script:scanOrigin='Full';$script:scanFolder=$null;$script:progressFile=$null;$script:errorFile=$null;$script:outputFile=$null;$script:scanStarted=$null;$script:lastProgressUpdate=$null;$script:maxProgress=0;$script:allRows=@();$script:safeRows=@();$script:reportFolder=$null
 $script:maintenanceControls=@{};$script:maintenanceProcess=$null;$script:companionControls=@{};$script:companionProcess=$null;$script:cleanupProcess=$null
 # One shared lock: no new operation starts while any background worker (scan, maintenance, companion, Safe Cleanup) runs.
 $script:cleanupBusy=$false
@@ -111,26 +111,29 @@ function Set-ScanningState([bool]$active) {
 function Load-ScanResults {
  $csv=Join-Path $script:scanFolder 'C-Drive-Space-Report.csv';if(-not(Test-Path $csv)){throw 'The scan process ended without creating a report.'}
  $items=[Collections.Generic.List[object]]::new()
- foreach($r in @(Import-Csv $csv)){$eligible=($r.Safety -eq 'Safe to clean' -and (Test-KnownSafeCleanupPath $r.Path));$items.Add([pscustomobject]@{Selected=$false;Size=$r.Size;PercentOfC=$r.PercentOfC;Safety=$r.Safety;Source=$r.Source;Category=$r.Category;Path=$r.Path;Recommendation=$r.Recommendation;CleanupEligible=$(if($eligible){'Yes'}else{'No'})})|Out-Null}
+ foreach($r in @(Import-Csv $csv)){$eligible=($r.Safety -eq 'Safe to clean' -and (Test-KnownSafeCleanupPath $r.Path));$items.Add([pscustomobject]@{Selected=$false;Size=$r.Size;Bytes=$(if($r.PSObject.Properties['Bytes']){$r.Bytes}else{''});PercentOfC=$r.PercentOfC;Safety=$r.Safety;Source=$r.Source;Category=$r.Category;Path=$r.Path;Recommendation=$r.Recommendation;CleanupEligible=$(if($eligible){'Yes'}else{'No'})})|Out-Null}
  $script:allRows=@($items);$findingsGrid.ItemsSource=$script:allRows;$script:safeRows=@($script:allRows|Where-Object CleanupEligible -eq 'Yes');$cleanupGrid.ItemsSource=$script:safeRows
  if(Get-Command Hide-SafeCleanupResults -ErrorAction SilentlyContinue){Hide-SafeCleanupResults} # a new scan replaces the list; show it
  (C 'CleanupSummary').Text="$($script:safeRows.Count) cleanup-eligible location(s) found.";$hasSafe=($script:safeRows.Count -gt 0);(C 'CleanSelected').IsEnabled=$hasSafe;(C 'CleanAll').IsEnabled=$hasSafe;(C 'SelectAllCleanup').IsEnabled=$hasSafe;(C 'ClearCleanupSelection').IsEnabled=$hasSafe
  $top=$script:allRows|Select-Object -First 1;(C 'DiagnosisText').Text=if($top){"The largest measured area is $($top.Path) at $($top.Size). Open Findings to review all results, or Safe Cleanup for controlled cleanup opportunities."}else{'No finding met the configured threshold.'}
  $script:reportFolder=$script:scanFolder;Refresh-Reports;Update-DriveCards
 }
-function Start-Analysis {
+function Start-Analysis([ValidateSet('Full','Today')][string]$Origin='Full'){
+ # 'Full': the options on the Full storage analysis page. 'Today': the saved scan settings (TodayScan-UI.ps1), and the
+ # user stays on Today, where the results appear. Both run the same read-only scan engine.
  if(Test-AnyOperationActive){return}
  try{
   $stamp=Get-Date -Format 'yyyyMMdd-HHmmss';$script:scanFolder=Join-Path $script:DataPaths.Reports "Scan-$stamp";New-Item -ItemType Directory -Force -Path $script:scanFolder|Out-Null
   $script:progressFile=Join-Path $script:scanFolder 'Scan-Progress.json';$script:errorFile=Join-Path $script:scanFolder 'Scan-Error.txt';$script:outputFile=Join-Path $script:scanFolder 'Scan-Output.txt';$script:scanStarted=Get-Date;$script:lastProgressUpdate=$script:scanStarted;$script:maxProgress=0
-  $depth=[int]((C 'DepthCombo').SelectedItem.Content);$minValue=0;if(-not [int]::TryParse((C 'MinSizeText').Text,[ref]$minValue) -or $minValue -lt 1){throw 'Minimum folder size must be a positive whole number.'}
-  $args="-NoProfile -ExecutionPolicy Bypass -File `"$enginePath`" -NoUI -Depth $depth -MinimumSizeMB $minValue -OutputDirectory `"$script:scanFolder`" -ProgressFile `"$script:progressFile`"";if((C 'ExhaustiveCheck').IsChecked){$args+=' -FullDriveTree'};if($SelfTestTarget){$args+=" -TargetPaths `"$SelfTestTarget`" -SkipLargeFiles"}
+  if($Origin -eq 'Today'){$o=Get-TodayScanOptions;$depth=$o.Depth;$minValue=$o.MinimumSizeMB;$fullTree=$o.FullDriveTree}
+  else{$depth=[int]((C 'DepthCombo').SelectedItem.Content);$minValue=0;if(-not [int]::TryParse((C 'MinSizeText').Text,[ref]$minValue) -or $minValue -lt 1){throw 'Minimum folder size must be a positive whole number.'};$fullTree=[bool](C 'ExhaustiveCheck').IsChecked}
+  $args="-NoProfile -ExecutionPolicy Bypass -File `"$enginePath`" -NoUI -Depth $depth -MinimumSizeMB $minValue -OutputDirectory `"$script:scanFolder`" -ProgressFile `"$script:progressFile`"";if($fullTree){$args+=' -FullDriveTree'};if($SelfTestTarget){$args+=" -TargetPaths `"$SelfTestTarget`" -SkipLargeFiles"}
   $script:scanProcess=Start-Process powershell.exe -ArgumentList $args -WindowStyle Hidden -RedirectStandardError $script:errorFile -RedirectStandardOutput $script:outputFile -PassThru
-  [void]$script:scanProcess.Handle
-  Show-Page 0 'Full storage analysis';(C 'AnalysisScroll').ScrollToTop()
+  [void]$script:scanProcess.Handle;$script:scanOrigin=$Origin
+  if($Origin -eq 'Today'){Show-Page 7 'Today'}else{Show-Page 0 'Full storage analysis';(C 'AnalysisScroll').ScrollToTop()}
   $scanProgress.IsIndeterminate=$false;$scanProgress.Value=0;$percentText.Text='0%';$scanStatus.Text='Starting the scan engine...';$heartbeatText.Text="Process $($script:scanProcess.Id) is running.";$footer.Text='Analysis running...';Set-ScanningState $true
-  Start-Activity 'Scan' 'Analyzing C: storage' 'Starting the scan engine...' $true;$timer.Start()
- }catch{Complete-Activity $_.Exception.Message 'Failed';[Windows.MessageBox]::Show($_.Exception.Message,'Unable to start scan');Set-ScanningState $false}
+  Start-Activity 'Scan' 'Analyzing C: storage' 'Starting the scan engine...' $true;Set-TodayScanStatus 'Running';$timer.Start()
+ }catch{Complete-Activity $_.Exception.Message 'Failed';Set-TodayScanStatus 'Failed' $_.Exception.Message;[Windows.MessageBox]::Show($_.Exception.Message,'Unable to start scan');Set-ScanningState $false}
 }
 $timer=New-Object Windows.Threading.DispatcherTimer;$timer.Interval=[TimeSpan]::FromMilliseconds(700)
 $timer.Add_Tick({
@@ -139,12 +142,12 @@ $timer.Add_Tick({
   if(Test-Path $script:progressFile){try{$p=Get-Content -Raw $script:progressFile|ConvertFrom-Json;$candidate=[Math]::Max(0,[Math]::Min(99,[int]$p.Percent));$script:maxProgress=[Math]::Max($script:maxProgress,$candidate);$scanProgress.Value=$script:maxProgress;$percentText.Text="$($script:maxProgress)%";$scanStatus.Text=$p.Message;$script:lastProgressUpdate=[datetime]$p.Updated;Update-Activity $p.Message $script:maxProgress $p.Updated}catch{}}
   if(-not $script:scanProcess.HasExited){$quiet=(Get-Date)-$script:lastProgressUpdate;$health=if($quiet.TotalSeconds -gt 90){'No recent progress update; a folder may be slow. You can cancel.'}else{'Scan process is running.'};$heartbeatText.Text="$health  Elapsed: $($elapsed.ToString('hh\:mm\:ss'))  Process: $($script:scanProcess.Id)";return}
   $timer.Stop();$script:scanProcess.WaitForExit();$exitCode=[int]$script:scanProcess.ExitCode;Set-ScanningState $false
-  if($exitCode -ne 0){$detail='';if(Test-Path $script:errorFile){$rawError=[string](Get-Content -Raw $script:errorFile -ErrorAction SilentlyContinue);if(-not [string]::IsNullOrWhiteSpace($rawError)){$detail=$rawError.Trim()}};$scanStatus.Text="The scan engine stopped with exit code $exitCode.";$heartbeatText.Text=if($detail){'Error: '+(($detail -split "`r?`n")[0])}else{'The scan did not complete. No cleanup was performed.'};$footer.Text='Analysis failed';Complete-Activity $scanStatus.Text 'Failed';if($detail -and -not $ProgressSelfTest){[Windows.MessageBox]::Show($detail,'Scan error details')};return}
-  Load-ScanResults;if($SelfTest -and $SelfTestTarget -and $script:allRows.Count -eq 0){throw 'The storage UI self-test requires a fixture of at least 1 MB and nonempty findings.'};$scanProgress.Value=100;$percentText.Text='100%';$scanStatus.Text="Analysis complete. $($script:allRows.Count) findings loaded.";$heartbeatText.Text="Completed in $($elapsed.ToString('hh\:mm\:ss')).";$footer.Text='Analysis complete - Results ready';Complete-Activity $scanStatus.Text;Show-Page 0 'Full storage analysis';if($SelfTest){$window.Tag='PASS';$window.Close()}
- }catch{$timer.Stop();Set-ScanningState $false;$message=$_.Exception.ToString();Write-UiError $message;$scanStatus.Text='The interface could not finish processing the scan result.';$heartbeatText.Text=$_.Exception.Message;$footer.Text='Interface error - details saved';Complete-Activity $_.Exception.Message 'Failed';if($SelfTest){$window.Tag='FAIL';$window.Close()}elseif(-not $ProgressSelfTest){[Windows.MessageBox]::Show($_.Exception.Message,'Interface error')}}
+  if($exitCode -ne 0){$detail='';if(Test-Path $script:errorFile){$rawError=[string](Get-Content -Raw $script:errorFile -ErrorAction SilentlyContinue);if(-not [string]::IsNullOrWhiteSpace($rawError)){$detail=$rawError.Trim()}};$scanStatus.Text="The scan engine stopped with exit code $exitCode.";$heartbeatText.Text=if($detail){'Error: '+(($detail -split "`r?`n")[0])}else{'The scan did not complete. No cleanup was performed.'};$footer.Text='Analysis failed';Complete-Activity $scanStatus.Text 'Failed';Set-TodayScanStatus 'Failed' "the scan engine stopped with exit code $exitCode";if($detail -and -not $ProgressSelfTest){[Windows.MessageBox]::Show($detail,'Scan error details')};return}
+  Load-ScanResults;if($SelfTest -and $SelfTestTarget -and $script:allRows.Count -eq 0){throw 'The storage UI self-test requires a fixture of at least 1 MB and nonempty findings.'};$scanProgress.Value=100;$percentText.Text='100%';$scanStatus.Text="Analysis complete. $($script:allRows.Count) findings loaded.";$heartbeatText.Text="Completed in $($elapsed.ToString('hh\:mm\:ss')).";$footer.Text='Analysis complete - Results ready';Complete-Activity $scanStatus.Text;Update-TodayScanResults;Set-TodayScanStatus 'Complete';if($script:scanOrigin -eq 'Today'){Show-Page 7 'Today';$window.UpdateLayout();(D 'TodayResultsPanel').BringIntoView()}else{Show-Page 0 'Full storage analysis'};if($SelfTest){$window.Tag='PASS';$window.Close()}
+ }catch{$timer.Stop();Set-ScanningState $false;$message=$_.Exception.ToString();Write-UiError $message;$scanStatus.Text='The interface could not finish processing the scan result.';$heartbeatText.Text=$_.Exception.Message;$footer.Text='Interface error - details saved';Complete-Activity $_.Exception.Message 'Failed';Set-TodayScanStatus 'Failed' 'the results could not be shown (details saved locally)';if($SelfTest){$window.Tag='FAIL';$window.Close()}elseif(-not $ProgressSelfTest){[Windows.MessageBox]::Show($_.Exception.Message,'Interface error')}}
 })
 (C 'StartScan').Add_Click({Start-Analysis});(C 'StartScanTop').Add_Click({Start-Analysis})
-(C 'CancelScan').Add_Click({if($script:scanProcess){if(-not $script:scanProcess.HasExited){Stop-Process -Id $script:scanProcess.Id -Force};$script:scanProcess=$null;$timer.Stop();$scanProgress.IsIndeterminate=$false;$scanStatus.Text='Scan cancelled safely. No files were changed.';$heartbeatText.Text='The background scan process was stopped.';$footer.Text='Scan cancelled';Set-ScanningState $false;Complete-Activity $scanStatus.Text 'Cancelled'}})
+(C 'CancelScan').Add_Click({if($script:scanProcess){if(-not $script:scanProcess.HasExited){Stop-Process -Id $script:scanProcess.Id -Force};$script:scanProcess=$null;$timer.Stop();$scanProgress.IsIndeterminate=$false;$scanStatus.Text='Scan cancelled safely. No files were changed.';$heartbeatText.Text='The background scan process was stopped.';$footer.Text='Scan cancelled';Set-ScanningState $false;Complete-Activity $scanStatus.Text 'Cancelled';Set-TodayScanStatus 'Cancelled'}})
 # Literal, case-insensitive search: wildcard characters such as [ or * in the query are matched as typed.
 function Test-FindingMatch($Row,[string]$Query){foreach($field in @($Row.Path,$Row.Category,$Row.Safety)){if(([string]$field).IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -ge 0){return $true}};return $false}
 (C 'SearchBox').Add_TextChanged({$q=(C 'SearchBox').Text.Trim();$findingsGrid.ItemsSource=if($q){@($script:allRows|Where-Object{Test-FindingMatch $_ $q})}else{$script:allRows}})
@@ -160,6 +163,7 @@ $window.Add_Closing({param($sender,$eventArgs);if(-not (Confirm-CloseWithUnsaved
 . (Join-Path $PSScriptRoot 'Companion-UI.ps1')
 . (Join-Path $PSScriptRoot 'SafeCleanup-UI.ps1')
 . (Join-Path $PSScriptRoot 'Settings-UI.ps1')
+. (Join-Path $PSScriptRoot 'TodayScan-UI.ps1')
 (C 'AboutVersion').Text='Version '+(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
 # Prune old application report folders and snapshots on startup (Companion/Maintenance folders accumulate between scans).
 if($script:DataPaths.RetentionError){Write-UiError ('Retention skipped: '+$script:DataPaths.RetentionError)}
@@ -171,6 +175,7 @@ if($CleanupSelfTest -or $CleanupRestartSelfTest){. (Join-Path $PSScriptRoot 'Tes
 if($SelfTest){$window.Add_ContentRendered({(C 'MinSizeText').Text='1';Start-Analysis})}
 if($ProgressSelfTest){. (Join-Path $PSScriptRoot 'Tests\Progress-UI.SelfTest.ps1')}
 if($SettingsSelfTest){. (Join-Path $PSScriptRoot 'Tests\Settings-UI.SelfTest.ps1')}
+if($TodayScanSelfTest){. (Join-Path $PSScriptRoot 'Tests\TodayScan-UI.SelfTest.ps1')}
 [void]$window.ShowDialog()
 if($CleanupSelfTest -or $CleanupRestartSelfTest){Complete-CleanupSelfTest}
 if($script:IsSelfTest -and $window.Tag -ne 'PASS'){exit 1}

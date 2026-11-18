@@ -1,0 +1,82 @@
+#requires -Version 5.1
+# Today results model (Modules\ScanResults.psm1). Expected values are written out by hand from each case's input rows;
+# none is computed with the code under test. The last section uses a disposable folder to confirm that a cleanup root
+# reached through a junction is not eligible (Modules\CleanupPolicy.psm1), so it can never reach the Today list.
+param([string]$TestDirectory=(Join-Path $env:TEMP ('cdsa-scanresults-'+[guid]::NewGuid().ToString('N'))))
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+Import-Module (Join-Path $root 'Modules\ScanResults.psm1') -Force
+$script:passed=0
+function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw "FAILED: $Message"};$script:passed++;Write-Host "ok - $Message"}
+function Row([string]$Path,$Bytes,[string]$Eligible='No',[string]$Source='Recursive largest folder'){[pscustomobject]@{Path=$Path;Bytes=$Bytes;CleanupEligible=$Eligible;Source=$Source;Category='Large folder';Safety=$(if($Eligible -eq 'Yes'){'Safe to clean'}else{'Review first'})}}
+$MB=1048576
+
+# 1. Ranking, overlap labels, drive root, readable names.
+$rows=@(
+    (Row 'C:\' (500*$MB) 'No' 'Exhaustive C: folder tree'),
+    (Row 'C:\Users' (300*$MB) 'No' 'C: top-level area'),
+    (Row 'C:\Users\Ann\AppData\Local' (200*$MB) 'No' 'Local AppData'),
+    (Row 'C:\Windows' (250*$MB) 'No' 'C: top-level area'),
+    (Row 'C:\$Recycle.Bin' (120*$MB) 'No' 'C: top-level area'),
+    (Row 'C:\Users\Ann\AppData\Local\Temp' (90*$MB) 'Yes' 'User temporary files'),
+    (Row 'C:\Program Files' (100*$MB) 'No' 'C: top-level area')
+)
+$s=Get-ScanResultsSummary -Rows $rows -TopCount 5
+$top=@($s.TopSpace)
+Assert ($top.Count -eq 5) 'Top list holds exactly TopCount rows'
+Assert ((@($top|ForEach-Object Path) -join '|') -eq 'C:\Users|C:\Windows|C:\Users\Ann\AppData\Local|C:\$Recycle.Bin|C:\Program Files') 'Largest first; the drive root itself is not an answer'
+Assert ((@($top|ForEach-Object Rank) -join ',') -eq '1,2,3,4,5') 'Ranks are 1..5'
+Assert ($top[2].InsideNote -eq 'Part of Users above - not extra space' -and -not $top[0].InsideNote -and -not $top[1].InsideNote) 'A row inside a listed row says so; others do not'
+Assert ($top[0].Name -eq 'Users' -and $top[2].Name -eq 'Local AppData' -and $top[3].Name -eq 'Recycle Bin') 'Readable names: folder name for generic sources, the scan label for named areas, Recycle Bin'
+Assert ($top[0].Size -eq '300.0 MB' -and (Format-ScanResultSize (3*1GB)) -eq '3.00 GB' -and (Format-ScanResultSize 2048) -eq '2 KB') 'Sizes use the report format (300.0 MB, 3.00 GB, 2 KB)'
+
+# 2. Cleanup estimate: nested eligible locations are counted once; look-alike siblings are not nested.
+$rows=@(
+    (Row 'C:\X\Temp' (10*$MB) 'Yes'),(Row 'C:\X\Temp\sub' (4*$MB) 'Yes'),(Row 'c:\x\temp\' (10*$MB) 'Yes'),
+    (Row 'C:\X\Temp2' (3*$MB) 'Yes'),(Row 'C:/X/Cache' (2*$MB) 'Yes'),(Row 'C:\X\NotEligible' (50*$MB) 'No')
+)
+$s=Get-ScanResultsSummary -Rows $rows -CleanupCount 2
+Assert ($s.CleanupEstimateBytes -eq 15*$MB) 'Estimate = Temp 10 + Temp2 3 + Cache 2 MB; the nested Temp\sub and the duplicate are not added'
+Assert ($s.CleanupLocationCount -eq 3 -and $s.NestedCleanupCount -eq 1) '3 outer locations, 1 nested location'
+Assert ((@($s.CleanupOptions|ForEach-Object Path) -join '|') -eq 'C:\X\Temp|C:\X\Temp2') 'Options are ranked and limited to CleanupCount; the nested one is not listed'
+Assert ($s.CleanupHiddenCount -eq 1) 'One more location exists beyond the shown options'
+Assert ($s.CleanupEstimateText -eq 'Up to 15.0 MB in 3 locations') "Estimate label: '$($s.CleanupEstimateText)'"
+Assert (@($s.CleanupOptions|Where-Object{$_.Path -like '*NotEligible*'}).Count -eq 0) 'A row the policy marked not eligible is never offered, whatever its size'
+Assert ((Test-ScanResultInside 'C:\X\Temp2' 'C:\X\Temp') -eq $false -and (Test-ScanResultInside 'C:\X\Temp\a' 'C:\X\Temp\') -and (Test-ScanResultInside 'C:\X\Temp\a' 'C:\') -and -not (Test-ScanResultInside 'C:\X' 'C:\X')) 'Containment is by whole folder names'
+
+# 3. Rows the policy marked eligible but without a readable size are not estimated or ranked.
+$rows=@((Row 'C:\A' 'n/a' 'Yes'),(Row 'C:\B' '' 'Yes'),(Row 'C:\C' (-5) 'Yes'),(Row 'C:\D' (1*$MB) 'Yes'),[pscustomobject]@{Path='C:\E';CleanupEligible='Yes'},$null,[pscustomobject]@{Bytes=5})
+$s=Get-ScanResultsSummary -Rows $rows
+Assert ($s.CleanupEstimateBytes -eq 1*$MB -and @($s.CleanupOptions).Count -eq 1 -and @($s.TopSpace).Count -eq 1) 'Unreadable, negative or missing sizes and malformed rows are ignored'
+
+# 4. Empty scan, partial coverage, ties keep the scan's order.
+$s=Get-ScanResultsSummary -Rows @() -AccessIssues 0
+Assert (@($s.TopSpace).Count -eq 0 -and @($s.CleanupOptions).Count -eq 0 -and $s.CleanupEstimateBytes -eq 0 -and $s.CleanupEstimateText -eq 'Nothing to clean safely' -and -not $s.Partial) 'An empty scan has empty lists and no estimate'
+$s=Get-ScanResultsSummary -Rows @((Row 'C:\A' (2*$MB)),(Row 'C:\B' (2*$MB)),(Row 'C:\C' (2*$MB))) -AccessIssues 3
+Assert ((@($s.TopSpace|ForEach-Object Path) -join '|') -eq 'C:\A|C:\B|C:\C') 'Equal sizes keep the order of the scan report'
+Assert ($s.Partial -and $s.CoverageText -like 'Partial coverage: 3 folders could not be read*') 'Access issues mark the results as partial'
+$s=Get-ScanResultsSummary -Rows @((Row 'C:\A' (2*$MB))) -AccessIssues 1
+Assert ($s.CoverageText -like 'Partial coverage: 1 folder could not*') 'Singular wording for one folder'
+
+# 5. Display paths keep the folder name visible; the full path is unchanged on the row.
+$long='C:\Users\SomeoneWithALongName\AppData\Local\Packages\Microsoft.Something.Very.Long_8wekyb3d8bbwe\LocalCache'
+$d=Get-ScanResultDisplayPath $long
+Assert ($d -eq ('C:\'+[char]0x2026+'\Microsoft.Something.Very.Long_8wekyb3d8bbwe\LocalCache')) "Long paths keep drive and last two folders ('$d')"
+Assert ((Get-ScanResultDisplayPath 'C:\Short\Path') -eq 'C:\Short\Path') 'Short paths are unchanged'
+$s=Get-ScanResultsSummary -Rows @((Row $long (9*$MB) 'Yes'))
+Assert ($s.TopSpace[0].Path -ceq $long -and $s.CleanupOptions[0].Path -ceq $long) 'Actions keep the exact original path'
+
+# 6. A cleanup root reached through a junction is not eligible (policy), so Today can never offer it.
+$oldLocal=$env:LOCALAPPDATA;$oldRoaming=$env:APPDATA
+try{
+    [void][IO.Directory]::CreateDirectory($TestDirectory)
+    $real=Join-Path $TestDirectory 'RealLocal';$elsewhere=Join-Path $TestDirectory 'Elsewhere';[void][IO.Directory]::CreateDirectory((Join-Path $real 'CrashDumps'));[void][IO.Directory]::CreateDirectory($elsewhere)
+    $null=& cmd.exe /c mklink /J "$(Join-Path $real 'Temp')" "$elsewhere" 2>&1
+    $env:LOCALAPPDATA=$real;$env:APPDATA=Join-Path $TestDirectory 'Roaming'
+    Import-Module (Join-Path $root 'Modules\CleanupPolicy.psm1') -Force
+    if([IO.Directory]::Exists((Join-Path $real 'Temp'))){Assert (-not (Test-ApprovedCleanupRoot (Join-Path $real 'Temp'))) 'An approved root that is a junction is not eligible'}else{Write-Host 'KNOWN DEVIATION: expected a junction fixture vs actual none (mklink failed); junction case not covered'}
+    Assert (Test-ApprovedCleanupRoot (Join-Path $real 'CrashDumps')) 'A real approved root in the fixture is eligible'
+    Assert (-not (Test-ApprovedCleanupRoot (Join-Path $real 'CrashDumps\sub'))) 'A folder inside an approved root is not itself an approved root'
+}finally{$env:LOCALAPPDATA=$oldLocal;$env:APPDATA=$oldRoaming;if(Test-Path -LiteralPath $TestDirectory){cmd.exe /c rmdir /s /q "$TestDirectory" 2>$null|Out-Null}}
+Write-Host "$script:passed scan results checks passed."
