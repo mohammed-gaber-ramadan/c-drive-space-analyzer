@@ -28,8 +28,10 @@ Assert ($top.Count -eq 5) 'Top list holds exactly TopCount rows'
 Assert ((@($top|ForEach-Object Path) -join '|') -eq 'C:\Users|C:\Windows|C:\Users\Ann\AppData\Local|C:\$Recycle.Bin|C:\Program Files') 'Largest first; the drive root itself is not an answer'
 Assert ((@($top|ForEach-Object Rank) -join ',') -eq '1,2,3,4,5') 'Ranks are 1..5'
 Assert ($top[2].InsideNote -eq 'Part of Users above - not extra space' -and -not $top[0].InsideNote -and -not $top[1].InsideNote) 'A row inside a listed row says so; others do not'
+Assert ((Get-ScanResultName (Row 'C:\Users\Ann\AppData\Roaming\Code\Cache' 1)) -eq 'Code / Cache' -and (Get-ScanResultName (Row 'C:\Data' 1)) -eq 'Data') 'Generic folder names are shown with their parent (not for top-level folders)'
 Assert ($top[0].Name -eq 'Users' -and $top[2].Name -eq 'Local AppData' -and $top[3].Name -eq 'Recycle Bin') 'Readable names: folder name for generic sources, the scan label for named areas, Recycle Bin'
-Assert ($top[0].Size -eq '300.0 MB' -and (Format-ScanResultSize (3*1GB)) -eq '3.00 GB' -and (Format-ScanResultSize 2048) -eq '2 KB') 'Sizes use the report format (300.0 MB, 3.00 GB, 2 KB)'
+# Expected strings use the machine's number format, like the reports (a comma decimal separator on de-DE).
+Assert ($top[0].Size -eq ('{0:N1} MB' -f 300) -and (Format-ScanResultSize (3*1GB)) -eq ('{0:N2} GB' -f 3) -and (Format-ScanResultSize 2048) -eq ('{0:N0} KB' -f 2)) 'Sizes use the report format (300.0 MB, 3.00 GB, 2 KB)'
 
 # 2. Cleanup estimate: nested eligible locations are counted once; look-alike siblings are not nested.
 $rows=@(
@@ -41,7 +43,7 @@ Assert ($s.CleanupEstimateBytes -eq 15*$MB) 'Estimate = Temp 10 + Temp2 3 + Cach
 Assert ($s.CleanupLocationCount -eq 3 -and $s.NestedCleanupCount -eq 1) '3 outer locations, 1 nested location'
 Assert ((@($s.CleanupOptions|ForEach-Object Path) -join '|') -eq 'C:\X\Temp|C:\X\Temp2') 'Options are ranked and limited to CleanupCount; the nested one is not listed'
 Assert ($s.CleanupHiddenCount -eq 1) 'One more location exists beyond the shown options'
-Assert ($s.CleanupEstimateText -eq 'Up to 15.0 MB in 3 locations') "Estimate label: '$($s.CleanupEstimateText)'"
+Assert ($s.CleanupEstimateText -eq ('Up to {0:N1} MB in 3 locations' -f 15)) "Estimate label: '$($s.CleanupEstimateText)'"
 Assert (@($s.CleanupOptions|Where-Object{$_.Path -like '*NotEligible*'}).Count -eq 0) 'A row the policy marked not eligible is never offered, whatever its size'
 Assert ((Test-ScanResultInside 'C:\X\Temp2' 'C:\X\Temp') -eq $false -and (Test-ScanResultInside 'C:\X\Temp\a' 'C:\X\Temp\') -and (Test-ScanResultInside 'C:\X\Temp\a' 'C:\') -and -not (Test-ScanResultInside 'C:\X' 'C:\X')) 'Containment is by whole folder names'
 
@@ -52,10 +54,16 @@ Assert ($s.CleanupEstimateBytes -eq 1*$MB -and @($s.CleanupOptions).Count -eq 1 
 
 # 4. Empty scan, partial coverage, ties keep the scan's order.
 $s=Get-ScanResultsSummary -Rows @() -AccessIssues 0
-Assert (@($s.TopSpace).Count -eq 0 -and @($s.CleanupOptions).Count -eq 0 -and $s.CleanupEstimateBytes -eq 0 -and $s.CleanupEstimateText -eq 'Nothing to clean safely' -and -not $s.Partial) 'An empty scan has empty lists and no estimate'
+Assert (@($s.TopSpace).Count -eq 0 -and @($s.CleanupOptions).Count -eq 0 -and $s.CleanupEstimateBytes -eq 0 -and $s.CleanupEstimateText -eq 'Nothing to clean safely' -and -not $s.Partial -and $s.CoverageText -eq 'No unreadable folders were recorded in the scanned areas.') 'An empty scan has empty lists, no estimate and no coverage overclaim'
 $s=Get-ScanResultsSummary -Rows @((Row 'C:\A' (2*$MB)),(Row 'C:\B' (2*$MB)),(Row 'C:\C' (2*$MB))) -AccessIssues 3
 Assert ((@($s.TopSpace|ForEach-Object Path) -join '|') -eq 'C:\A|C:\B|C:\C') 'Equal sizes keep the order of the scan report'
 Assert ($s.Partial -and $s.CoverageText -like 'Partial coverage: 3 folders could not be read*') 'Access issues mark the results as partial'
+# Review finding: an equal-size child listed before its parent (PS 5.1 Sort-Object is not stable) must not hide the overlap.
+$s=Get-ScanResultsSummary -Rows @((Row 'C:\$Recycle.Bin\S-1-5-21-1' 5000000),(Row 'C:\$Recycle.Bin' 5000000 'No' 'C: top-level area'),(Row 'C:\Big' 4000000))
+Assert ((@($s.TopSpace|ForEach-Object Path) -join '|') -eq 'C:\$Recycle.Bin|C:\$Recycle.Bin\S-1-5-21-1|C:\Big') 'With equal sizes the parent is ranked before its child'
+Assert (-not $s.TopSpace[0].InsideNote -and $s.TopSpace[1].InsideNote -eq 'Part of Recycle Bin above - not extra space') 'The equal-size child is labelled as part of its parent'
+$s=Get-ScanResultsSummary -Rows @((Row 'C:\X\Temp\sub' (4*$MB) 'Yes'),(Row 'C:\X\Temp' (4*$MB) 'Yes'))
+Assert ($s.CleanupEstimateBytes -eq 4*$MB -and @($s.CleanupOptions).Count -eq 1 -and $s.CleanupOptions[0].Path -eq 'C:\X\Temp') 'An equal-size nested eligible child listed first is still counted once, under its parent'
 $s=Get-ScanResultsSummary -Rows @((Row 'C:\A' (2*$MB))) -AccessIssues 1
 Assert ($s.CoverageText -like 'Partial coverage: 1 folder could not*') 'Singular wording for one folder'
 

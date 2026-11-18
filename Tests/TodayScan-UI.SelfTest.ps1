@@ -92,6 +92,7 @@ function Test-ScanFinished{return (-not $script:activity.Active -and $script:act
 function Complete-TodaySelfTest([string]$Outcome,[string]$Detail=''){
     $todayTestTimer.Stop()
     if($script:tst.DenyRule){try{$acl=Get-Acl -LiteralPath $script:tst.Denied;[void]$acl.RemoveAccessRule($script:tst.DenyRule);Set-Acl -LiteralPath $script:tst.Denied -AclObject $acl;$script:tst.DenyRule=$null}catch{$script:tst.Notes.Add('Could not restore the fixture ACL: '+$_.Exception.Message)}}
+    foreach($name in @($script:tst.OriginalEnv.Keys)){Set-Item -Path "Env:$name" -Value $script:tst.OriginalEnv[$name]}
     $text="$Outcome`r`nChecks: $($script:tst.Checks)`r`n$Detail`r`nOpened locations:`r`n"+(($script:tst.Opened|ForEach-Object{"  $($_.Path) (file: $($_.IsFile))"}) -join "`r`n")+"`r`nNotes:`r`n"+($script:tst.Notes -join "`r`n")+"`r`n`r`n"+($script:tst.Log -join "`r`n")
     [IO.File]::WriteAllText((Join-Path $script:tst.Base 'SelfTest-Result.txt'),$text)
     Write-Host "$Outcome - $($script:tst.Checks) checks. Evidence: $($script:tst.Base)"
@@ -104,6 +105,7 @@ $link=Join-Path $script:tst.Main 'Data\LinkToVideos';$null=& cmd.exe /c mklink /
 if(-not [IO.Directory]::Exists($link)){$script:tst.Notes.Add('KNOWN DEVIATION: the junction fixture could not be created, so link handling is not covered in this run.')}
 # USERPROFILE too: the engine adds a known area (such as the profile's AppData\Local) when it contains the scan target,
 # so a fixture under %TEMP% would otherwise bring the real AppData into a (read-only) test scan.
+$script:tst|Add-Member -NotePropertyName OriginalEnv -NotePropertyValue @{LOCALAPPDATA=$env:LOCALAPPDATA;APPDATA=$env:APPDATA;USERPROFILE=$env:USERPROFILE}
 $env:LOCALAPPDATA=Join-Path $script:tst.Main 'Local';$env:APPDATA=Join-Path $script:tst.Main 'Roaming';$env:USERPROFILE=Join-Path $script:tst.Base 'Profile'
 $script:tst.Manifest=Get-TodayManifest $script:tst.Main
 $script:todayOpenLocation={param([string]$Path,[bool]$IsFile) $script:tst.Opened.Add([pscustomobject]@{Path=$Path;IsFile=$IsFile})}
@@ -124,7 +126,7 @@ $todayTestTimer.Add_Tick({
             Assert-Today ((D 'TodayScanStatus').Text -like 'Scan finished at *Nothing was deleted or changed.') 'Today says the scan finished and nothing changed'
             $s=Read-ScanSummaryFile
             Assert-Today ([int]$s.Depth -eq 3 -and [int]$s.MinimumSizeMB -eq 1 -and -not $s.FullDriveTree) "The one-click scan used the saved settings (3 levels, 1 MB), not the unsaved Full analysis fields (actual $($s.Depth), $($s.MinimumSizeMB) MB)"
-            Assert-Today ([int64]$s.AccessIssues -eq 0 -and (D 'TodayScanCoverage').Text -like 'Every folder*readable*') 'Full coverage is reported for a fully readable fixture'
+            Assert-Today ([int64]$s.AccessIssues -eq 0 -and (D 'TodayScanCoverage').Text -like 'No unreadable folders were recorded*') 'No access issue is reported for a fully readable fixture'
             Assert-TopList (Get-ExpectedTop 'Main' 3 $MB) 'What uses the most space'
             $top=@($script:todayScan.Summary.TopSpace)
             Assert-Today (-not $top[0].InsideNote -and $top[1].InsideNote -like 'Part of*') 'A folder inside a larger listed folder is labelled, so sizes are not read as additive'
@@ -134,7 +136,7 @@ $todayTestTimer.Add_Tick({
             Assert-Today ($options.Count -eq $expected.Count) "Safe cleanup options list exactly the $($expected.Count) approved fixture roots (actual $($options.Count))"
             [int64]$sum=0;for($i=0;$i -lt $expected.Count;$i++){$sum+=$expected[$i].Bytes;Assert-Today ($options[$i].Path -ieq $expected[$i].Path -and $options[$i].Bytes -eq $expected[$i].Bytes) "Cleanup option $($i+1) is $($expected[$i].Path) at $($expected[$i].Bytes) bytes (actual $($options[$i].Path) at $($options[$i].Bytes))"}
             Assert-Today ($script:todayScan.Summary.CleanupEstimateBytes -eq $sum -and $sum -eq [int64](12.75*$MB)) "The cleanup estimate is the specification total ($sum bytes)"
-            Assert-Today ((D 'TodayCleanupEstimate').Text -eq 'Up to 12.8 MB in 4 locations') "The estimate is labelled as an upper estimate ('$((D 'TodayCleanupEstimate').Text)')"
+            Assert-Today ((D 'TodayCleanupEstimate').Text -eq ('Up to {0:N1} MB in 4 locations' -f 12.75)) "The estimate is labelled as an upper estimate ('$((D 'TodayCleanupEstimate').Text)')"
             Assert-Today ((D 'TodayCleanupNote').Text -like 'Estimate:*Nothing is deleted until you review and confirm.*') 'The estimate explains what it is and that nothing is deleted yet'
             Assert-Today (@($options|Where-Object{$_.Path -like '*SomeApp*' -or $_.Path -like '*\Temp\sub'}).Count -eq 0) 'A folder merely named Cache, and a folder inside an approved root, are not offered'
             Save-TodayShot 'Today-Results'
@@ -169,6 +171,9 @@ $todayTestTimer.Add_Tick({
             Assert-Today ($message.Contains($first) -and @(@($script:todayScan.Summary.CleanupOptions)|Select-Object -Skip 1|Where-Object{$message.Contains($_.Path)}).Count -eq 0) 'The confirmation lists only the location chosen on Today'
             Assert-Today ($script:activity.State -eq 'Cancelled' -and (C 'ActivityMessage').Text -like '*not confirmed. Nothing was deleted.*') 'Declining the confirmation deletes nothing'
             Assert-FixtureUnchanged 'after declining the cleanup confirmation'
+            Assert-Today ((D 'TodayCleanupEstimate').Text -like 'Up to*') 'A declined review does not mark Today out of date'
+            Update-SafeCleanupRows ([pscustomobject]@{Locations=@()})  # the hook a finished Safe Cleanup run calls
+            Assert-Today ((D 'TodayCleanupEstimate').Text -like 'Measured before the cleanup at *' -and (D 'TodayCleanupNote').Text -like '*out of date*Scan again*') 'After a cleanup run, Today marks its cleanup sizes as out of date'
             # Engine failure: the earlier results stay, clearly labelled.
             $failure=Join-Path $script:tst.Base 'Failing-Engine.ps1';[IO.File]::WriteAllText($failure,'exit 3');$script:enginePath=$failure
             Start-TodayTestScan $script:tst.Main 'Failed'
@@ -179,16 +184,21 @@ $todayTestTimer.Add_Tick({
             Assert-Today ($script:activity.State -eq 'Failed' -and (D 'TodayScanStatus').Text -like 'The scan did not finish*Nothing was changed.*earlier scan at*') 'A failed scan says so and labels the results as from the earlier scan'
             Assert-Today ((D 'TodayResultsPanel').Visibility -eq 'Visible' -and @($script:todayScan.Summary.CleanupOptions).Count -eq 4) 'Earlier results stay available after a failed scan'
             Save-TodayShot 'Today-Failed'
-            Start-TodayTestScan (Join-Path $script:tst.Main 'Data') 'NoCleanup'
+            # This scan starts from Full storage analysis (its own options); Today must still show its results.
+            $script:SelfTestTarget=Join-Path $script:tst.Main 'Data';(C 'MinSizeText').Text='1';(C 'DepthCombo').SelectedIndex=2
+            Show-Page 0 'Full storage analysis';Invoke-TodayTestButton (C 'StartScan')
+            Assert-Today ($mainTabs.SelectedIndex -eq 0) 'A scan started from Full storage analysis stays on that page'
+            $script:tst.Phase='NoCleanup';$script:tst.PhaseStarted=[datetime]::UtcNow
         }
         'NoCleanup'{
             if(-not (Test-ScanFinished)){return}
-            Assert-Today ($script:activity.State -eq 'Complete') 'The scan without cleanup candidates completed'
+            Assert-Today ($script:activity.State -eq 'Complete' -and $mainTabs.SelectedIndex -eq 0) 'The scan without cleanup candidates completed on Full storage analysis'
+            Assert-Today ((D 'TodayScanStatus').Text -like 'Scan finished at*') 'Today was updated by the scan started from Full storage analysis'
             Assert-TopList (Get-ExpectedTop 'Main\Data' 3 $MB) 'No-cleanup scan: What uses the most space'
             Assert-Today (@($script:todayScan.Summary.CleanupOptions).Count -eq 0 -and $script:todayScan.Summary.CleanupEstimateBytes -eq 0) 'No cleanup option and no estimate when nothing is eligible'
             Assert-Today ((D 'TodayCleanupEstimate').Text -eq 'Nothing to clean safely' -and (D 'TodayCleanupEmpty').Visibility -eq 'Visible' -and (D 'TodayCleanupEmpty').Text -like '*minimum folder size (1 MB)*') 'The empty state explains why there is nothing to clean'
             Assert-Today (@($script:safeRows).Count -eq 0 -and -not (C 'CleanSelected').IsEnabled) 'Safe Cleanup has nothing selectable'
-            Save-TodayShot 'Today-NoCleanup'
+            Show-Page 7 'Today';Save-TodayShot 'Today-NoCleanup'
             Assert-FixtureUnchanged 'after the no-cleanup scan'
             # Partial coverage: one folder is unreadable for the current user (deny list/read on a test-owned folder).
             $script:tst.Denied=Join-Path $script:tst.Partial 'Locked'

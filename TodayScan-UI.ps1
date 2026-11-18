@@ -38,6 +38,13 @@ function Read-TodayScanSummaryFile([string]$Folder){
     try{$s=[IO.File]::ReadAllText($path)|ConvertFrom-Json;if($s.PSObject.Properties['SchemaVersion'] -and [int]$s.SchemaVersion -eq 1){return $s}}catch{}
     return $null
 }
+function Get-TodaySummaryValue($File,[string]$Name,$Default){if($File -and $File.PSObject.Properties[$Name]){return $File.$Name};return $Default}
+function Set-TodayCleanupStale {
+    # Called after a Safe Cleanup run (Update-SafeCleanupRows): the cleanup sizes on Today were measured before it.
+    if(-not $script:todayScan.Summary -or -not @($script:todayScan.Summary.CleanupOptions).Count){return}
+    (D 'TodayCleanupEstimate').Text="Measured before the cleanup at $((Get-Date).ToString('HH:mm'))";(D 'TodayCleanupEstimate').Foreground='#8A5A00'
+    (D 'TodayCleanupNote').Text='A Safe Cleanup run finished after this scan, so these sizes are out of date. Scan again for current sizes; Review cleanup still re-measures before anything is deleted.'
+}
 function Update-TodayScanResults {
     # Rebuilds both lists from the findings that Load-ScanResults just loaded ($script:allRows, CleanupEligible set by
     # the existing eligibility rule). Nothing here reads or measures the file system except the scan's summary file.
@@ -52,16 +59,17 @@ function Update-TodayScanResults {
     (D 'TodayCleanupEstimate').Text=$summary.CleanupEstimateText
     (D 'TodayCleanupEstimate').Foreground=$(if($options.Count){'#18864B'}else{'#33445C'})
     $more=if($summary.CleanupHiddenCount){" $($summary.CleanupHiddenCount) more on the Safe Cleanup page."}else{''}
-    (D 'TodayCleanupNote').Text=$(if($options.Count){"Estimate: sizes measured during this scan, for recognized caches, temporary files and crash dumps only. A location inside another is counted once. In-use files are skipped, so the space actually freed is shown after cleanup. Nothing is deleted until you review and confirm.$more"}else{''})
+    (D 'TodayCleanupNote').Text=$(if($options.Count){"Estimate: sizes measured during this scan, only for locations the Safe Cleanup policy recognizes (temporary files, caches, crash dumps and some app logs). A location inside another is counted once. In-use files are skipped, so the space actually freed is shown after cleanup. Nothing is deleted until you review and confirm.$more"}else{''})
     (D 'TodayCleanupNote').Visibility=$(if($options.Count){'Visible'}else{'Collapsed'})
-    $minimum=if($file -and $file.PSObject.Properties['MinimumSizeMB']){[int]$file.MinimumSizeMB}else{(Get-TodayScanOptions).MinimumSizeMB}
-    (D 'TodayCleanupEmpty').Text="No recognized safe cleanup location reached your minimum folder size ($minimum MB) in this scan, so there is nothing to clean safely right now. The items under 'What uses the most space' need your own decision: open the folder or view the finding first."
+    $minimum=[int](Get-TodaySummaryValue $file 'MinimumSizeMB' (Get-TodayScanOptions).MinimumSizeMB)
+    (D 'TodayCleanupEmpty').Text="No location the Safe Cleanup policy recognizes was found at or above your minimum folder size ($minimum MB) in this scan, so there is nothing to clean safely right now. The items under 'What uses the most space' need your own decision: open the folder or view the finding first."
     (D 'TodayCleanupEmpty').Visibility=$(if($options.Count){'Collapsed'}else{'Visible'})
     $coverage=if($file){$summary.CoverageText}else{'Coverage unknown: this scan did not record which folders were readable.'}
-    if($file -and $file.PSObject.Properties['Scoped'] -and $file.Scoped){$coverage+=' This scan covered a test folder only, not all of C:.'}
+    if(Get-TodaySummaryValue $file 'Scoped' $false){$coverage+=' This scan covered a test folder only, not all of C:.'}
     (D 'TodayScanCoverage').Text=$coverage
     (D 'TodayScanCoverage').Foreground=$(if($summary.Partial -or -not $file){'#8A5A00'}else{'#33445C'})
-    $how=if($file){"folders of at least $($file.MinimumSizeMB) MB, $($file.Depth) level$(if([int]$file.Depth -ne 1){'s'}) deep$(if($file.FullDriveTree){', full C: folder tree'})"}else{'options not recorded'}
+    $depth=Get-TodaySummaryValue $file 'Depth' $null
+    $how=if($file -and $null -ne $depth){"folders of at least $minimum MB, $depth level$(if([int]$depth -ne 1){'s'}) deep$(if(Get-TodaySummaryValue $file 'FullDriveTree' $false){', full C: folder tree'})"}else{'options not recorded'}
     (D 'TodayScanWhen').Text="Measured $($script:todayScan.Completed.ToString('yyyy-MM-dd HH:mm')) ($how). $($summary.FindingCount) findings in total. Sizes do not change until you scan again."
     (D 'TodayResultsPanel').Visibility='Visible'
 }
@@ -93,9 +101,10 @@ function Invoke-TodayResultAction([string]$Action,$Item){
             if(-not $row){& $script:todayNotify "This location is not in the current Safe Cleanup list:`n$path`n`nRun a new scan to refresh the results." 'Review cleanup';return}
             Hide-SafeCleanupResults
             foreach($r in @($script:safeRows)){$r.Selected=$false};$row.Selected=$true
+            [void]$cleanupGrid.CommitEdit([Windows.Controls.DataGridEditingUnit]::Cell,$true);[void]$cleanupGrid.CommitEdit([Windows.Controls.DataGridEditingUnit]::Row,$true)
             $cleanupGrid.Items.Refresh();Show-Page 2 'Safe Cleanup'
             $cleanupGrid.SelectedItem=$row;$cleanupGrid.UpdateLayout();$cleanupGrid.ScrollIntoView($row)
-            (C 'CleanupSummary').Text="Selected from Today: $($Item.Name) ($($Item.Size) when scanned). Nothing has been deleted. Choose 'Review and clean selected' to see exactly what would be removed before you confirm, or change the selection."
+            (C 'CleanupSummary').Text="Selected from Today: $($Item.Name) ($($Item.Size) when scanned). Nothing has been deleted. 'Review and clean selected' shows exactly what would be removed before you confirm."
         }
     }
 }

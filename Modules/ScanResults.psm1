@@ -38,6 +38,11 @@ function Get-ScanResultName($Row){
     if(-not $leaf){$leaf=$path}
     if($leaf -ieq '$Recycle.Bin'){return 'Recycle Bin'}
     if($source -and $source -notin $generic){return $source}
+    # A generic folder name ("Cache", "Logs") says little on its own, so it is shown with its parent: "Code / Cache".
+    if($leaf -in @('Cache','Caches','Code Cache','GPUCache','Logs','Temp','Data','User Data') -and $path.TrimEnd('\').Split('\').Count -ge 3){
+        $parent=try{[IO.Path]::GetFileName([IO.Path]::GetDirectoryName($path.TrimEnd('\')))}catch{''}
+        if($parent){return "$parent / $leaf"}
+    }
     return $leaf
 }
 
@@ -78,7 +83,9 @@ function Get-ScanResultsSummary {
         $eligible=[bool]($row.PSObject.Properties['CleanupEligible'] -and [string]$row.CleanupEligible -eq 'Yes')
         $valid.Add([pscustomobject]@{Row=$row;Key=$key;Bytes=$bytes;Eligible=$eligible;Order=$index});$index++
     }
-    $ranked=@($valid|Sort-Object @{e={$_.Bytes};Descending=$true},@{e={$_.Order};Descending=$false})
+    # Equal sizes: the shorter path first, so a parent always precedes an equal-size child (the scan's own order is
+    # not reliable for ties: Sort-Object is not stable in Windows PowerShell 5.1), then the scan's order.
+    $ranked=@($valid|Sort-Object @{e={$_.Bytes};Descending=$true},@{e={$_.Key.Length};Descending=$false},@{e={$_.Order};Descending=$false})
 
     # What uses the most space: drive roots are not an answer ("C:\" contains everything), unmeasured rows are skipped.
     $top=[Collections.Generic.List[object]]::new()
@@ -103,7 +110,7 @@ function Get-ScanResultsSummary {
         $options.Add([pscustomobject]@{Rank=$options.Count+1;Name=(Get-ScanResultName $entry.Row);Size=(Format-ScanResultSize $entry.Bytes);Bytes=$entry.Bytes;Path=[string]$entry.Row.Path;DisplayPath=(Get-ScanResultDisplayPath ([string]$entry.Row.Path));Detail=[string]$(if($entry.Row.PSObject.Properties['Category']){$entry.Row.Category}else{''});InsideNote='';Eligible=$true;Row=$entry.Row})
     }
     $estimateText=if($outer.Count){"Up to $(Format-ScanResultSize $estimate) in $($outer.Count) location$(if($outer.Count -ne 1){'s'})"}else{'Nothing to clean safely'}
-    $coverage=if($AccessIssues -gt 0){"Partial coverage: $AccessIssues folder$(if($AccessIssues -ne 1){'s'}) could not be read (access denied or in use), so real sizes may be larger than shown."}else{'Every folder in the scanned areas was readable.'}
+    $coverage=if($AccessIssues -gt 0){"Partial coverage: $AccessIssues folder$(if($AccessIssues -ne 1){'s'}) could not be read (access denied or in use), so real sizes may be larger than shown."}else{'No unreadable folders were recorded in the scanned areas.'}
     return [pscustomobject]@{
         TopSpace=$top.ToArray();CleanupOptions=$options.ToArray()
         CleanupEstimateBytes=$estimate;CleanupEstimateText=$estimateText;CleanupLocationCount=$outer.Count;CleanupHiddenCount=[math]::Max(0,$outer.Count-$options.Count);NestedCleanupCount=$nested
