@@ -97,9 +97,9 @@ function Save-TodayStateLook([string]$Name){
 }
 function Assert-TodayStatesDistinct{
     # Complete + full coverage, complete + limited coverage, and failed / cancelled must each look different.
-    foreach($n in 'CompleteFull','CompleteLimited','Failed','Cancelled'){Assert-Today ($script:tst.States.ContainsKey($n)) "The $n state was captured"}
-    $looks=@('CompleteFull','CompleteLimited','Failed','Cancelled'|ForEach-Object{$script:tst.States[$_]})
-    Assert-Today (@($looks|Select-Object -Unique).Count -eq 4) 'Complete-full, complete-limited, failed and cancelled each render differently'
+    foreach($n in 'CompleteFull','CompleteLimited','Failed','Cancelled','CancelledEarlier'){Assert-Today ($script:tst.States.ContainsKey($n)) "The $n state was captured"}
+    $looks=@('CompleteFull','CompleteLimited','Failed','Cancelled','CancelledEarlier'|ForEach-Object{$script:tst.States[$_]})
+    Assert-Today (@($looks|Select-Object -Unique).Count -eq 5) 'Complete-full, complete-limited, failed, cancelled and cancelled-with-earlier-results each render differently'
     Assert-Today ($script:tst.States['Failed'] -like '*#FFB42318*' -and $script:tst.States['CompleteLimited'] -like '*#FF18864B*' -and $script:tst.States['CompleteLimited'] -notlike '*#FFB42318*') 'Limited coverage is styled as complete, never as failed'
 }
 function Test-ScanFinished{return (-not $script:activity.Active -and $script:activity.Kind -eq 'Scan' -and -not (Test-AnyOperationActive))}
@@ -190,6 +190,13 @@ $todayTestTimer.Add_Tick({
             Assert-Today ((D 'TodayCleanupEstimate').Text -like 'Up to*') 'A declined review does not mark Today out of date'
             Update-SafeCleanupRows ([pscustomobject]@{Locations=@()})  # the hook a finished Safe Cleanup run calls
             Assert-Today ((D 'TodayCleanupEstimate').Text -like 'Measured before the cleanup at *' -and (D 'TodayCleanupNote').Text -like '*out of date*Scan again*') 'After a cleanup run, Today marks its cleanup sizes as out of date'
+            # Cancel while earlier results are shown: the running and cancelled states both relabel the earlier coverage.
+            Start-TodayTestScan $script:tst.Main 'Confirm'
+            Assert-Today ((D 'TodayScanCoverage').Text -like 'Showing the earlier scan from *. No unreadable folders were recorded*') 'While a new scan runs, the earlier coverage line names the earlier scan'
+            Invoke-TodayTestButton (C 'CancelActivity')
+            Assert-Today ($script:activity.State -eq 'Cancelled' -and (D 'TodayScanStatus').Foreground.ToString() -eq '#FF526277' -and (D 'TodayScanStatus').Text -like 'Scan cancelled at *earlier scan at*') 'Cancelling with earlier results: grey status that points to the earlier scan'
+            Assert-Today ((D 'TodayScanCoverage').Text -like 'Showing the earlier scan from *' -and (D 'TodayScanCoverage').Text -notlike '*Scan complete*' -and (D 'TodayResultsPanel').Visibility -eq 'Visible') 'Cancelling with earlier results keeps them, labelled as earlier, never "Scan complete"'
+            Save-TodayStateLook 'CancelledEarlier'
             # Engine failure: the earlier results stay, clearly labelled.
             $failure=Join-Path $script:tst.Base 'Failing-Engine.ps1';[IO.File]::WriteAllText($failure,'exit 3');$script:enginePath=$failure
             Start-TodayTestScan $script:tst.Main 'Failed'

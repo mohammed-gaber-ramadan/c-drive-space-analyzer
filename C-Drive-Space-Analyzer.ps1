@@ -366,7 +366,7 @@ function Write-Reports {
     $txt += "`r`n`r`nLIKELY RECOVERABLE SPACE: $(Format-Size $recoverable) (Safe to clean findings only)`r`n`r`nRECOMMENDED NEXT ACTIONS`r`n" + (($Rows | Where-Object Safety -eq 'Safe to clean' | Select-Object -First 12 | ForEach-Object { "- $($_.Path): $($_.Recommendation)" }) -join "`r`n")
     if($script:Anomalies.Count){$txt+="`r`n`r`nANOMALIES`r`n"+(($script:Anomalies|ForEach-Object{"[$($_.Severity)] $($_.Reason) | $($_.Path) | Current: $(Format-Size $_.Current)"})-join"`r`n")}
     $txt | Set-Content -LiteralPath (Join-Path $Folder 'C-Drive-Space-Report.txt') -Encoding UTF8
-    # Bytes is appended (1.7) so the dashboard can rank and total exactly; earlier columns keep their order.
+    # Bytes is appended (1.6.1) so the dashboard can rank and total exactly; earlier columns keep their order.
     $Rows | Select-Object Size,PercentOfC,Safety,Source,Category,Path,Recommendation,Reason,Bytes | Export-Csv -NoTypeInformation -Encoding UTF8 -LiteralPath (Join-Path $Folder 'C-Drive-Space-Report.csv')
     # Scan-Summary.json (SchemaVersion 1): coverage and the options this scan used, read by the Today results card.
     $scanSummary=[pscustomobject]@{SchemaVersion=1;Completed=(Get-Date).ToString('o');Findings=@($Rows).Count;AccessIssues=[int64]$script:AccessIssues;Scoped=[bool]$TargetPaths;Depth=$Depth;MinimumSizeMB=$MinimumSizeMB;FullDriveTree=[bool]$FullDriveTree;CapacityBytes=[int64]$script:Drive.Size;FreeBytes=[int64]$script:Drive.FreeSpace}

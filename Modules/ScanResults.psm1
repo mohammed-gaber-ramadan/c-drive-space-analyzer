@@ -1,5 +1,5 @@
 #requires -Version 5.1
-# Today results model (1.7): turns one completed scan's findings into two short ranked lists.
+# Today results model (1.6.1): turns one completed scan's findings into two short ranked lists.
 # Pure and read-only: it never touches the file system, never decides cleanup eligibility (the rows carry the verdict
 # from Test-KnownSafeCleanupPath, Modules\CleanupPolicy.psm1) and never deletes anything. Safe Cleanup re-validates
 # every location at action time through its own review and confirmation.

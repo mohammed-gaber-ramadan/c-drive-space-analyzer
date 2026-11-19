@@ -1,4 +1,4 @@
-# Today scan and results (1.7, loaded by the WPF host after Companion-UI.ps1 and SafeCleanup-UI.ps1).
+# Today scan and results (1.6.1, loaded by the WPF host after Companion-UI.ps1 and SafeCleanup-UI.ps1).
 # "Scan C: drive" starts the existing read-only scan (Start-Analysis) with the saved scan settings and stays on Today.
 # The results card is built from the loaded findings by Modules\ScanResults.psm1. Its actions only navigate:
 #  Open folder    - opens exactly the shown path in File Explorer
@@ -6,7 +6,7 @@
 #  Review cleanup - pre-selects that one location on the Safe Cleanup page; nothing is measured or deleted until the
 #                   user starts the existing review, reads the confirmation and confirms (action-time checks unchanged)
 Import-Module (Join-Path $PSScriptRoot 'Modules\ScanResults.psm1') -Force
-$script:todayScan=[pscustomobject]@{Summary=$null;Completed=$null;Options=$null;State='Idle'}
+$script:todayScan=[pscustomobject]@{Summary=$null;Completed=$null;Options=$null;State='Idle';CoverageShown=''}
 # Test seams (replaced only by Tests\TodayScan-UI.SelfTest.ps1).
 $script:todayOpenLocation={param([string]$Path,[bool]$IsFile) if($IsFile){Start-Process explorer.exe -ArgumentList ('/select,"'+$Path+'"')}else{Start-Process explorer.exe -ArgumentList ('"'+$Path+'"')}}
 $script:todayNotify={param($Message,$Title) [void][Windows.MessageBox]::Show($Message,$Title)}
@@ -33,9 +33,10 @@ function Set-TodayScanStatus([string]$State,[string]$Message=''){
     # Each outcome looks different: complete (green), cancelled (neutral grey), failed (red), running (default).
     (D 'TodayScanStatus').Foreground=switch($State){'Complete'{'#18864B'}'Cancelled'{'#526277'}'Failed'{'#B42318'}default{'#33445C'}}
     (D 'TodayScanStatus').FontWeight=$(if($State -eq 'Failed'){'SemiBold'}else{'Normal'})
-    # Earlier results stay visible after a failed or cancelled scan; their coverage line must not read as this scan's.
-    if($State -in 'Failed','Cancelled' -and $script:todayScan.Summary -and $script:todayScan.Completed){
-        $earlierCoverage=([string]$script:todayScan.Summary.CoverageHeadline) -replace '^Scan complete\.\s*',''
+    # Earlier results stay visible while a new scan runs and after it fails or is cancelled; their coverage line must
+    # not read as the new scan's. It repeats exactly what was shown for that scan (including "coverage unknown").
+    if($State -in 'Running','Failed','Cancelled' -and $script:todayScan.Completed -and $script:todayScan.CoverageShown){
+        $earlierCoverage=([string]$script:todayScan.CoverageShown) -replace '^Scan complete\.\s*',''
         (D 'TodayScanCoverage').Text="Showing the earlier scan from $($script:todayScan.Completed.ToString('HH:mm')). $earlierCoverage"
     }
 }
@@ -76,7 +77,7 @@ function Update-TodayScanResults {
     $coverage=if($file){$summary.CoverageHeadline}else{'Coverage unknown: this scan did not record which folders were readable.'}
     $detail=if($file){$summary.CoverageDetail}else{''}
     if(Get-TodaySummaryValue $file 'Scoped' $false){$detail=(($detail+' This scan covered a test folder only, not all of C:.').Trim())}
-    (D 'TodayScanCoverage').Text=$coverage
+    (D 'TodayScanCoverage').Text=$coverage;$script:todayScan.CoverageShown=$coverage
     (D 'TodayScanCoverage').Foreground=$(if(-not $file){'#8A5A00'}else{'#33445C'})
     (D 'TodayScanCoverageDetail').Text=$detail;(D 'TodayScanCoverageDetail').Visibility=$(if($detail){'Visible'}else{'Collapsed'})
     $depth=Get-TodaySummaryValue $file 'Depth' $null

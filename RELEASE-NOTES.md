@@ -5,7 +5,7 @@
 Package: `C-Drive-Space-Analyzer-v1.6.1.zip` (release candidate; awaiting owner testing, not yet tagged). Open the app, scan C:, see what is taking up space, and know what to do next, without leaving Today.
 
 ### What's new
-- **One-click Scan C: drive on Today.** It runs the same read-only scan as Full storage analysis, using your saved scan settings (Settings > Scan). Progress and **Cancel scan** appear at the top of the window, and you stay on Today. **Advanced scan options** opens Full storage analysis for one-off changes.
+- **One-click Scan C: drive on Today.** It runs the same read-only scan as Full storage analysis, using your saved scan settings (Settings > Scan preferences). Progress and **Cancel scan** appear at the top of the window, and you stay on Today. **Advanced scan options** opens Full storage analysis for one-off changes.
 - **Two ranked lists when the scan finishes:**
   - **What uses the most space:** the five largest areas, with name, size and path. A folder inside a larger listed folder is marked "Part of … above - not extra space", and these sizes are never added together.
   - **Safe cleanup options:** only locations the existing Safe Cleanup rules allow. The total reads "Up to … in N locations" and counts a location inside another one once.
@@ -17,7 +17,7 @@ Package: `C-Drive-Space-Analyzer-v1.6.1.zip` (release candidate; awaiting owner 
 - The scan report CSV has a new last column, `Bytes`. Each scan folder also gets a small `Scan-Summary.json` (coverage and options).
 
 ### Upgrading from 1.6.0
-Close the app, then extract 1.6.1 over the old folder (or into a new folder). Your data folder (`%LOCALAPPDATA%\CDriveSpaceAnalyzer`) carries over unchanged. There is no migration, and quiet monitoring does not need to be turned off. To go back, extract 1.6.0 again; it ignores the new report files.
+Close the app, then extract 1.6.1 over the old folder. Your data folder (`%LOCALAPPDATA%\CDriveSpaceAnalyzer`) carries over unchanged and there is no migration. Quiet monitoring keeps working, because its task belongs to that app folder. If you extract into a **new** folder instead, first click **Disable** on Quiet monitoring in the old copy, then turn it on again in 1.6.1. To go back, extract 1.6.0 again; it ignores the new report files.
 
 ### Known limits
 - Today's scan results are kept for the current session only. After a restart, scan again (or open the earlier report under Reports & History).
