@@ -147,8 +147,49 @@ Write-Quiet $d ([ordered]@{Current=(Check '2026-11-19T10:00:00Z' (5*$GB) (-1));P
 $t=Invoke-ReadOnlyTrend $d 'Check without a valid drive size'
 Assert ($t.State -eq 'Empty' -and $t.SkippedCount -eq 3 -and $t.SkippedReasons['no drive size recorded to check against'] -eq 2) 'History entries cannot be checked without a valid drive size in the same file: skipped, not trusted'
 Assert ((Format-TrendDuration ([TimeSpan]::FromHours(36))) -eq '2 days' -and (Format-TrendDuration ([TimeSpan]::FromHours(24))) -eq '1 day' -and (Format-TrendDuration ([TimeSpan]::FromMinutes(90))) -eq '2 hours' -and (Format-TrendDuration ([TimeSpan]::FromMinutes(1))) -eq '1 minute' -and (Format-TrendDuration ([TimeSpan]::FromSeconds(20))) -eq 'less than a minute') 'Durations: whole days, hours or minutes'
-$t=Get-FreeSpaceTrend -Readings @() -Skips @() -FilesNotRead 4 -TimeZone $UTC
-Assert ($t.SkippedCount -eq 4 -and $t.SkippedReasons['older snapshot beyond the read limit'] -eq 4) 'Snapshots beyond the read limit are reported, not silently dropped'
+$t=Get-FreeSpaceTrend -Readings @((New-TestReading $base (10*$GB)),(New-TestReading $base.AddDays(1) (10*$GB-300))) -TimeZone $UTC
+Assert ($t.ChangeBytes -eq -300 -and $t.Headline -eq 'Free space fell by less than 1 KB' -and (Format-TrendSize 0) -eq ('{0:N0} KB' -f 0)) "A change under 1 KB is never shown as '0 KB' ('$($t.Headline)')"
+
+# ==== 6b. Files that are not read are reported apart from invalid records (review finding) ======================
+# Read limit: 3 valid snapshots, limit 2 -> the newest 2 are used, 1 is "not read", nothing is "skipped as unreliable".
+$d=New-HistoryFolder 'read-limit'
+Write-Snapshot $d 'Snapshot-20261110-090000.json' (Snap '2026-11-10T09:00:00Z' (30*$GB))
+Write-Snapshot $d 'Snapshot-20261111-090000.json' (Snap '2026-11-11T09:00:00Z' (29*$GB))
+Write-Snapshot $d 'Snapshot-20261112-090000.json' (Snap '2026-11-12T09:00:00Z' (28*$GB))
+$before=Get-FolderState $d;$h=Read-FreeSpaceHistory -HistoryDirectory $d -NowUtc $Now -MaxSnapshotFiles 2;$after=Get-FolderState $d
+$t=Get-FreeSpaceTrend -Readings @($h.Readings) -Skips @($h.Skips) -NotRead @($h.NotRead) -TimeZone $UTC
+Assert ($before -eq $after -and $t.ReadingCount -eq 2 -and $t.First.FreeBytes -eq 29*$GB -and $t.SkippedCount -eq 0 -and $t.NotReadCount -eq 1 -and $t.NotReadReasons['older snapshot beyond the read limit'] -eq 1) 'Read limit: the newest snapshots are used and the older one is reported as not read'
+Assert ($t.SkippedText -eq '1 saved file was not read (older snapshot beyond the read limit).') "Not-read wording does not call the file unreliable: '$($t.SkippedText)'"
+# A state file held open exclusively (as during a replace) is "not read"; the snapshots are still used.
+$d=New-HistoryFolder 'locked'
+Write-Snapshot $d 'Snapshot-20261110-090000.json' (Snap '2026-11-10T09:00:00Z' (30*$GB))
+Write-Quiet $d ([ordered]@{Current=(Check '2026-11-18T10:00:00Z' (25*$GB));Previous=$null;Alerts=@();ActiveKeys=@();History=@()})
+$lock=[IO.File]::Open((Join-Path $d 'Quiet-State.json'),'Open','Read','None')
+try{$t=Get-FreeSpaceTrendFromHistory -HistoryDirectory $d -NowUtc $Now -TimeZone $UTC}finally{$lock.Dispose()}
+Assert ($t.State -eq 'Single' -and $t.SkippedCount -eq 0 -and $t.NotReadCount -eq 1 -and $t.NotReadReasons['file could not be read'] -eq 1) 'A locked Quiet-State.json is reported as not read; the snapshot is still shown'
+$t=Invoke-ReadOnlyTrend $d 'After the lock is released'
+Assert ($t.State -eq 'Gaps' -and $t.NotReadCount -eq 0 -and $t.ChangeBytes -eq -5*$GB) 'Once the file is free again it is read normally (11-10 to 11-18: 8 days, a gap)'
+# A snapshot that is a link is not followed (needs symbolic-link rights; reported as unverified if Windows refuses).
+$d=New-HistoryFolder 'linked';$target=Join-Path $TestDirectory 'link-target.json'
+Write-Snapshot $TestDirectory 'link-target.json' (Snap '2026-11-10T09:00:00Z' (30*$GB))
+$linked=$false;try{[void](New-Item -ItemType SymbolicLink -Path (Join-Path $d 'Snapshot-20261110-090000.json') -Value $target -ErrorAction Stop);$linked=$true}catch{Write-Host "UNVERIFIED: could not create a symbolic link here ($($_.Exception.Message.Trim())); the linked-snapshot case did not run."}
+if($linked){$t=Get-FreeSpaceTrendFromHistory -HistoryDirectory $d -NowUtc $Now -TimeZone $UTC;Assert ($t.State -eq 'Empty' -and $t.NotReadReasons['linked file not followed'] -eq 1) 'A linked snapshot is not followed'}
+
+# ==== 6c. Parsed snapshots are kept in memory between calls; a changed file is read again =======================
+# 19 large snapshots (3,000 findings each, 2026-11-01..19) like a scan with a low minimum size. Timings are informational; the second call
+# must not re-parse the files, so it is far faster than the first.
+$d=New-HistoryFolder 'cache'
+$findings=@(1..3000|ForEach-Object{[ordered]@{Path="C:\Users\Fixture\AppData\Local\Folder$_\Sub";Bytes=[int64]$_*1048576;Safety='Review first';Source='Recursive largest folder';Category='Large folder'}})
+for($i=1;$i -le 19;$i++){$s=Snap ('2026-11-{0:00}T09:00:00Z' -f $i) ([int64](100-$i)*$GB);$s['Findings']=$findings;Write-Snapshot $d ('Snapshot-202611{0:00}-090000.json' -f $i) $s}
+$w=[Diagnostics.Stopwatch]::StartNew();$t1=Get-FreeSpaceTrendFromHistory -HistoryDirectory $d -NowUtc $Now -TimeZone $UTC;$first=$w.ElapsedMilliseconds
+$w.Restart();$t2=Get-FreeSpaceTrendFromHistory -HistoryDirectory $d -NowUtc $Now -TimeZone $UTC;$second=$w.ElapsedMilliseconds
+Write-Host "INFO: 19 snapshots of $([math]::Round((Get-ChildItem $d|Measure-Object Length -Sum).Sum/1MB,1)) MB: first read $first ms, second $second ms"
+Assert ($t1.ReadingCount -eq 19 -and $t2.ReadingCount -eq 19 -and $t2.ChangeBytes -eq -18*$GB -and $second*3 -lt $first) "The second read uses the kept results ($second ms vs $first ms) and gives the same trend"
+Write-Snapshot $d 'Snapshot-20261119-090000.json' (Snap '2026-11-19T11:00:00Z' (50*$GB))   # replaces the 11-19 file: new length and time
+$t3=Get-FreeSpaceTrendFromHistory -HistoryDirectory $d -NowUtc $Now -TimeZone $UTC
+Assert ($t3.Last.FreeBytes -eq 50*$GB -and $t3.ChangeBytes -eq -49*$GB) 'A replaced snapshot is read again, not served from memory'
+$t4=Get-FreeSpaceTrendFromHistory -HistoryDirectory $d -NowUtc ([datetime]::SpecifyKind([datetime]'2026-11-10T00:00:00',[DateTimeKind]::Utc)) -TimeZone $UTC
+Assert ($t4.ReadingCount -eq 9 -and $t4.SkippedReasons['time in the future'] -eq 10) 'Kept readings are still checked against the current clock'
 
 # ==== 7. Files written by the app's real writers are accepted ======================================================
 # Save-HistorySnapshot (scan engine) with a known drive measurement, and two real watched-folder checks with no watched

@@ -13,9 +13,11 @@ $script:TrendGapDays=7                 # consecutive readings further apart than
 $script:TrendMaxSnapshotFiles=1000     # bounded: the newest 1000 snapshot files (the retention maximum) are read
 $script:TrendSnapshotPattern='^Snapshot-\d{8}-\d{6}\.json$'
 $script:TrendSourceOrder=@{'Full scan'=0;'Watched-folder check'=1}
+$script:TrendSnapshotCache=@{}
 
 function Format-TrendSize([int64]$Bytes){
-    # Same format as the scan reports and the Today results.
+    # Same format as the scan reports and the Today results; a nonzero amount below 1 KB is never shown as "0 KB".
+    if($Bytes -gt 0 -and $Bytes -lt 1KB){return 'less than 1 KB'}
     if($Bytes -ge 1GB){return ('{0:N2} GB' -f ($Bytes/1GB))}
     if($Bytes -ge 1MB){return ('{0:N1} MB' -f ($Bytes/1MB))}
     return ('{0:N0} KB' -f ($Bytes/1KB))
@@ -109,26 +111,36 @@ function ConvertFrom-TrendQuietState([string]$Text,[datetime]$NowUtc){
 function Read-FreeSpaceHistory {
     # Read-only collection of saved readings from one History folder. Opens files for reading only; never writes.
     # Links are not followed: a snapshot or state file that is a reparse point is skipped.
-    param([Parameter(Mandatory)][string]$HistoryDirectory,[datetime]$NowUtc=[datetime]::UtcNow)
-    $readings=[Collections.Generic.List[object]]::new();$skips=[Collections.Generic.List[string]]::new();$notRead=0
-    if(-not [IO.Directory]::Exists($HistoryDirectory)){return [pscustomobject]@{Readings=@();Skips=@();FilesNotRead=0}}
+    # Skips = records read and found unreliable. NotRead = files not read at all (read limit, link, in use): they are
+    # reported separately because nothing is known about them.
+    # Snapshots never change once written, so a parsed result is kept in memory per file (path + length + last-write
+    # time) and Today does not re-parse every snapshot each time it opens. Quiet-State.json is always read fresh.
+    param([Parameter(Mandatory)][string]$HistoryDirectory,[datetime]$NowUtc=[datetime]::UtcNow,[ValidateRange(1,100000)][int]$MaxSnapshotFiles=$script:TrendMaxSnapshotFiles)
+    $readings=[Collections.Generic.List[object]]::new();$skips=[Collections.Generic.List[string]]::new();$notRead=[Collections.Generic.List[string]]::new()
+    if(-not [IO.Directory]::Exists($HistoryDirectory)){return [pscustomobject]@{Readings=@();Skips=@();NotRead=@()}}
     $files=@([IO.Directory]::GetFiles($HistoryDirectory,'Snapshot-*.json')|Where-Object{[IO.Path]::GetFileName($_) -match $script:TrendSnapshotPattern}|Sort-Object -Descending)
-    if($files.Count -gt $script:TrendMaxSnapshotFiles){$notRead=$files.Count-$script:TrendMaxSnapshotFiles;$files=@($files|Select-Object -First $script:TrendMaxSnapshotFiles)}
+    if($files.Count -gt $MaxSnapshotFiles){for($i=$MaxSnapshotFiles;$i -lt $files.Count;$i++){$notRead.Add('older snapshot beyond the read limit')};$files=@($files|Select-Object -First $MaxSnapshotFiles)}
+    $cache=@{}
     foreach($file in $files){
         try{
-            if(([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) -ne 0){$skips.Add('linked file not followed');continue}
-            $r=ConvertFrom-TrendSnapshot ([IO.Path]::GetFileName($file)) ([IO.File]::ReadAllText($file)) $NowUtc
-            if($r.Reading){$readings.Add($r.Reading)}else{$skips.Add($r.Reason)}
-        }catch{$skips.Add('file could not be read')}
+            $info=New-Object IO.FileInfo $file
+            if(($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){$notRead.Add('linked file not followed');continue}
+            $key=$info.FullName.ToUpperInvariant()+'|'+$info.Length+'|'+$info.LastWriteTimeUtc.Ticks
+            $r=if($script:TrendSnapshotCache.ContainsKey($key)){$script:TrendSnapshotCache[$key]}else{ConvertFrom-TrendSnapshot $info.Name ([IO.File]::ReadAllText($file)) $NowUtc}
+            # A reading is re-checked against this call's clock; a future-dated rejection is never kept (it may become valid).
+            if($r.Reason -ne 'time in the future'){$cache[$key]=$r}
+            if($r.Reading -and $r.Reading.TimeUtc -gt $NowUtc){$skips.Add('time in the future')}elseif($r.Reading){$readings.Add($r.Reading)}else{$skips.Add($r.Reason)}
+        }catch{$notRead.Add('file could not be read')}
     }
+    $script:TrendSnapshotCache=$cache   # only files seen in the latest read are kept
     $quiet=Join-Path $HistoryDirectory 'Quiet-State.json'
     if([IO.File]::Exists($quiet)){
         try{
-            if(([IO.File]::GetAttributes($quiet) -band [IO.FileAttributes]::ReparsePoint) -ne 0){$skips.Add('linked file not followed')}
+            if(([IO.File]::GetAttributes($quiet) -band [IO.FileAttributes]::ReparsePoint) -ne 0){$notRead.Add('linked file not followed')}
             else{$q=ConvertFrom-TrendQuietState ([IO.File]::ReadAllText($quiet)) $NowUtc;foreach($r in @($q.Readings)){$readings.Add($r)};foreach($s in @($q.Skips)){$skips.Add($s)}}
-        }catch{$skips.Add('file could not be read')}
+        }catch{$notRead.Add('file could not be read')}
     }
-    return [pscustomobject]@{Readings=$readings.ToArray();Skips=$skips.ToArray();FilesNotRead=$notRead}
+    return [pscustomobject]@{Readings=$readings.ToArray();Skips=$skips.ToArray();NotRead=$notRead.ToArray()}
 }
 
 function Format-TrendDuration([TimeSpan]$Span){
@@ -144,15 +156,15 @@ function Get-FreeSpaceTrend {
     # Ordering: by time. Same-time readings (same UTC second) count once: a full scan is kept over a check, then the
     # first one given. Change = last - first (bytes, signed). Gap = consecutive readings more than GapDays apart.
     # States: Empty (no valid reading), Single (one), Normal (two or more, no gap), Gaps (two or more with a gap).
-    param([object[]]$Readings=@(),[object[]]$Skips=@(),[int]$FilesNotRead=0,[double]$GapDays=$script:TrendGapDays,[TimeZoneInfo]$TimeZone=[TimeZoneInfo]::Local)
+    param([object[]]$Readings=@(),[object[]]$Skips=@(),[object[]]$NotRead=@(),[double]$GapDays=$script:TrendGapDays,[TimeZoneInfo]$TimeZone=[TimeZoneInfo]::Local)
     $valid=@($Readings|Where-Object{$null -ne $_})
     $indexed=for($i=0;$i -lt $valid.Count;$i++){[pscustomobject]@{R=$valid[$i];Key=$valid[$i].TimeUtc.Ticks-($valid[$i].TimeUtc.Ticks%[TimeSpan]::TicksPerSecond);Order=$i;Rank=$(if($script:TrendSourceOrder.ContainsKey($valid[$i].Source)){$script:TrendSourceOrder[$valid[$i].Source]}else{9})}}
     # Sort-Object is not stable in PS 5.1, so the original index is an explicit tie-breaker.
     $sorted=if($valid.Count){@($indexed|Sort-Object Key,Rank,Order)}else{@()}
     $unique=[Collections.Generic.List[object]]::new();$duplicates=0;$lastKey=[int64]-1
     foreach($x in $sorted){if($x.Key -eq $lastKey){$duplicates++;continue};$unique.Add($x.R);$lastKey=$x.Key}
-    $list=$unique.ToArray();$skipCount=@($Skips).Count+$FilesNotRead
-    $reasons=[ordered]@{};foreach($s in @($Skips)){$k=[string]$s;if($reasons.Contains($k)){$reasons[$k]++}else{$reasons[$k]=1}};if($FilesNotRead){$reasons['older snapshot beyond the read limit']=$FilesNotRead}
+    $list=$unique.ToArray();$skipCount=@($Skips).Count;$notReadCount=@($NotRead).Count
+    $reasons=[ordered]@{};foreach($s in @($Skips)){$k=[string]$s;if($reasons.Contains($k)){$reasons[$k]++}else{$reasons[$k]=1}};$notReasons=[ordered]@{};foreach($s in @($NotRead)){$k=[string]$s;if($notReasons.Contains($k)){$notReasons[$k]++}else{$notReasons[$k]=1}}
     $gaps=[Collections.Generic.List[object]]::new()
     for($i=1;$i -lt $list.Count;$i++){$span=$list[$i].TimeUtc-$list[$i-1].TimeUtc;if($span.TotalDays -gt $GapDays){$gaps.Add([pscustomobject]@{FromUtc=$list[$i-1].TimeUtc;ToUtc=$list[$i].TimeUtc;Span=$span;AfterIndex=($i-1)})}}
     $longest=if($gaps.Count){@($gaps|Sort-Object @{Expression={$_.Span.Ticks};Descending=$true},@{Expression={$_.AfterIndex}})[0]}else{$null}
@@ -176,16 +188,17 @@ function Get-FreeSpaceTrend {
     if($last){$lastText="Last measurement: $(Format-TrendTime $last.TimeUtc $TimeZone) (local time), $($sourceText[$last.Source])."}
     if($gaps.Count){$gapText="$($gaps.Count) gap$(if($gaps.Count -ne 1){'s'}) of more than $GapDays days without measurements (longest $(Format-TrendDuration $longest.Span), $(Format-TrendTime $longest.FromUtc $TimeZone) to $(Format-TrendTime $longest.ToUtc $TimeZone)). The change compares the first and last measurements only; nothing is assumed in between."}
     if($skipCount){$skipText="$skipCount saved record$(if($skipCount -ne 1){'s were'}else{' was'}) skipped because $(if($skipCount -ne 1){'they do'}else{'it does'})n't reliably describe C: free space."}
-    return [pscustomobject]@{State=$state;Readings=$list;ReadingCount=$list.Count;DuplicateCount=$duplicates;SkippedCount=$skipCount;SkippedReasons=$reasons
+    if($notReadCount){$skipText=($skipText+" $notReadCount saved file$(if($notReadCount -ne 1){'s were'}else{' was'}) not read ($(@($notReasons.Keys) -join '; ')).").Trim()}
+    return [pscustomobject]@{State=$state;Readings=$list;ReadingCount=$list.Count;DuplicateCount=$duplicates;SkippedCount=$skipCount;SkippedReasons=$reasons;NotReadCount=$notReadCount;NotReadReasons=$notReasons
         First=$first;Last=$last;ChangeBytes=$change;Direction=$direction;Period=$period;Gaps=$gaps.ToArray();GapCount=$gaps.Count;LongestGap=$longest;GapDays=$GapDays
         Headline=$headline;PeriodText=$periodText;ValuesText=$valuesText;LastText=$lastText;GapText=$gapText;SkippedText=$skipText
-        Note='From saved full scans and watched-folder checks only; the live C: AVAILABLE value is not included. Free space also changes with Windows updates, downloads and other apps.'}
+        Note='From saved full scans and watched-folder checks only; the live C: AVAILABLE value is not included. Times are local. Free space also changes with Windows updates, downloads and other apps.'}
 }
 
 function Get-FreeSpaceTrendFromHistory {
     param([Parameter(Mandatory)][string]$HistoryDirectory,[datetime]$NowUtc=[datetime]::UtcNow,[TimeZoneInfo]$TimeZone=[TimeZoneInfo]::Local)
     $h=Read-FreeSpaceHistory -HistoryDirectory $HistoryDirectory -NowUtc $NowUtc
-    return Get-FreeSpaceTrend -Readings @($h.Readings) -Skips @($h.Skips) -FilesNotRead $h.FilesNotRead -TimeZone $TimeZone
+    return Get-FreeSpaceTrend -Readings @($h.Readings) -Skips @($h.Skips) -NotRead @($h.NotRead) -TimeZone $TimeZone
 }
 
 function Get-FreeSpaceTrendSegments {
