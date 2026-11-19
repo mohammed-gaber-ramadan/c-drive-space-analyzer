@@ -109,6 +109,8 @@ CI (`.github/workflows/ci.yml`, `windows-latest`) runs the parse check, the fixt
 
 When adding a root-level file, classify it in `Build-Release.ps1` (`$runtimeFiles` or `$developmentFiles`), or the build fails. When bumping the version, `Test-ReleaseConsistency.ps1` requires `Version.json`, both settings files, the `RELEASE-NOTES.md` top heading, versioned `# ` doc headings and README `Version x.y.z` mentions to agree.
 
+**Release docs are final inside the release PR.** Before the candidate ZIP is built, the release PR sets the released wording in `RELEASE-NOTES.md` (shipped in the ZIP) and `ROADMAP.md`: package name, acceptance and "released as vX.Y.Z", with no "release candidate / not yet tagged" text left. The tested ZIP and the tag then carry the correct text, and no docs PR is needed after the release (owner, 2026-11-19).
+
 ## Conventions
 
 - The code style is dense: one-line functions and `;`-chained statements are common. When editing, match the surrounding style. Prefer extracting readable functions over making existing lines longer.
