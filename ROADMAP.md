@@ -253,7 +253,7 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
 **Visible benefit.** A free-space trend and top growers on Today, a visual map of the drive, and recommendations that name the likely application.
 
 **Increments:**
-1. **Today free-space trend (first).** A free-space trend and the top growers from saved checks and snapshots, each with time and coverage labels. It starts on Today, next to the scan results.
+1. **Today free-space trend (first).** A free-space trend and the top growers from saved checks and snapshots, each with time and coverage labels. It starts on Today, next to the scan results. *Status:* the free-space trend is in development (PR #20, unreleased). Top growers follow after the owner has tried the trend.
 2. **Treemap with breadcrumbs.** Built from the scan tree. Click to drill down, breadcrumbs to go back, sized by logical bytes, partial areas marked, no double counting. Arrow keys and Enter work, and each tile has an accessible name and a text alternative (a list view).
 3. **Clearer application-level recommendations.** Link growth to the likely owning application (existing app-storage associations). Show the evidence ("inferred", "shared") and one safe next action: open the app's own cleanup, Safe Cleanup if eligible, or review.
 
