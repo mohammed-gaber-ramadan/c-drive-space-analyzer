@@ -1,6 +1,36 @@
 <ScrollViewer xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" VerticalScrollBarVisibility="Auto">
  <StackPanel Margin="26">
   <TextBlock Text="Your storage, explained" FontSize="28" FontWeight="SemiBold"/><TextBlock Text="What changed, what needs attention, and what to do next." Foreground="#627188" Margin="0,6,0,20"/>
+  <Border Style="{DynamicResource Card}"><StackPanel>
+   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <StackPanel Margin="0,0,20,0"><TextBlock Text="What is filling C:?" FontSize="20" FontWeight="SemiBold"/><TextBlock Text="One click runs a read-only scan of C:. Nothing is deleted or changed; you decide what to do with the results." Foreground="#627188" TextWrapping="Wrap" Margin="0,5,0,0"/><TextBlock Name="TodayScanDefaults" Foreground="#627188" TextWrapping="Wrap" Margin="0,5,0,0"/></StackPanel>
+    <StackPanel Grid.Column="1" VerticalAlignment="Center"><Button Name="TodayScanDrive" Content="Scan C: drive" Style="{DynamicResource PrimaryButton}" FontSize="17" Padding="30,14" MinWidth="200"/><Button Name="TodayAdvancedScan" Content="Advanced scan options" Style="{DynamicResource SecondaryButton}" Margin="0,8,0,0"/></StackPanel>
+   </Grid>
+   <TextBlock Name="TodayScanStatus" Foreground="#33445C" TextWrapping="Wrap" Margin="0,12,0,0"/>
+  </StackPanel></Border>
+  <StackPanel Name="TodayResultsPanel" Visibility="Collapsed">
+   <Border Style="{DynamicResource Card}" Padding="20,14"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel VerticalAlignment="Center"><TextBlock Name="TodayScanCoverage" TextWrapping="Wrap"/><TextBlock Name="TodayScanWhen" Foreground="#627188" TextWrapping="Wrap" Margin="0,3,0,0"/></StackPanel><StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><Button Name="TodayAllFindings" Content="View all findings" Style="{DynamicResource SecondaryButton}" Margin="12,0,8,0"/><Button Name="TodayAllCleanup" Content="Open Safe Cleanup" Style="{DynamicResource SecondaryButton}"/></StackPanel></Grid></Border>
+   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="What uses the most space" FontSize="19" FontWeight="SemiBold"/><TextBlock Name="TodayTopNote" Foreground="#627188" TextWrapping="Wrap" Margin="0,5,0,8"/>
+     <ItemsControl Name="TodayTopSpace"><ItemsControl.ItemTemplate><DataTemplate><Border BorderBrush="#E4EAF2" BorderThickness="0,0,0,1" Padding="0,10"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <TextBlock Text="{Binding Rank}" Foreground="#8795A8" FontWeight="SemiBold" FontSize="15"/>
+       <StackPanel Grid.Column="1" Margin="0,0,12,0"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/><TextBlock Grid.Column="1" Text="{Binding Size}" FontWeight="Bold" FontSize="15" Margin="12,0,0,0"/></Grid>
+        <TextBlock Text="{Binding DisplayPath}" Foreground="#627188" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" Margin="0,3,0,0"/><TextBlock Text="{Binding InsideNote}" Foreground="#8A5A00" FontSize="12" TextWrapping="Wrap"/></StackPanel>
+       <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"><Button Content="Open folder" Tag="OpenFolder" Style="{DynamicResource SecondaryButton}" Padding="12,7" Margin="0,0,6,0" AutomationProperties.Name="{Binding Name, StringFormat=Open folder: {0}}"/><Button Content="View finding" Tag="ViewFinding" Style="{DynamicResource SecondaryButton}" Padding="12,7" AutomationProperties.Name="{Binding Name, StringFormat=View finding: {0}}"/></StackPanel>
+      </Grid></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+     <TextBlock Name="TodayTopEmpty" Text="No folder reached your minimum folder size in this scan." Foreground="#627188" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,8,0,0"/>
+    </StackPanel></Border>
+    <Border Grid.Column="1" Style="{DynamicResource Card}"><StackPanel><TextBlock Text="Safe cleanup options" FontSize="19" FontWeight="SemiBold"/><TextBlock Name="TodayCleanupEstimate" FontSize="16" FontWeight="SemiBold" Foreground="#18864B" Margin="0,5,0,0"/><TextBlock Name="TodayCleanupNote" Foreground="#627188" TextWrapping="Wrap" Margin="0,4,0,8"/>
+     <ItemsControl Name="TodayCleanupOptions"><ItemsControl.ItemTemplate><DataTemplate><Border BorderBrush="#E4EAF2" BorderThickness="0,0,0,1" Padding="0,10"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <TextBlock Text="{Binding Rank}" Foreground="#8795A8" FontWeight="SemiBold" FontSize="15"/>
+       <StackPanel Grid.Column="1" Margin="0,0,12,0"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/><TextBlock Grid.Column="1" Text="{Binding Size}" FontWeight="Bold" FontSize="15" Margin="12,0,0,0"/></Grid>
+        <TextBlock Text="{Binding DisplayPath}" Foreground="#627188" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" Margin="0,3,0,0"/><TextBlock Text="{Binding InsideNote}" Foreground="#8A5A00" FontSize="12" TextWrapping="Wrap"/></StackPanel>
+       <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"><Button Content="Review cleanup" Tag="ReviewCleanup" Style="{DynamicResource PrimaryButton}" Padding="12,7" Margin="0,0,6,0" AutomationProperties.Name="{Binding Name, StringFormat=Review cleanup: {0}}"/><Button Content="Open folder" Tag="OpenFolder" Style="{DynamicResource SecondaryButton}" Padding="12,7" AutomationProperties.Name="{Binding Name, StringFormat=Open folder: {0}}"/></StackPanel>
+      </Grid></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+     <TextBlock Name="TodayCleanupEmpty" Foreground="#627188" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,8,0,0"/>
+    </StackPanel></Border>
+   </Grid>
+  </StackPanel>
   <UniformGrid Columns="3">
    <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="C: AVAILABLE" Foreground="#627188"/><TextBlock Name="TodayFree" FontSize="29" FontWeight="Bold" Margin="0,8,0,0"/><TextBlock Name="TodayHealth" Foreground="#1769E0" TextWrapping="Wrap"/></StackPanel></Border>
    <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="WHAT CHANGED" Foreground="#627188"/><TextBlock Name="TodayChange" FontSize="16" TextWrapping="Wrap" Margin="0,8,0,0"/></StackPanel></Border>

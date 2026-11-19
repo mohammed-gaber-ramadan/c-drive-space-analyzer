@@ -34,6 +34,7 @@ jobs:
           & .\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup-worker"
           & .\Tests\Test-SafeCleanupFastMode.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup-fast"
           & .\Tests\Test-CleanupResultsView.ps1
+          & .\Tests\Test-ScanResultsView.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-scanresults"
           & .\Tests\Test-AppData.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-appdata"
           & .\Tests\Test-MigrationRetention.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-migret"
       - name: Background Safe Cleanup UI regression (20,000 disposable files)
@@ -61,6 +62,12 @@ jobs:
         run: |
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -ProgressSelfTest
           if ($LASTEXITCODE -ne 0) { throw 'Progress UI regression failed.' }
+      - name: Today scan journey UI regression (real scan of a disposable fixture; screenshots in the fixture)
+        shell: powershell
+        run: |
+          $env:CDSA_DATA_ROOT = "$env:RUNNER_TEMP\cdsa-today-data"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -TodayScanSelfTest -SelfTestTarget "$env:RUNNER_TEMP\cdsa-today-ui"
+          if ($LASTEXITCODE -ne 0) { Get-ChildItem "$env:RUNNER_TEMP\cdsa-today-ui" -Recurse -Filter SelfTest-Result.txt | Get-Content; throw 'Today scan UI regression failed.' }
       - name: Settings page UI regression (isolated data folder; screenshots in the data folder)
         shell: powershell
         run: |

@@ -1,0 +1,120 @@
+# Today scan and results (1.7, loaded by the WPF host after Companion-UI.ps1 and SafeCleanup-UI.ps1).
+# "Scan C: drive" starts the existing read-only scan (Start-Analysis) with the saved scan settings and stays on Today.
+# The results card is built from the loaded findings by Modules\ScanResults.psm1. Its actions only navigate:
+#  Open folder    - opens exactly the shown path in File Explorer
+#  View finding   - selects that exact row on the Findings page
+#  Review cleanup - pre-selects that one location on the Safe Cleanup page; nothing is measured or deleted until the
+#                   user starts the existing review, reads the confirmation and confirms (action-time checks unchanged)
+Import-Module (Join-Path $PSScriptRoot 'Modules\ScanResults.psm1') -Force
+$script:todayScan=[pscustomobject]@{Summary=$null;Completed=$null;Options=$null;State='Idle'}
+# Test seams (replaced only by Tests\TodayScan-UI.SelfTest.ps1).
+$script:todayOpenLocation={param([string]$Path,[bool]$IsFile) if($IsFile){Start-Process explorer.exe -ArgumentList ('/select,"'+$Path+'"')}else{Start-Process explorer.exe -ArgumentList ('"'+$Path+'"')}}
+$script:todayNotify={param($Message,$Title) [void][Windows.MessageBox]::Show($Message,$Title)}
+
+function Get-TodayScanOptions {
+    # The one-click scan always uses the saved settings, never unsaved edits on the Full storage analysis page.
+    return [pscustomobject]@{Depth=[int]$script:SharedSettings.DefaultScanDepth;MinimumSizeMB=[int]$script:SharedSettings.DefaultMinimumSizeMB;FullDriveTree=$false}
+}
+function Update-TodayScanDefaults {
+    $o=Get-TodayScanOptions
+    (D 'TodayScanDefaults').Text="Uses your saved scan settings: folders of at least $($o.MinimumSizeMB) MB, $($o.Depth) level$(if($o.Depth -ne 1){'s'}) deep inside your user folders. Change them in Settings, or use Advanced scan options for a one-off scan."
+}
+function Set-TodayScanStatus([string]$State,[string]$Message=''){
+    # Called by the scan flow (C-Drive-Space-Analyzer-UI.ps1) for every scan, whichever page started it.
+    $script:todayScan.State=$State;$now=(Get-Date).ToString('HH:mm')
+    $earlier=if($script:todayScan.Completed){" The results below are from the earlier scan at $($script:todayScan.Completed.ToString('HH:mm'))."}else{''}
+    (D 'TodayScanStatus').Text=switch($State){
+        'Running'{'Scanning C: (read-only). Progress and Cancel are shown at the top of the window.'}
+        'Complete'{"Scan finished at $now. Nothing was deleted or changed."}
+        'Cancelled'{"Scan cancelled at $now. Nothing was changed.$earlier"}
+        'Failed'{"The scan did not finish$(if($Message){': '+$Message.Trim().TrimEnd('.')}). Nothing was changed. You can try again, or use Advanced scan options.$earlier"}
+        default{''}
+    }
+}
+function Read-TodayScanSummaryFile([string]$Folder){
+    # Coverage and options from the scan's own Scan-Summary.json; a missing or unreadable file means coverage unknown.
+    $path=Join-Path $Folder 'Scan-Summary.json'
+    if(-not [IO.File]::Exists($path)){return $null}
+    try{$s=[IO.File]::ReadAllText($path)|ConvertFrom-Json;if($s.PSObject.Properties['SchemaVersion'] -and [int]$s.SchemaVersion -eq 1){return $s}}catch{}
+    return $null
+}
+function Get-TodaySummaryValue($File,[string]$Name,$Default){if($File -and $File.PSObject.Properties[$Name]){return $File.$Name};return $Default}
+function Set-TodayCleanupStale {
+    # Called after a Safe Cleanup run (Update-SafeCleanupRows): the cleanup sizes on Today were measured before it.
+    if(-not $script:todayScan.Summary -or -not @($script:todayScan.Summary.CleanupOptions).Count){return}
+    (D 'TodayCleanupEstimate').Text="Measured before the cleanup at $((Get-Date).ToString('HH:mm'))";(D 'TodayCleanupEstimate').Foreground='#8A5A00'
+    (D 'TodayCleanupNote').Text='A Safe Cleanup run finished after this scan, so these sizes are out of date. Scan again for current sizes; Review cleanup still re-measures before anything is deleted.'
+}
+function Update-TodayScanResults {
+    # Rebuilds both lists from the findings that Load-ScanResults just loaded ($script:allRows, CleanupEligible set by
+    # the existing eligibility rule). Nothing here reads or measures the file system except the scan's summary file.
+    $file=Read-TodayScanSummaryFile $script:scanFolder
+    $issues=if($file -and $file.PSObject.Properties['AccessIssues']){[int64]$file.AccessIssues}else{[int64]0}
+    $summary=Get-ScanResultsSummary -Rows @($script:allRows) -AccessIssues $issues
+    $script:todayScan.Summary=$summary;$script:todayScan.Completed=Get-Date;$script:todayScan.Options=$file
+    $top=@($summary.TopSpace);$options=@($summary.CleanupOptions)
+    (D 'TodayTopSpace').ItemsSource=$top;(D 'TodayTopEmpty').Visibility=$(if($top.Count){'Collapsed'}else{'Visible'})
+    (D 'TodayTopNote').Text='Largest areas measured by this scan. A folder includes the folders inside it, so these sizes overlap and are never added together.'
+    (D 'TodayCleanupOptions').ItemsSource=$options
+    (D 'TodayCleanupEstimate').Text=$summary.CleanupEstimateText
+    (D 'TodayCleanupEstimate').Foreground=$(if($options.Count){'#18864B'}else{'#33445C'})
+    $more=if($summary.CleanupHiddenCount){" $($summary.CleanupHiddenCount) more on the Safe Cleanup page."}else{''}
+    (D 'TodayCleanupNote').Text=$(if($options.Count){"Estimate: sizes measured during this scan, only for locations the Safe Cleanup policy recognizes (temporary files, caches, crash dumps and some app logs). A location inside another is counted once. In-use files are skipped, so the space actually freed is shown after cleanup. Nothing is deleted until you review and confirm.$more"}else{''})
+    (D 'TodayCleanupNote').Visibility=$(if($options.Count){'Visible'}else{'Collapsed'})
+    $minimum=[int](Get-TodaySummaryValue $file 'MinimumSizeMB' (Get-TodayScanOptions).MinimumSizeMB)
+    (D 'TodayCleanupEmpty').Text="No location the Safe Cleanup policy recognizes was found at or above your minimum folder size ($minimum MB) in this scan, so there is nothing to clean safely right now. The items under 'What uses the most space' need your own decision: open the folder or view the finding first."
+    (D 'TodayCleanupEmpty').Visibility=$(if($options.Count){'Collapsed'}else{'Visible'})
+    $coverage=if($file){$summary.CoverageText}else{'Coverage unknown: this scan did not record which folders were readable.'}
+    if(Get-TodaySummaryValue $file 'Scoped' $false){$coverage+=' This scan covered a test folder only, not all of C:.'}
+    (D 'TodayScanCoverage').Text=$coverage
+    (D 'TodayScanCoverage').Foreground=$(if($summary.Partial -or -not $file){'#8A5A00'}else{'#33445C'})
+    $depth=Get-TodaySummaryValue $file 'Depth' $null
+    $how=if($file -and $null -ne $depth){"folders of at least $minimum MB, $depth level$(if([int]$depth -ne 1){'s'}) deep$(if(Get-TodaySummaryValue $file 'FullDriveTree' $false){', full C: folder tree'})"}else{'options not recorded'}
+    (D 'TodayScanWhen').Text="Measured $($script:todayScan.Completed.ToString('yyyy-MM-dd HH:mm')) ($how). $($summary.FindingCount) findings in total. Sizes do not change until you scan again."
+    (D 'TodayResultsPanel').Visibility='Visible'
+}
+function Find-TodayScanRow([object[]]$Rows,[string]$Path){
+    $key=ConvertTo-ScanResultKey $Path
+    foreach($row in @($Rows)){if($row -and (ConvertTo-ScanResultKey ([string]$row.Path)) -eq $key){return $row}}
+    return $null
+}
+function Invoke-TodayResultAction([string]$Action,$Item){
+    if(-not $Item -or (Test-AnyOperationActive)){return}
+    $path=[string]$Item.Path
+    switch($Action){
+        'OpenFolder'{
+            if([IO.Directory]::Exists($path)){& $script:todayOpenLocation $path $false}
+            elseif([IO.File]::Exists($path)){& $script:todayOpenLocation $path $true}
+            else{& $script:todayNotify "This location no longer exists:`n$path`n`nRun a new scan to refresh the results." 'Open folder'}
+        }
+        'ViewFinding'{
+            $row=Find-TodayScanRow $script:allRows $path
+            if(-not $row){& $script:todayNotify "This location is not in the current findings:`n$path" 'View finding';return}
+            (C 'SearchBox').Text=''  # the search filter could hide the row
+            Show-Page 1 'Findings'
+            $findingsGrid.SelectedItem=$row;$findingsGrid.UpdateLayout();$findingsGrid.ScrollIntoView($row);[void]$findingsGrid.Focus()
+        }
+        'ReviewCleanup'{
+            # Pre-selection only. The user starts the existing review (read-only preview, confirmation, action-time
+            # checks) with "Review and clean selected", and can tick more items or clear the selection first.
+            $row=Find-TodayScanRow $script:safeRows $path
+            if(-not $row){& $script:todayNotify "This location is not in the current Safe Cleanup list:`n$path`n`nRun a new scan to refresh the results." 'Review cleanup';return}
+            Hide-SafeCleanupResults
+            foreach($r in @($script:safeRows)){$r.Selected=$false};$row.Selected=$true
+            [void]$cleanupGrid.CommitEdit([Windows.Controls.DataGridEditingUnit]::Cell,$true);[void]$cleanupGrid.CommitEdit([Windows.Controls.DataGridEditingUnit]::Row,$true)
+            $cleanupGrid.Items.Refresh();Show-Page 2 'Safe Cleanup'
+            $cleanupGrid.SelectedItem=$row;$cleanupGrid.UpdateLayout();$cleanupGrid.ScrollIntoView($row)
+            (C 'CleanupSummary').Text="Selected from Today: $($Item.Name) ($($Item.Size) when scanned). Nothing has been deleted. 'Review and clean selected' shows exactly what would be removed before you confirm."
+        }
+    }
+}
+$todayResultClick=[Windows.RoutedEventHandler]{param($sender,$e)
+    $button=$e.OriginalSource
+    if($button -is [Windows.Controls.Button] -and $button.Tag){$e.Handled=$true;try{Invoke-TodayResultAction ([string]$button.Tag) $button.DataContext}catch{Write-UiError ($_.Exception.ToString()+$_.ScriptStackTrace);& $script:todayNotify $_.Exception.Message 'Action failed'}}
+}
+foreach($name in 'TodayTopSpace','TodayCleanupOptions'){(D $name).AddHandler([Windows.Controls.Primitives.ButtonBase]::ClickEvent,$todayResultClick)}
+(D 'TodayScanDrive').Add_Click({Start-Analysis 'Today'})
+(D 'TodayAdvancedScan').Add_Click({Show-Page 0 'Full storage analysis'})
+(D 'TodayAllFindings').Add_Click({(C 'SearchBox').Text='';Show-Page 1 'Findings'})
+(D 'TodayAllCleanup').Add_Click({Show-Page 2 'Safe Cleanup'})
+Update-TodayScanDefaults
