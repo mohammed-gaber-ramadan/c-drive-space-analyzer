@@ -1,4 +1,4 @@
-# Daily storage features - 1.6.0
+# Daily storage features - 1.6.1
 
 ## Today
 
@@ -6,14 +6,14 @@ The opening screen reads C: free space live. Other recommendations come from the
 
 Quick checks cover selected hotspots, not the whole drive. Use Full storage analysis for partition investigation and to prepare the existing Safe Cleanup list. Neither quick checks nor app measurements automatically select items for removal.
 
-### Scan C: drive (1.7)
+### Scan C: drive (1.6.1)
 
 **Scan C: drive** on Today runs the same read-only scan as Full storage analysis, with the saved scan settings (minimum folder size and drill-down depth from Settings; never unsaved edits on the Full storage analysis page). Progress and Cancel appear in the pinned activity panel and the user stays on Today. When the scan finishes, Today shows two short ranked lists:
 
 - **What uses the most space**: the largest measured areas. A folder includes the folders inside it, so the sizes overlap; a row inside a larger listed row says "Part of ... - not extra space", and the sizes are never added together. Actions: **Open folder** (exactly the shown path) and **View finding** (selects that row on Findings).
 - **Safe cleanup options**: only locations the existing Safe Cleanup policy marks eligible (`Modules\CleanupPolicy.psm1`). The total is labelled "Up to ..." and counts a location inside another eligible location once. **Review cleanup** only pre-selects that one location on the Safe Cleanup page (clearing other ticks); nothing is measured or deleted until the user starts the existing review and confirms, and every action-time check still applies.
 
-The card also states coverage (partial when folders could not be read, from the scan's `Scan-Summary.json`), when the sizes were measured and with which options. A cancelled or failed scan says nothing was changed and labels any results shown as coming from the earlier scan. Results are kept for the current session only; a later version may show the last scan after a restart.
+The card also states coverage, from the scan's `Scan-Summary.json`. A completed scan with full coverage says "Scan complete. No unreadable folders were recorded in the scanned areas." A completed scan where some folders could not be read (normal for system folders without administrator rights) says, calmly, "Scan complete. Some folders couldn't be read. Results reflect the locations scanned.", with the skipped-folder count in the details line underneath. The card also says when the sizes were measured and with which options. A cancelled scan (grey) or a failed scan (red) has its own status wording, says nothing was changed, and labels any results shown as coming from the earlier scan, including their coverage line. Results are kept for the current session only; a later version may show the last scan after a restart.
 
 ## Application storage details
 

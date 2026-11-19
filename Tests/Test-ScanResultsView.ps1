@@ -54,10 +54,11 @@ Assert ($s.CleanupEstimateBytes -eq 1*$MB -and @($s.CleanupOptions).Count -eq 1 
 
 # 4. Empty scan, partial coverage, ties keep the scan's order.
 $s=Get-ScanResultsSummary -Rows @() -AccessIssues 0
-Assert (@($s.TopSpace).Count -eq 0 -and @($s.CleanupOptions).Count -eq 0 -and $s.CleanupEstimateBytes -eq 0 -and $s.CleanupEstimateText -eq 'Nothing to clean safely' -and -not $s.Partial -and $s.CoverageText -eq 'No unreadable folders were recorded in the scanned areas.') 'An empty scan has empty lists, no estimate and no coverage overclaim'
+Assert (@($s.TopSpace).Count -eq 0 -and @($s.CleanupOptions).Count -eq 0 -and $s.CleanupEstimateBytes -eq 0 -and $s.CleanupEstimateText -eq 'Nothing to clean safely' -and -not $s.Partial -and $s.CoverageState -eq 'Full' -and $s.CoverageHeadline -eq 'Scan complete. No unreadable folders were recorded in the scanned areas.' -and $s.CoverageDetail -eq '') 'An empty scan has empty lists, no estimate and no coverage overclaim'
 $s=Get-ScanResultsSummary -Rows @((Row 'C:\A' (2*$MB)),(Row 'C:\B' (2*$MB)),(Row 'C:\C' (2*$MB))) -AccessIssues 3
 Assert ((@($s.TopSpace|ForEach-Object Path) -join '|') -eq 'C:\A|C:\B|C:\C') 'Equal sizes keep the order of the scan report'
-Assert ($s.Partial -and $s.CoverageText -like 'Partial coverage: 3 folders could not be read*') 'Access issues mark the results as partial'
+Assert ($s.Partial -and $s.CoverageState -eq 'Limited' -and $s.CoverageHeadline -eq "Scan complete. Some folders couldn't be read. Results reflect the locations scanned.") 'Access issues give the calm limited-coverage headline'
+Assert ($s.CoverageDetail -eq '3 folders could not be read (access denied or in use), so real sizes may be larger than shown.' -and $s.CoverageText -like "Scan complete. Some folders couldn't be read.*3 folders could not be read*") 'The skipped-folder count stays in the details'
 # Review finding: an equal-size child listed before its parent (PS 5.1 Sort-Object is not stable) must not hide the overlap.
 $s=Get-ScanResultsSummary -Rows @((Row 'C:\$Recycle.Bin\S-1-5-21-1' 5000000),(Row 'C:\$Recycle.Bin' 5000000 'No' 'C: top-level area'),(Row 'C:\Big' 4000000))
 Assert ((@($s.TopSpace|ForEach-Object Path) -join '|') -eq 'C:\$Recycle.Bin|C:\$Recycle.Bin\S-1-5-21-1|C:\Big') 'With equal sizes the parent is ranked before its child'
@@ -65,7 +66,7 @@ Assert (-not $s.TopSpace[0].InsideNote -and $s.TopSpace[1].InsideNote -eq 'Part 
 $s=Get-ScanResultsSummary -Rows @((Row 'C:\X\Temp\sub' (4*$MB) 'Yes'),(Row 'C:\X\Temp' (4*$MB) 'Yes'))
 Assert ($s.CleanupEstimateBytes -eq 4*$MB -and @($s.CleanupOptions).Count -eq 1 -and $s.CleanupOptions[0].Path -eq 'C:\X\Temp') 'An equal-size nested eligible child listed first is still counted once, under its parent'
 $s=Get-ScanResultsSummary -Rows @((Row 'C:\A' (2*$MB))) -AccessIssues 1
-Assert ($s.CoverageText -like 'Partial coverage: 1 folder could not*') 'Singular wording for one folder'
+Assert ($s.CoverageDetail -like '1 folder could not be read*') 'Singular wording for one folder'
 
 # 5. Display paths keep the folder name visible; the full path is unchanged on the row.
 $long='C:\Users\SomeoneWithALongName\AppData\Local\Packages\Microsoft.Something.Very.Long_8wekyb3d8bbwe\LocalCache'

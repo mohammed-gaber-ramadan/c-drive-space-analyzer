@@ -9,9 +9,10 @@ The plan for turning C Drive Space Analyzer into a professional public Windows a
 - Stay on Windows PowerShell 5.1 + WPF. A layer gets replaced only if a measurement shows it can't meet a target (see 2.0).
 - The runtime uses only built-in Windows/.NET components. Development-only tools (Pester, PSScriptAnalyzer) are allowed if pinned to exact versions and never shipped.
 
-## Where we are (verified 2026-11-17; GitHub and signing facts below verified 2026-11-15)
+## Where we are (verified 2026-11-19; GitHub and signing facts below verified 2026-11-15)
 
 Verified facts, checked directly:
+- **1.6.1 "Scan → understand → act" is a release candidate** (2026-11-19): status *awaiting owner testing, not tagged*. It ships PR #17 (one-click **Scan C: drive** on Today with two ranked lists and Open folder / View finding / Review cleanup, merged as `f05abb0`) plus calmer coverage wording, on branch `release/1.6.1`. (Release 1.6.1 is unrelated to the earlier roadmap *increment* numbers 1.6.1–1.6.6, which all shipped in 1.6.0.)
 - **1.6.0 is released** (2026-11-17): annotated tag `v1.6.0` on `72e3289`, GitHub release with `C-Drive-Space-Analyzer-v1.6.0.zip` (SHA-256 `418E9AFFE7816A5DB4CA6C04A91855AE640919DC0CC9AF87E041A772BA0F28DA`), approved by the owner. It contains every 1.6 increment (1.6.1–1.6.6, PRs #3–#6, #9–#11), the release-build fix (PR #13), the release candidate (PR #14, owner-tested as rc1 and rc2) and the final release notes (PR #15), each merged with owner acceptance; post-merge CI passed. Issues #8 and #12 ship in it.
 - CI runs on `windows-latest`: parse check, the fixture test scripts, release consistency, the progress, cleanup and settings UI self-tests, both benchmarks (small runs), the build-from-worktree test and the package build.
 - GitHub:
@@ -240,14 +241,20 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
 **Exit.** A written recommendation for the distribution channel(s), and the list of 1.9 tasks it implies. If registry removal can't act on the real registry in the chosen channel, that capability is **held** (inspection-only) in that channel.
 **You will learn.** **Spikes:** throwaway experiments that answer a risky question cheaply before you commit to a direction.
 
-## 1.7: Understand storage and changes
+## 1.6.1: Scan → understand → act (release candidate)
+
+**User problem.** People open the app and don't know where to start.
+**Delivered (PR #17, plus the coverage wording polish).** One click on Today scans C: read-only. Today then shows *What uses the most space* and *Safe cleanup options*, each result with one next step (Open folder, View finding, Review cleanup), and a calm coverage line that keeps the skipped-folder count in the details.
+**Status.** Release candidate, awaiting owner testing, not tagged.
+
+## Next feature milestone (1.7): See what changed
 
 **User problem.** Users see big numbers but not *where* the space is, *what changed* or *who caused it*.
-**Visible benefit.** A visual map of the drive, a growth history on Today, and recommendations that name the likely application.
+**Visible benefit.** A free-space trend and top growers on Today, a visual map of the drive, and recommendations that name the likely application.
 
 **Increments:**
-1. **Treemap with breadcrumbs.** Built from the scan tree. Click to drill down, breadcrumbs to go back, sized by logical bytes, partial areas marked, no double counting. Arrow keys and Enter work, and each tile has an accessible name and a text alternative (a list view).
-2. **Today growth history.** Free-space trend and top growers from saved checks and snapshots, each with time and coverage labels.
+1. **Today free-space trend (first).** A free-space trend and the top growers from saved checks and snapshots, each with time and coverage labels. It starts on Today, next to the scan results.
+2. **Treemap with breadcrumbs.** Built from the scan tree. Click to drill down, breadcrumbs to go back, sized by logical bytes, partial areas marked, no double counting. Arrow keys and Enter work, and each tile has an accessible name and a text alternative (a list view).
 3. **Clearer application-level recommendations.** Link growth to the likely owning application (existing app-storage associations). Show the evidence ("inferred", "shared") and one safe next action: open the app's own cleanup, Safe Cleanup if eligible, or review.
 
 **Exclusions.** New deletion abilities, duplicate finder, drive picker.

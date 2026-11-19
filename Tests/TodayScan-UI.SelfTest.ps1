@@ -8,7 +8,7 @@
 #         (earlier results kept) -> no eligible cleanup -> partial coverage (an unreadable folder).
 # After every phase the fixture's files (length + last-write time, links not followed) must be unchanged.
 if(-not $SelfTestTarget -or -not [IO.Path]::IsPathRooted($SelfTestTarget)){throw 'The Today scan self-test requires an absolute -SelfTestTarget folder.'}
-$script:tst=[pscustomobject]@{Phase='Start';Checks=0;Base='';Main='';Partial='';Shots='';Opened=[Collections.Generic.List[object]]::new();Confirms=[Collections.Generic.List[string]]::new();Notes=[Collections.Generic.List[string]]::new();Manifest=$null;PhaseStarted=[datetime]::UtcNow;Denied='';DenyRule=$null;Log=[Collections.Generic.List[string]]::new();OriginalEngine=$enginePath}
+$script:tst=[pscustomobject]@{Phase='Start';Checks=0;Base='';Main='';Partial='';Shots='';Opened=[Collections.Generic.List[object]]::new();Confirms=[Collections.Generic.List[string]]::new();Notes=[Collections.Generic.List[string]]::new();Manifest=$null;PhaseStarted=[datetime]::UtcNow;Denied='';DenyRule=$null;Log=[Collections.Generic.List[string]]::new();OriginalEngine=$enginePath;States=@{}}
 $script:tst.Base=Join-Path ([IO.Path]::GetFullPath($SelfTestTarget)) ('TodayScan-'+[guid]::NewGuid().ToString('N').Substring(0,12))
 $script:tst.Main=Join-Path $script:tst.Base 'Main';$script:tst.Partial=Join-Path $script:tst.Base 'Partial';$script:tst.Shots=Join-Path $script:tst.Base 'Screenshots'
 [void][IO.Directory]::CreateDirectory($script:tst.Shots)
@@ -88,6 +88,20 @@ function Start-TodayTestScan([string]$Target,[string]$NextPhase){
     Assert-Today ($mainTabs.SelectedIndex -eq 7) 'The one-click scan keeps the user on Today'
     $script:tst.Phase=$NextPhase;$script:tst.PhaseStarted=[datetime]::UtcNow
 }
+function Save-TodayStateLook([string]$Name){
+    # What the user sees for one scan outcome: status line (text pattern + colour) and coverage headline + details.
+    $status=(D 'TodayScanStatus').Text -replace '\d\d:\d\d','HH:mm'
+    $coverage=if((D 'TodayResultsPanel').Visibility -eq 'Visible'){(D 'TodayScanCoverage').Text+' | '+$(if((D 'TodayScanCoverageDetail').Visibility -eq 'Visible'){(D 'TodayScanCoverageDetail').Text -replace '^\d+','N'}else{''})}else{'(no results shown)'}
+    $script:tst.States[$Name]="$status | $((D 'TodayScanStatus').Foreground) | $coverage"
+    $script:tst.Log.Add("look [$Name] $($script:tst.States[$Name])")
+}
+function Assert-TodayStatesDistinct{
+    # Complete + full coverage, complete + limited coverage, and failed / cancelled must each look different.
+    foreach($n in 'CompleteFull','CompleteLimited','Failed','Cancelled','CancelledEarlier'){Assert-Today ($script:tst.States.ContainsKey($n)) "The $n state was captured"}
+    $looks=@('CompleteFull','CompleteLimited','Failed','Cancelled','CancelledEarlier'|ForEach-Object{$script:tst.States[$_]})
+    Assert-Today (@($looks|Select-Object -Unique).Count -eq 5) 'Complete-full, complete-limited, failed, cancelled and cancelled-with-earlier-results each render differently'
+    Assert-Today ($script:tst.States['Failed'] -like '*#FFB42318*' -and $script:tst.States['CompleteLimited'] -like '*#FF18864B*' -and $script:tst.States['CompleteLimited'] -notlike '*#FFB42318*') 'Limited coverage is styled as complete, never as failed'
+}
 function Test-ScanFinished{return (-not $script:activity.Active -and $script:activity.Kind -eq 'Scan' -and -not (Test-AnyOperationActive))}
 function Complete-TodaySelfTest([string]$Outcome,[string]$Detail=''){
     $todayTestTimer.Stop()
@@ -126,7 +140,9 @@ $todayTestTimer.Add_Tick({
             Assert-Today ((D 'TodayScanStatus').Text -like 'Scan finished at *Nothing was deleted or changed.') 'Today says the scan finished and nothing changed'
             $s=Read-ScanSummaryFile
             Assert-Today ([int]$s.Depth -eq 3 -and [int]$s.MinimumSizeMB -eq 1 -and -not $s.FullDriveTree) "The one-click scan used the saved settings (3 levels, 1 MB), not the unsaved Full analysis fields (actual $($s.Depth), $($s.MinimumSizeMB) MB)"
-            Assert-Today ([int64]$s.AccessIssues -eq 0 -and (D 'TodayScanCoverage').Text -like 'No unreadable folders were recorded*') 'No access issue is reported for a fully readable fixture'
+            Assert-Today ([int64]$s.AccessIssues -eq 0 -and (D 'TodayScanCoverage').Text -eq 'Scan complete. No unreadable folders were recorded in the scanned areas.') 'Complete scan with full coverage: calm headline'
+            Assert-Today ((D 'TodayScanCoverageDetail').Text -notlike '*could not be read*') 'No skipped-folder count when nothing was skipped'
+            Save-TodayStateLook 'CompleteFull'
             Assert-TopList (Get-ExpectedTop 'Main' 3 $MB) 'What uses the most space'
             $top=@($script:todayScan.Summary.TopSpace)
             Assert-Today (-not $top[0].InsideNote -and $top[1].InsideNote -like 'Part of*') 'A folder inside a larger listed folder is labelled, so sizes are not read as additive'
@@ -174,6 +190,13 @@ $todayTestTimer.Add_Tick({
             Assert-Today ((D 'TodayCleanupEstimate').Text -like 'Up to*') 'A declined review does not mark Today out of date'
             Update-SafeCleanupRows ([pscustomobject]@{Locations=@()})  # the hook a finished Safe Cleanup run calls
             Assert-Today ((D 'TodayCleanupEstimate').Text -like 'Measured before the cleanup at *' -and (D 'TodayCleanupNote').Text -like '*out of date*Scan again*') 'After a cleanup run, Today marks its cleanup sizes as out of date'
+            # Cancel while earlier results are shown: the running and cancelled states both relabel the earlier coverage.
+            Start-TodayTestScan $script:tst.Main 'Confirm'
+            Assert-Today ((D 'TodayScanCoverage').Text -like 'Showing the earlier scan from *. No unreadable folders were recorded*') 'While a new scan runs, the earlier coverage line names the earlier scan'
+            Invoke-TodayTestButton (C 'CancelActivity')
+            Assert-Today ($script:activity.State -eq 'Cancelled' -and (D 'TodayScanStatus').Foreground.ToString() -eq '#FF526277' -and (D 'TodayScanStatus').Text -like 'Scan cancelled at *earlier scan at*') 'Cancelling with earlier results: grey status that points to the earlier scan'
+            Assert-Today ((D 'TodayScanCoverage').Text -like 'Showing the earlier scan from *' -and (D 'TodayScanCoverage').Text -notlike '*Scan complete*' -and (D 'TodayResultsPanel').Visibility -eq 'Visible') 'Cancelling with earlier results keeps them, labelled as earlier, never "Scan complete"'
+            Save-TodayStateLook 'CancelledEarlier'
             # Engine failure: the earlier results stay, clearly labelled.
             $failure=Join-Path $script:tst.Base 'Failing-Engine.ps1';[IO.File]::WriteAllText($failure,'exit 3');$script:enginePath=$failure
             Start-TodayTestScan $script:tst.Main 'Failed'
@@ -183,7 +206,9 @@ $todayTestTimer.Add_Tick({
             $script:enginePath=$script:tst.OriginalEngine
             Assert-Today ($script:activity.State -eq 'Failed' -and (D 'TodayScanStatus').Text -like 'The scan did not finish*Nothing was changed.*earlier scan at*') 'A failed scan says so and labels the results as from the earlier scan'
             Assert-Today ((D 'TodayResultsPanel').Visibility -eq 'Visible' -and @($script:todayScan.Summary.CleanupOptions).Count -eq 4) 'Earlier results stay available after a failed scan'
-            Save-TodayShot 'Today-Failed'
+            Assert-Today ((D 'TodayScanStatus').Foreground.ToString() -eq '#FFB42318') 'A failed scan has its own (red) styling'
+            Assert-Today ((D 'TodayScanCoverage').Text -like 'Showing the earlier scan from *. No unreadable folders were recorded*' -and (D 'TodayScanCoverage').Text -notlike '*Scan complete*') 'After a failed scan the coverage line names the earlier scan, never "Scan complete"'
+            Save-TodayStateLook 'Failed';Save-TodayShot 'Today-Failed'
             # This scan starts from Full storage analysis (its own options); Today must still show its results.
             $script:SelfTestTarget=Join-Path $script:tst.Main 'Data';(C 'MinSizeText').Text='1';(C 'DepthCombo').SelectedIndex=2
             Show-Page 0 'Full storage analysis';Invoke-TodayTestButton (C 'StartScan')
@@ -212,7 +237,11 @@ $todayTestTimer.Add_Tick({
             Assert-Today ($script:activity.State -eq 'Complete') 'The partial-coverage scan completed'
             $s=Read-ScanSummaryFile
             Assert-Today ([int64]$s.AccessIssues -ge 1 -and $script:todayScan.Summary.Partial) "The unreadable folder is counted as an access issue ($($s.AccessIssues))"
-            Assert-Today ((D 'TodayScanCoverage').Text -like 'Partial coverage:*could not be read*may be larger*') 'Today labels the results as partial'
+            Assert-Today ((D 'TodayScanCoverage').Text -eq "Scan complete. Some folders couldn't be read. Results reflect the locations scanned." -and (D 'TodayScanCoverage').Foreground.ToString() -eq '#FF33445C') 'Complete scan with limited coverage: calm, non-warning headline'
+            Assert-Today ((D 'TodayScanCoverageDetail').Visibility -eq 'Visible' -and (D 'TodayScanCoverageDetail').Text -like "$([int64]$s.AccessIssues) folder* could not be read (access denied or in use)*") 'The skipped-folder count stays visible in the details line'
+            Assert-Today ((D 'TodayScanStatus').Text -like 'Scan finished at*' -and (D 'TodayScanStatus').Foreground.ToString() -eq '#FF18864B') 'A completed scan with limited coverage is still reported as complete, not failed'
+            Save-TodayStateLook 'CompleteLimited'
+            Assert-TodayStatesDistinct
             Assert-TopList (Get-ExpectedTop 'Partial' 3 $MB) 'Partial scan: What uses the most space (readable part)'
             Save-TodayShot 'Today-Partial'
             Assert-FixtureUnchanged 'after all scans'
@@ -248,7 +277,8 @@ $script:todaySelfTestStart={
         Assert-Today ($null -eq $script:scanProcess -and $script:activity.State -eq 'Cancelled') 'Cancel stops the scan'
         Assert-Today ((D 'TodayScanStatus').Text -like 'Scan cancelled at *Nothing was changed.' -and (D 'TodayResultsPanel').Visibility -eq 'Collapsed') 'Today reports the cancellation and shows no results'
         Assert-Today ((D 'TodayScanDrive').IsEnabled) 'The scan button is available again after cancelling'
-        Save-TodayShot 'Today-Cancelled'
+        Assert-Today ((D 'TodayScanStatus').Foreground.ToString() -eq '#FF526277') 'A cancelled scan has its own (neutral) styling'
+        Save-TodayStateLook 'Cancelled';Save-TodayShot 'Today-Cancelled'
         Assert-FixtureUnchanged 'after a cancelled scan'
         Start-TodayTestScan $script:tst.Main 'Main'
         $todayTestTimer.Start()

@@ -1,5 +1,5 @@
 #requires -Version 5.1
-# Today results model (1.7): turns one completed scan's findings into two short ranked lists.
+# Today results model (1.6.1): turns one completed scan's findings into two short ranked lists.
 # Pure and read-only: it never touches the file system, never decides cleanup eligibility (the rows carry the verdict
 # from Test-KnownSafeCleanupPath, Modules\CleanupPolicy.psm1) and never deletes anything. Safe Cleanup re-validates
 # every location at action time through its own review and confirmation.
@@ -110,11 +110,17 @@ function Get-ScanResultsSummary {
         $options.Add([pscustomobject]@{Rank=$options.Count+1;Name=(Get-ScanResultName $entry.Row);Size=(Format-ScanResultSize $entry.Bytes);Bytes=$entry.Bytes;Path=[string]$entry.Row.Path;DisplayPath=(Get-ScanResultDisplayPath ([string]$entry.Row.Path));Detail=[string]$(if($entry.Row.PSObject.Properties['Category']){$entry.Row.Category}else{''});InsideNote='';Eligible=$true;Row=$entry.Row})
     }
     $estimateText=if($outer.Count){"Up to $(Format-ScanResultSize $estimate) in $($outer.Count) location$(if($outer.Count -ne 1){'s'})"}else{'Nothing to clean safely'}
-    $coverage=if($AccessIssues -gt 0){"Partial coverage: $AccessIssues folder$(if($AccessIssues -ne 1){'s'}) could not be read (access denied or in use), so real sizes may be larger than shown."}else{'No unreadable folders were recorded in the scanned areas.'}
+    # Coverage of a COMPLETED scan (1.6.1 wording): a calm headline, with the skipped-folder count in a details line.
+    # Unreadable system folders are normal without administrator rights, so limited coverage is not shown as a warning;
+    # failed and cancelled scans have their own wording on Today (Set-TodayScanStatus).
+    $limited=($AccessIssues -gt 0)
+    $headline=if($limited){"Scan complete. Some folders couldn't be read. Results reflect the locations scanned."}else{'Scan complete. No unreadable folders were recorded in the scanned areas.'}
+    $detail=if($limited){"$AccessIssues folder$(if($AccessIssues -ne 1){'s'}) could not be read (access denied or in use), so real sizes may be larger than shown."}else{''}
+    $coverage=if($detail){"$headline $detail"}else{$headline}
     return [pscustomobject]@{
         TopSpace=$top.ToArray();CleanupOptions=$options.ToArray()
         CleanupEstimateBytes=$estimate;CleanupEstimateText=$estimateText;CleanupLocationCount=$outer.Count;CleanupHiddenCount=[math]::Max(0,$outer.Count-$options.Count);NestedCleanupCount=$nested
-        FindingCount=$valid.Count;AccessIssues=$AccessIssues;Partial=($AccessIssues -gt 0);CoverageText=$coverage
+        FindingCount=$valid.Count;AccessIssues=$AccessIssues;Partial=$limited;CoverageState=$(if($limited){'Limited'}else{'Full'});CoverageHeadline=$headline;CoverageDetail=$detail;CoverageText=$coverage
     }
 }
 

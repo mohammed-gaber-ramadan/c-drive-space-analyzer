@@ -1,4 +1,25 @@
-# Validation - 1.6.0
+# Validation - 1.6.1
+
+## 1.6.1 release candidate: Scan → understand → act (November 19, 2026)
+
+Windows 11 Pro 26200, Windows PowerShell 5.1. Branch `release/1.6.1`, from `main` at `f05abb0` (PR #17). The code was tested at `4257b77`; the only commit after it adds this section (documentation only). Every data path used an isolated `CDSA_DATA_ROOT` and disposable fixtures.
+
+- **Suite on `4257b77`, all passed:**
+  - the parse check
+  - Test-Maintenance, -ProgramReview, -Worker, -StorageCompanion, -CompanionWorker, -ReportsAndRetention, -SafeCleanup, -SafeCleanupWorker, -SafeCleanupFastMode, -AppData, -MigrationRetention and -CleanupResultsView
+  - **Test-ScanResultsView** (29 checks, including the new coverage headline and details)
+  - Test-ReleaseConsistency (12 checks for 1.6.1) and Test-BuildRelease
+  - Benchmark-Scan Quick and Benchmark-Cleanup small
+- **UI self-tests on `4257b77`, all passed:** `-CleanupSelfTest` (60 checks), `-ProgressSelfTest` (22), `-SettingsSelfTest` (44) and **`-TodayScanSelfTest` (175)**.
+- **The coverage wording `-TodayScanSelfTest` checks:**
+  - A completed scan with full coverage shows "Scan complete. No unreadable folders were recorded in the scanned areas."
+  - A completed scan with an unreadable fixture folder shows "Scan complete. Some folders couldn't be read. Results reflect the locations scanned." in the calm default colour. The skipped-folder count is in the details line, and the status is the green "Scan finished".
+  - A failed scan (red) and a cancelled scan (grey, with and without earlier results) keep their own wording. The earlier results' coverage line reads "Showing the earlier scan from HH:mm", never "Scan complete".
+  - All five states render differently.
+  - Ranking, the overlap rule, the cleanup total and every action are asserted exactly as in PR #17.
+- **Review:** a fresh-context AI review of the wording diff found 5 issues and 2 nits. All were fixed except one pre-existing edge, which is noted in the PR. This is not independent human assurance.
+- **Package:** the candidate ZIP, its SHA-256, the byte comparison with the commit and the run from the fresh extraction are recorded in the draft release PR. The package includes this file, so its hash cannot be stated here.
+- **Not verified:** a human click-through of the candidate, 150% display scaling, and a clean Windows VM.
 
 ## 1.6.0 release package (November 17, 2026)
 
