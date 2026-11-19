@@ -1,5 +1,11 @@
 # Validation - 1.6.1
 
+## 1.6.1 release package (November 19, 2026)
+
+The owner tested the candidate and accepted it. It was merged as `c70c1c5` (identical file contents to `61088d7`), and post-merge CI passed. The released ZIP was rebuilt from `c70c1c5` because the candidate file had been removed from the temp folder. Its 44 files are byte-identical to the commit. The ZIP's own hash differs from the candidate's only because the archive stores build timestamps. Checks on the released package:
+- release consistency: 12 checks
+- the Today scan self-test from a fresh extraction, with an isolated data folder: 175 checks
+
 ## 1.6.1 release candidate: Scan → understand → act (November 19, 2026)
 
 Windows 11 Pro 26200, Windows PowerShell 5.1. Branch `release/1.6.1`, from `main` at `f05abb0` (PR #17). The code was tested at `4257b77`; the only commit after it adds this section (documentation only). Every data path used an isolated `CDSA_DATA_ROOT` and disposable fixtures.

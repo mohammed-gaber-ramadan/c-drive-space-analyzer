@@ -2,7 +2,7 @@
 
 ## 1.6.1: Scan → understand → act
 
-Package: `C-Drive-Space-Analyzer-v1.6.1.zip` (release candidate; awaiting owner testing, not yet tagged). Open the app, scan C:, see what is taking up space, and know what to do next, without leaving Today.
+Package: `C-Drive-Space-Analyzer-v1.6.1.zip`. The owner tested the candidate and accepted it on 2026-11-19. Open the app, scan C:, see what is taking up space, and know what to do next, without leaving Today.
 
 ### What's new
 - **One-click Scan C: drive on Today.** It runs the same read-only scan as Full storage analysis, using your saved scan settings (Settings > Scan preferences). Progress and **Cancel scan** appear at the top of the window, and you stay on Today. **Advanced scan options** opens Full storage analysis for one-off changes.
