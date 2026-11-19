@@ -1,4 +1,4 @@
-# Validation - 1.6.0
+# Validation - 1.6.1
 
 ## 1.6.0 release package (November 17, 2026)
 

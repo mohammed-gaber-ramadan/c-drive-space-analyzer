@@ -30,6 +30,14 @@ function Set-TodayScanStatus([string]$State,[string]$Message=''){
         'Failed'{"The scan did not finish$(if($Message){': '+$Message.Trim().TrimEnd('.')}). Nothing was changed. You can try again, or use Advanced scan options.$earlier"}
         default{''}
     }
+    # Each outcome looks different: complete (green), cancelled (neutral grey), failed (red), running (default).
+    (D 'TodayScanStatus').Foreground=switch($State){'Complete'{'#18864B'}'Cancelled'{'#526277'}'Failed'{'#B42318'}default{'#33445C'}}
+    (D 'TodayScanStatus').FontWeight=$(if($State -eq 'Failed'){'SemiBold'}else{'Normal'})
+    # Earlier results stay visible after a failed or cancelled scan; their coverage line must not read as this scan's.
+    if($State -in 'Failed','Cancelled' -and $script:todayScan.Summary -and $script:todayScan.Completed){
+        $earlierCoverage=([string]$script:todayScan.Summary.CoverageHeadline) -replace '^Scan complete\.\s*',''
+        (D 'TodayScanCoverage').Text="Showing the earlier scan from $($script:todayScan.Completed.ToString('HH:mm')). $earlierCoverage"
+    }
 }
 function Read-TodayScanSummaryFile([string]$Folder){
     # Coverage and options from the scan's own Scan-Summary.json; a missing or unreadable file means coverage unknown.
@@ -64,10 +72,13 @@ function Update-TodayScanResults {
     $minimum=[int](Get-TodaySummaryValue $file 'MinimumSizeMB' (Get-TodayScanOptions).MinimumSizeMB)
     (D 'TodayCleanupEmpty').Text="No location the Safe Cleanup policy recognizes was found at or above your minimum folder size ($minimum MB) in this scan, so there is nothing to clean safely right now. The items under 'What uses the most space' need your own decision: open the folder or view the finding first."
     (D 'TodayCleanupEmpty').Visibility=$(if($options.Count){'Collapsed'}else{'Visible'})
-    $coverage=if($file){$summary.CoverageText}else{'Coverage unknown: this scan did not record which folders were readable.'}
-    if(Get-TodaySummaryValue $file 'Scoped' $false){$coverage+=' This scan covered a test folder only, not all of C:.'}
+    # Completed scan: calm headline (full or limited coverage); the skipped-folder count stays in the details line.
+    $coverage=if($file){$summary.CoverageHeadline}else{'Coverage unknown: this scan did not record which folders were readable.'}
+    $detail=if($file){$summary.CoverageDetail}else{''}
+    if(Get-TodaySummaryValue $file 'Scoped' $false){$detail=(($detail+' This scan covered a test folder only, not all of C:.').Trim())}
     (D 'TodayScanCoverage').Text=$coverage
-    (D 'TodayScanCoverage').Foreground=$(if($summary.Partial -or -not $file){'#8A5A00'}else{'#33445C'})
+    (D 'TodayScanCoverage').Foreground=$(if(-not $file){'#8A5A00'}else{'#33445C'})
+    (D 'TodayScanCoverageDetail').Text=$detail;(D 'TodayScanCoverageDetail').Visibility=$(if($detail){'Visible'}else{'Collapsed'})
     $depth=Get-TodaySummaryValue $file 'Depth' $null
     $how=if($file -and $null -ne $depth){"folders of at least $minimum MB, $depth level$(if([int]$depth -ne 1){'s'}) deep$(if(Get-TodaySummaryValue $file 'FullDriveTree' $false){', full C: folder tree'})"}else{'options not recorded'}
     (D 'TodayScanWhen').Text="Measured $($script:todayScan.Completed.ToString('yyyy-MM-dd HH:mm')) ($how). $($summary.FindingCount) findings in total. Sizes do not change until you scan again."

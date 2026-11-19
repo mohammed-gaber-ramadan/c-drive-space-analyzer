@@ -1,4 +1,28 @@
-# C Drive Space Analyzer 1.6.0
+# C Drive Space Analyzer 1.6.1
+
+## 1.6.1: Scan → understand → act
+
+Package: `C-Drive-Space-Analyzer-v1.6.1.zip` (release candidate; awaiting owner testing, not yet tagged). Open the app, scan C:, see what is taking up space, and know what to do next, without leaving Today.
+
+### What's new
+- **One-click Scan C: drive on Today.** It runs the same read-only scan as Full storage analysis, using your saved scan settings (Settings > Scan). Progress and **Cancel scan** appear at the top of the window, and you stay on Today. **Advanced scan options** opens Full storage analysis for one-off changes.
+- **Two ranked lists when the scan finishes:**
+  - **What uses the most space:** the five largest areas, with name, size and path. A folder inside a larger listed folder is marked "Part of … above - not extra space", and these sizes are never added together.
+  - **Safe cleanup options:** only locations the existing Safe Cleanup rules allow. The total reads "Up to … in N locations" and counts a location inside another one once.
+- **A next step on every result:**
+  - **Open folder** opens exactly that folder.
+  - **View finding** selects that row on Findings.
+  - **Review cleanup** ticks only that location on Safe Cleanup and starts nothing. You still review, confirm, and every safety check runs again before anything is deleted.
+- **Calmer coverage wording.** When some folders can't be read (normal for Windows system folders without administrator rights), Today says "Scan complete. Some folders couldn't be read. Results reflect the locations scanned." The number of skipped folders is in the details line. A cancelled or failed scan keeps its own wording and colour.
+- The scan report CSV has a new last column, `Bytes`. Each scan folder also gets a small `Scan-Summary.json` (coverage and options).
+
+### Upgrading from 1.6.0
+Close the app, then extract 1.6.1 over the old folder (or into a new folder). Your data folder (`%LOCALAPPDATA%\CDriveSpaceAnalyzer`) carries over unchanged. There is no migration, and quiet monitoring does not need to be turned off. To go back, extract 1.6.0 again; it ignores the new report files.
+
+### Known limits
+- Today's scan results are kept for the current session only. After a restart, scan again (or open the earlier report under Reports & History).
+- Checked at 100% display scaling only. Not yet checked at 150% or on a clean Windows VM.
+- On real drives, "What uses the most space" is led by broad areas (Users, Windows, ProgramData). A drill-down view is planned for "See what changed".
 
 ## 1.6.0
 
