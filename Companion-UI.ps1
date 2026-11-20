@@ -3,6 +3,9 @@ Import-Module (Join-Path $PSScriptRoot 'Modules\FreeSpaceTrend.psm1') -Force
 # The trend reads the History folder where full scans save snapshots and watched-folder checks save their state.
 # (Replaced only by Tests\TodayTrend-UI.SelfTest.ps1, which points it at disposable fixture folders.)
 $script:todayTrendHistory=$script:DataPaths.History;$script:todayTrend=$null
+Import-Module (Join-Path $PSScriptRoot 'Modules\TopGrowers.psm1') -Force
+# Top growing locations read the same History folder (Quiet-State.json). Tests\TodayGrowth-UI.SelfTest.ps1 points it at disposable folders.
+$script:todayGrowthHistory=$script:DataPaths.History;$script:todayGrowth=$null
 $script:companionControls=@{};$script:companionProcess=$null;$script:companionMode='';$script:companionFolder='';$script:storageProgram=$null;$script:companionPhase=0
 $script:companionHistory=$script:DataPaths.History
 if($CompanionSelfTest){$script:companionHistory=Join-Path $script:DataPaths.History ('Companion-Test-'+[guid]::NewGuid().ToString('N'));$testSettings=New-QuietSettings;$testSettings.WatchIds=@();Write-CompanionJson (Join-Path $script:companionHistory 'Quiet-Settings.json') $testSettings}
@@ -58,8 +61,33 @@ function Show-TodayTrend {
     (D 'TodayTrendLegend').Text=if($trend.GapCount){"Dots are saved measurements; higher means more free space. The line breaks where there is a gap of more than $($trend.GapDays) days."}else{'Dots are saved measurements; higher means more free space.'}
     [Windows.Automation.AutomationProperties]::SetName($chart,("Free-space chart. "+$trend.Headline+'. '+$trend.PeriodText))
 }
+function Update-TodayGrowth {
+    # Top growing watched locations (1.7): read-only over the saved watched-folder checks (Modules\TopGrowers.psm1). Never writes.
+    # A failure here only affects this card: it never stops a scan, a check or the rest of Today from showing.
+    try{Show-TodayGrowth}
+    catch{
+        $script:todayGrowth=$null;try{Write-UiError ('Top growing locations: '+$_.Exception.ToString())}catch{}
+        (D 'TodayGrowthHeadline').Text='Growing locations could not be shown';(D 'TodayGrowthPeriod').Text='Nothing was changed. Details were saved locally.'
+        foreach($n in 'TodayGrowthDetail','TodayGrowthMore','TodayGrowthSkipped'){Set-TodayTrendLine $n ''};(D 'TodayGrowthRows').Visibility='Collapsed'
+    }
+}
+function Show-TodayGrowth {
+    $g=Get-TopGrowingLocationsFromHistory -HistoryDirectory $script:todayGrowthHistory
+    $script:todayGrowth=$g
+    (D 'TodayGrowthHeadline').Text=$g.Headline;(D 'TodayGrowthHeadline').Foreground=$(if($g.GrowerCount -gt 0){'#B42318'}else{'#172033'})
+    Set-TodayTrendLine 'TodayGrowthPeriod' $g.PeriodText;Set-TodayTrendLine 'TodayGrowthDetail' $g.Detail;Set-TodayTrendLine 'TodayGrowthMore' $g.MoreText;Set-TodayTrendLine 'TodayGrowthSkipped' $g.SkippedText
+    (D 'TodayGrowthNote').Text=$g.Note
+    $rows=@($g.Rows);(D 'TodayGrowthRows').Visibility=$(if($rows.Count){'Visible'}else{'Collapsed'})
+    foreach($i in 1..3){
+        $row=D "TodayGrow$i";if($i -gt $rows.Count){$row.Visibility='Collapsed';continue}
+        $r=$rows[$i-1];$row.Visibility='Visible'
+        (D "TodayGrow${i}Rank").Text=[string]$r.Rank;(D "TodayGrow${i}Name").Text=$r.Name;(D "TodayGrow${i}Path").Text=$r.Path;(D "TodayGrow${i}Path").ToolTip=$r.Path
+        (D "TodayGrow${i}Detail").Text=$r.DetailText;(D "TodayGrow${i}Amount").Text='+'+(Format-TrendSize $r.IncreaseBytes)
+        [Windows.Automation.AutomationProperties]::SetName($row,("$($r.Name), $($r.IncreaseText). $($r.DetailText)"))
+    }
+}
 function Update-Today {
-    Update-TodayTrend
+    Update-TodayTrend;Update-TodayGrowth
     $summary=Get-TodaySummary $script:companionHistory
     (D 'TodayFree').Text=Format-CompanionSize $summary.Drive.Free;(D 'TodayHealth').Text=$summary.Health   # WHAT CHANGED is set by Update-TodayTrend
     (D 'TodayMonitor').Text=if($summary.MonitoringEnabled){'Enabled'}else{'Off'}

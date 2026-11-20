@@ -47,6 +47,29 @@
     <TextBlock Name="TodayTrendLegend" Foreground="#8795A8" FontSize="11" TextWrapping="Wrap" Margin="2,2,2,0"/>
    </StackPanel>
   </Grid></Border>
+  <Border Name="TodayGrowthCard" Style="{DynamicResource Card}"><StackPanel>
+   <TextBlock Text="Top growing locations" FontSize="19" FontWeight="SemiBold"/>
+   <TextBlock Name="TodayGrowthHeadline" FontSize="22" FontWeight="Bold" TextWrapping="Wrap" Margin="0,8,0,0"/>
+   <TextBlock Name="TodayGrowthPeriod" Foreground="#33445C" TextWrapping="Wrap" Margin="0,4,0,0"/>
+   <TextBlock Name="TodayGrowthDetail" Foreground="#33445C" TextWrapping="Wrap" Margin="0,4,0,0"/>
+   <StackPanel Name="TodayGrowthRows" Margin="0,8,0,0">
+    <Border Name="TodayGrow1" BorderBrush="#E4EAF2" BorderThickness="0,0,0,1" Padding="0,10"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <TextBlock Name="TodayGrow1Rank" Foreground="#8795A8" FontWeight="SemiBold" FontSize="15"/>
+     <StackPanel Grid.Column="1" Margin="0,0,12,0"><TextBlock Name="TodayGrow1Name" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/><TextBlock Name="TodayGrow1Path" Foreground="#627188" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/><TextBlock Name="TodayGrow1Detail" Foreground="#627188" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0"/></StackPanel>
+     <TextBlock Name="TodayGrow1Amount" Grid.Column="2" FontSize="18" FontWeight="Bold" Foreground="#B42318" VerticalAlignment="Center"/></Grid></Border>
+    <Border Name="TodayGrow2" BorderBrush="#E4EAF2" BorderThickness="0,0,0,1" Padding="0,10"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <TextBlock Name="TodayGrow2Rank" Foreground="#8795A8" FontWeight="SemiBold" FontSize="15"/>
+     <StackPanel Grid.Column="1" Margin="0,0,12,0"><TextBlock Name="TodayGrow2Name" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/><TextBlock Name="TodayGrow2Path" Foreground="#627188" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/><TextBlock Name="TodayGrow2Detail" Foreground="#627188" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0"/></StackPanel>
+     <TextBlock Name="TodayGrow2Amount" Grid.Column="2" FontSize="18" FontWeight="Bold" Foreground="#B42318" VerticalAlignment="Center"/></Grid></Border>
+    <Border Name="TodayGrow3" BorderBrush="#E4EAF2" BorderThickness="0,0,0,1" Padding="0,10"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <TextBlock Name="TodayGrow3Rank" Foreground="#8795A8" FontWeight="SemiBold" FontSize="15"/>
+     <StackPanel Grid.Column="1" Margin="0,0,12,0"><TextBlock Name="TodayGrow3Name" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/><TextBlock Name="TodayGrow3Path" Foreground="#627188" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/><TextBlock Name="TodayGrow3Detail" Foreground="#627188" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0"/></StackPanel>
+     <TextBlock Name="TodayGrow3Amount" Grid.Column="2" FontSize="18" FontWeight="Bold" Foreground="#B42318" VerticalAlignment="Center"/></Grid></Border>
+   </StackPanel>
+   <TextBlock Name="TodayGrowthMore" Foreground="#627188" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,6,0,0"/>
+   <TextBlock Name="TodayGrowthSkipped" Foreground="#8A5A00" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,6,0,0"/>
+   <TextBlock Name="TodayGrowthNote" Foreground="#8795A8" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
+  </StackPanel></Border>
   <UniformGrid Columns="3">
    <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="C: AVAILABLE" Foreground="#627188"/><TextBlock Name="TodayFree" FontSize="29" FontWeight="Bold" Margin="0,8,0,0"/><TextBlock Name="TodayHealth" Foreground="#1769E0" TextWrapping="Wrap"/></StackPanel></Border>
    <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="WHAT CHANGED" Foreground="#627188"/><TextBlock Name="TodayChange" FontSize="16" TextWrapping="Wrap" Margin="0,8,0,0"/><TextBlock Name="TodayChangeSource" Text="From saved scans and checks. Details in C: free-space trend above." Foreground="#627188" TextWrapping="Wrap" Margin="0,4,0,0"/></StackPanel></Border>
