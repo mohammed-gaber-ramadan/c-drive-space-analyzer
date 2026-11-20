@@ -108,6 +108,9 @@ function Test-TrendState([string]$Name,$Spec){
     }else{Assert-Trend ($gaps.Visibility -eq 'Collapsed') 'No gap line when there is no gap'}
     if($e.Skipped){Assert-Trend ($skipped.Visibility -eq 'Visible' -and $skipped.Text -eq "$($e.Skipped) saved records were skipped because they don't reliably describe C: free space.") "Skipped count shown: '$($skipped.Text)'"}
     else{Assert-Trend ($skipped.Visibility -eq 'Collapsed') 'No skipped line when nothing was skipped'}
+    $tile=(D 'TodayChange').Text
+    $expectTile=switch($e.State){'Empty'{'No saved C: measurements yet.'}'Single'{'One measurement so far. A change needs a second one.'}default{"Free space $(if($e.Change -lt 0){'fell'}else{'rose'}) by $(Format-TrendTestSize ([math]::Abs($e.Change))) over $($e.Duration), since $(Format-TrendTestLocal (Get-TrendTestTime $valid[0].H))."}}
+    Assert-Trend ($tile -eq $expectTile) "WHAT CHANGED tile tells the same story as the trend: '$tile'"
     $children=@((D 'TodayTrendChart').Children)
     $dots=@($children|Where-Object{$_ -is [Windows.Shapes.Ellipse]}).Count;$lines=@($children|Where-Object{$_ -is [Windows.Shapes.Polyline]}).Count
     Assert-Trend ($dots -eq $e.Dots -and $lines -eq $e.Lines) "Chart: $($e.Dots) dots (one per measurement) and $($e.Lines) line(s) (actual $dots, $lines)"
@@ -128,7 +131,7 @@ $script:trendSelfTestStart={
         # A trend that cannot be computed must only affect its own card.
         $script:trt.Phase='Fault';$script:todayTrendHistory=''   # no folder given: the trend cannot be computed
         (C 'NavToday').RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)));$window.UpdateLayout()
-        Assert-Trend ((D 'TodayTrendHeadline').Text -eq 'The free-space trend could not be shown' -and (D 'TodayTrendChartPanel').Visibility -eq 'Collapsed' -and $mainTabs.SelectedIndex -eq 7 -and (D 'TodayFree').Text) 'A failure shows a plain message on the trend card only; the rest of Today still loads'
+        Assert-Trend ((D 'TodayTrendHeadline').Text -eq 'The free-space trend could not be shown' -and (D 'TodayTrendChartPanel').Visibility -eq 'Collapsed' -and (D 'TodayChange').Text -eq 'Not available: the free-space trend could not be shown.' -and $mainTabs.SelectedIndex -eq 7 -and (D 'TodayFree').Text) 'A failure shows a plain message on the trend card only; the rest of Today still loads'
         $outcome='PASS'
     }catch{$detail=$_.Exception.Message+"`r`n"+$_.ScriptStackTrace;try{Write-UiError $detail;Save-TrendShot ('Failure-'+$script:trt.Phase)}catch{}}
     [IO.File]::WriteAllText((Join-Path $script:trt.Base 'SelfTest-Result.txt'),"$outcome`r`nChecks: $($script:trt.Checks)`r`n$detail`r`n`r`n"+($script:trt.Log -join "`r`n"))

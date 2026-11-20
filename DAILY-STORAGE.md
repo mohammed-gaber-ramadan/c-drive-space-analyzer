@@ -2,7 +2,7 @@
 
 ## Today
 
-The opening screen reads C: free space live. Other recommendations come from the last saved watched-folder check, with time and coverage shown. A fresh installation asks for a baseline. The last two checks provide free-space change, which can reflect unrelated application activity. The live low-space warning takes priority over saved alerts. Evidence shows exact paths before any action.
+The opening screen reads C: free space live. Other recommendations come from the last saved watched-folder check, with time and coverage shown. A fresh installation asks for a baseline. The **What changed** tile summarises the C: free-space trend (below) in one line, from the same saved scans and checks, so the two never disagree. Free-space change can reflect unrelated application activity. The live low-space warning takes priority over saved alerts. Evidence shows exact paths before any action.
 
 Quick checks cover selected hotspots, not the whole drive. Use Full storage analysis for partition investigation and to prepare the existing Safe Cleanup list. Neither quick checks nor app measurements automatically select items for removal.
 

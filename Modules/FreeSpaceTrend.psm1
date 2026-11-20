@@ -185,13 +185,15 @@ function Get-FreeSpaceTrend {
             $valuesText="$(Format-TrendSize $first.FreeBytes) free at the first measurement, $(Format-TrendSize $last.FreeBytes) free at the last."
         }
     }
+    # One-line summary for the WHAT CHANGED tile, from the same readings, so Today tells one story.
+    $shortText=switch($state){'Empty'{'No saved C: measurements yet.'}'Single'{'One measurement so far. A change needs a second one.'}default{"$headline over $(Format-TrendDuration $period), since $(Format-TrendTime $first.TimeUtc $TimeZone)."}}
     if($last){$lastText="Last measurement: $(Format-TrendTime $last.TimeUtc $TimeZone) (local time), $($sourceText[$last.Source])."}
     if($gaps.Count){$gapText="$($gaps.Count) gap$(if($gaps.Count -ne 1){'s'}) of more than $GapDays days without measurements (longest $(Format-TrendDuration $longest.Span), $(Format-TrendTime $longest.FromUtc $TimeZone) to $(Format-TrendTime $longest.ToUtc $TimeZone)). The change compares the first and last measurements only; nothing is assumed in between."}
     if($skipCount){$skipText="$skipCount saved record$(if($skipCount -ne 1){'s were'}else{' was'}) skipped because $(if($skipCount -ne 1){'they do'}else{'it does'})n't reliably describe C: free space."}
     if($notReadCount){$skipText=($skipText+" $notReadCount saved file$(if($notReadCount -ne 1){'s were'}else{' was'}) not read ($(@($notReasons.Keys) -join '; ')).").Trim()}
     return [pscustomobject]@{State=$state;Readings=$list;ReadingCount=$list.Count;DuplicateCount=$duplicates;SkippedCount=$skipCount;SkippedReasons=$reasons;NotReadCount=$notReadCount;NotReadReasons=$notReasons
         First=$first;Last=$last;ChangeBytes=$change;Direction=$direction;Period=$period;Gaps=$gaps.ToArray();GapCount=$gaps.Count;LongestGap=$longest;GapDays=$GapDays
-        Headline=$headline;PeriodText=$periodText;ValuesText=$valuesText;LastText=$lastText;GapText=$gapText;SkippedText=$skipText
+        Headline=$headline;PeriodText=$periodText;ValuesText=$valuesText;LastText=$lastText;GapText=$gapText;SkippedText=$skipText;ShortText=$shortText
         Note='From saved full scans and watched-folder checks only; the live C: AVAILABLE value is not included. Times are local. Free space also changes with Windows updates, downloads and other apps.'}
 }
 

@@ -29,6 +29,7 @@ function Update-TodayTrend {
     try{Show-TodayTrend}
     catch{
         $script:todayTrend=$null;try{Write-UiError ('Free-space trend: '+$_.Exception.ToString())}catch{}
+        (D 'TodayChange').Text='Not available: the free-space trend could not be shown.'
         (D 'TodayTrendChart').Children.Clear();(D 'TodayTrendHeadline').Text='The free-space trend could not be shown';(D 'TodayTrendHeadline').Foreground='#172033';(D 'TodayTrendPeriod').Text='Nothing was changed. Details were saved locally.'
         foreach($n in 'TodayTrendValues','TodayTrendLast','TodayTrendGaps','TodayTrendSkipped'){Set-TodayTrendLine $n ''};(D 'TodayTrendChartPanel').Visibility='Collapsed'
     }
@@ -37,6 +38,9 @@ function Show-TodayTrend {
     $chart=D 'TodayTrendChart';$chart.Children.Clear()
     $trend=Get-FreeSpaceTrendFromHistory -HistoryDirectory $script:todayTrendHistory
     $script:todayTrend=$trend
+    # The WHAT CHANGED tile summarises this same trend (until 1.7 it compared only the last two watched-folder checks,
+    # which could contradict the trend card on the same page).
+    (D 'TodayChange').Text=$trend.ShortText
     (D 'TodayTrendHeadline').Text=$trend.Headline;(D 'TodayTrendHeadline').Foreground=$(switch($trend.Direction){'Fell'{'#B42318'}'Rose'{'#18864B'}default{'#172033'}})
     (D 'TodayTrendPeriod').Text=$trend.PeriodText;Set-TodayTrendLine 'TodayTrendValues' $trend.ValuesText;Set-TodayTrendLine 'TodayTrendLast' $trend.LastText
     Set-TodayTrendLine 'TodayTrendGaps' $trend.GapText;Set-TodayTrendLine 'TodayTrendSkipped' $trend.SkippedText;(D 'TodayTrendNote').Text=$trend.Note
@@ -57,7 +61,7 @@ function Show-TodayTrend {
 function Update-Today {
     Update-TodayTrend
     $summary=Get-TodaySummary $script:companionHistory
-    (D 'TodayFree').Text=Format-CompanionSize $summary.Drive.Free;(D 'TodayHealth').Text=$summary.Health;(D 'TodayChange').Text=$summary.Change
+    (D 'TodayFree').Text=Format-CompanionSize $summary.Drive.Free;(D 'TodayHealth').Text=$summary.Health   # WHAT CHANGED is set by Update-TodayTrend
     (D 'TodayMonitor').Text=if($summary.MonitoringEnabled){'Enabled'}else{'Off'}
     if($summary.SnoozeUntilUtc){(D 'TodayMonitor').Text+=' / snoozed'}
     (D 'TodayChecked').Text='Last watched-folder check: '+$summary.LastChecked;(D 'TodayCoverage').Text=$summary.Coverage

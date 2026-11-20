@@ -84,6 +84,7 @@ Assert ($r['not drive C:'] -eq 1 -and $r['malformed JSON'] -eq 1 -and $r['time i
 Assert ($t.Headline -eq ('Free space fell by {0:N2} GB' -f 12.5)) "Headline: '$($t.Headline)'"
 Assert ($t.PeriodText -eq 'Over 18 days: 2026-11-01 09:00 to 2026-11-19 10:00, 6 measurements') "Period text: '$($t.PeriodText)'"
 Assert ($t.ValuesText -eq ('{0:N2} GB free at the first measurement, {1:N2} GB free at the last.' -f 40,27.5)) "Values text: '$($t.ValuesText)'"
+Assert ($t.ShortText -eq ('Free space fell by {0:N2} GB over 18 days, since 2026-11-01 09:00.' -f 12.5)) "WHAT CHANGED one-liner matches the trend: '$($t.ShortText)'"
 Assert ($t.LastText -eq 'Last measurement: 2026-11-19 10:00 (local time), watched-folder check.') "Last text: '$($t.LastText)'"
 Assert ($t.GapText -eq '1 gap of more than 7 days without measurements (longest 10 days, 2026-11-05 09:00 to 2026-11-15 09:00). The change compares the first and last measurements only; nothing is assumed in between.') "Gap text: '$($t.GapText)'"
 Assert ($t.SkippedText -eq "13 saved records were skipped because they don't reliably describe C: free space.") "Skipped text: '$($t.SkippedText)'"
@@ -95,6 +96,7 @@ Assert ($seg[0][0].X -eq 0 -and $seg[1][3].X -eq 300 -and $seg[0][0].Y -eq 0 -an
 $t=Get-FreeSpaceTrendFromHistory -HistoryDirectory (Join-Path $TestDirectory 'does-not-exist') -NowUtc $Now -TimeZone $UTC
 Assert ($t.State -eq 'Empty' -and $t.ReadingCount -eq 0 -and $null -eq $t.ChangeBytes -and $t.SkippedCount -eq 0 -and -not [IO.Directory]::Exists((Join-Path $TestDirectory 'does-not-exist'))) 'A missing History folder is Empty and is not created'
 Assert ($t.Headline -eq 'No saved C: measurements yet' -and $t.LastText -eq '' -and $t.GapText -eq '' -and $t.SkippedText -eq '' -and $t.ValuesText -eq '') 'Empty: no numbers, no last time, no gap, no skip line'
+Assert ($t.ShortText -eq 'No saved C: measurements yet.') 'Empty one-liner'
 $d=New-HistoryFolder 'empty-folder';$t=Get-FreeSpaceTrendFromHistory -HistoryDirectory $d -NowUtc $Now -TimeZone $UTC
 Assert ($t.State -eq 'Empty' -and @([IO.Directory]::GetFileSystemEntries($d)).Count -eq 0) 'An empty History folder is Empty and stays empty'
 $d=New-HistoryFolder 'only-invalid'
@@ -108,6 +110,7 @@ $d=New-HistoryFolder 'single'
 Write-Snapshot $d 'Snapshot-20261118-073000.json' (Snap '2026-11-18T07:30:00.0000000Z' ([int64](55.25*$GB)))
 $t=Invoke-ReadOnlyTrend $d 'Single reading'
 Assert ($t.State -eq 'Single' -and $t.ReadingCount -eq 1 -and $null -eq $t.ChangeBytes -and $null -eq $t.Period) 'One reading: Single, no change and no period are claimed'
+Assert ($t.ShortText -eq 'One measurement so far. A change needs a second one.') 'Single one-liner claims no change'
 Assert ($t.Headline -eq ('One measurement so far: {0:N2} GB free' -f 55.25) -and $t.PeriodText -eq 'Measured 2026-11-18 07:30. A change needs a second measurement.' -and $t.LastText -eq 'Last measurement: 2026-11-18 07:30 (local time), full scan.') "Single text: '$($t.Headline)' / '$($t.PeriodText)'"
 # Two copies of the same check (Current and its History entry) are still one reading.
 $d=New-HistoryFolder 'single-check'
@@ -124,6 +127,7 @@ Assert ($t.State -eq 'Normal' -and $t.ChangeBytes -eq 512*1048576 -and $t.Headli
 $x=@([pscustomobject]@{TimeUtc=$Now.AddMinutes(-40);FreeBytes=5*$GB;CapacityBytes=$null;Source='Watched-folder check';Origin='a'},[pscustomobject]@{TimeUtc=$Now.AddMinutes(-10);FreeBytes=5*$GB;CapacityBytes=$null;Source='Watched-folder check';Origin='b'})
 $t=Get-FreeSpaceTrend -Readings $x -TimeZone $UTC
 Assert ($t.State -eq 'Normal' -and $t.ChangeBytes -eq 0 -and $t.Direction -eq 'Unchanged' -and $t.Headline -eq 'Free space did not change' -and $t.PeriodText -like 'Over 30 minutes:*') 'Equal readings: did not change, over 30 minutes'
+Assert ($t.ShortText -like 'Free space did not change over 30 minutes, since *.') "Unchanged one-liner: '$($t.ShortText)'"
 
 # ==== 5. Gap threshold boundary and ordering ======================================================================
 function New-TestReading([datetime]$At,[int64]$Free,[string]$Source='Full scan'){[pscustomobject]@{TimeUtc=$At;FreeBytes=$Free;CapacityBytes=$null;Source=$Source;Origin=''}}
