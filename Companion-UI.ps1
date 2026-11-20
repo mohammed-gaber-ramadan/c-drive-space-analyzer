@@ -82,7 +82,7 @@ function Get-TodayGrowthAssociations {
     if($null -ne $script:todayGrowthPrograms){$programs=@($script:todayGrowthPrograms);$text='the program list';$key='seam:'+[Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($script:todayGrowthPrograms)}
     else{
         $session=$null;try{$session=@($script:programs)}catch{}
-        if($session -and $session.Count){$programs=$session;$text='the program list loaded in this session';$key='session:'+[Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($script:programs)}
+        if($session -and $session.Count){$programs=$session;$text='the program list loaded in this session';$key='session:'+[Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($script:programs)+':'+$session.Count}
         else{
             $inv=Read-LatestProgramInventory -ReportsDirectory $script:DataPaths.Reports
             if($inv.State -eq 'Read' -and @($inv.Programs).Count){$programs=@($inv.Programs);$text="the program inventory saved $($inv.TimeText)";$key='saved:'+$inv.Folder+':'+[Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($inv)}

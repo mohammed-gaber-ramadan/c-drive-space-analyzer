@@ -30,18 +30,29 @@ $script:BasisText=@{Known='known application profile';Package='Store package fol
 
 function Get-AttributionField($Object,[string]$Name){if($null -ne $Object -and $Object -isnot [string] -and $Object.PSObject.Properties[$Name]){return $Object.$Name};return $null}
 
+function Test-KnownProgramName([string]$Name){
+    # Whole-name patterns for the programs App storage lists as known profiles (StorageCompanion.psm1 Get-AppStorageLocations).
+    return ($Name.Trim() -match '^(?i)(Microsoft OneDrive|OneDrive|Google Drive|Google Drive for desktop|Microsoft Visual Studio Code( \((User|System)\))?|Visual Studio Code( \((User|System)\))?|VS Code|Cursor|OpenAI Codex|Codex)$')
+}
 function Get-ProgramAssociations {
     # Programs (saved inventory records) -> flat association rows {ProgramId, App, Root, Basis}. Uses App storage's own mapping; a program it cannot map is skipped.
     param($Programs,[int]$Max=$script:AttributionMaxPrograms)
-    $out=[Collections.Generic.List[object]]::new();$n=0
+    $out=[Collections.Generic.List[object]]::new();$n=0;$incomplete=$false
     foreach($p in @($Programs)){
         if($null -eq $p -or $p -is [string]){continue};$n++;if($n -gt $Max){break}
         try{
             $name=[string](Get-AttributionField $p 'Name');if([string]::IsNullOrWhiteSpace($name)){continue}
             $id=[string](Get-AttributionField $p 'Id');if([string]::IsNullOrWhiteSpace($id)){$id='name:'+$name}
-            foreach($l in @(Get-AppStorageLocations $p)){$b=Get-AttributionField $l 'Basis';if($b -is [string] -and $b){$out.Add([pscustomobject]@{ProgramId=$id;App=$name.Trim();Root=[string]$l.Path;Basis=$b})}}
-        }catch{}   # one odd record never stops the others
+            foreach($l in @(Get-AppStorageLocations $p)){
+                $b=Get-AttributionField $l 'Basis'
+                # App storage picks its "known profiles" with loose name patterns (e.g. "Visual Studio Code Insiders" also matches). Attribution trusts
+                # a Known profile only when the whole program name is the expected one; otherwise it is only a weak, name-like claim.
+                if($b -eq 'Known' -and -not (Test-KnownProgramName $name)){$b='KnownLoose'}
+                if($b -is [string] -and $b){$out.Add([pscustomobject]@{ProgramId=$id;App=$name.Trim();Root=[string]$l.Path;Basis=$b})}
+            }
+        }catch{$incomplete=$true}   # a program that could not be mapped might have claimed a folder, so "exactly one program" can no longer be proven
     }
+    if($incomplete -or $n -gt $Max){$out.Add([pscustomobject]@{ProgramId='';App='';Root='';Basis='Incomplete'})}
     return $out.ToArray()
 }
 
@@ -92,11 +103,14 @@ function Get-GrowthAttribution {
         $claims.Add([pscustomobject]@{Id=[string](Get-AttributionField $a 'ProgramId');App=[string](Get-AttributionField $a 'App');Root=[string](Get-AttributionField $a 'Root');RootKey=$rootKey;Basis=[string](Get-AttributionField $a 'Basis');Exact=($key -eq $rootKey)})
     }
     if($claims.Count -eq 0){return New-AttributionResult 'Unknown' 'Unmapped' '' '' 'No app is associated with this folder in App storage.'}
+    # Associations flagged incomplete (a program could not be mapped, or the list was cut off): uniqueness cannot be proven, so nothing is named.
+    $incomplete=@($Associations|Where-Object{(Get-AttributionField $_ 'Basis') -eq 'Incomplete'}).Count -gt 0
     $programs=@($claims|Group-Object Id);$strong=@($claims|Where-Object{$_.Basis -in $script:StrongBasis});$strongIds=@($strong|ForEach-Object Id|Select-Object -Unique)
     if($programs.Count -gt 1){
         $names=@($claims|ForEach-Object App|Select-Object -Unique|Sort-Object);$shown=@($names|Select-Object -First 3)
         return New-AttributionResult 'Unknown' 'Ambiguous' '' '' "More than one program is associated with this folder in App storage ($($shown -join ', ')$(if($names.Count -gt 3){', ...'})), so no single app is named." $names
     }
+    if($strongIds.Count -eq 1 -and $incomplete){return New-AttributionResult 'Unknown' 'Incomplete' '' '' 'The program list could not be read completely, so it cannot be shown that only one program is linked to this folder. No app is named.'}
     if($strongIds.Count -eq 1){
         # Most specific strong claim for the one program (longest root) is quoted as the evidence.
         $c=@($strong|Sort-Object @{Expression={$_.RootKey.Length};Descending=$true})[0];$what=$script:BasisText[$c.Basis]
@@ -105,6 +119,7 @@ function Get-GrowthAttribution {
     }
     $app=[string]$claims[0].App
     if(@($claims|Where-Object{$_.Basis -eq 'Install'}).Count){return New-AttributionResult 'Unknown' 'Shared' '' '' "This folder is inside an installation folder registered by $app. App storage marks such folders as possibly shared, so no app is named." @($app)}
+    if(@($claims|Where-Object{$_.Basis -eq 'KnownLoose'}).Count){return New-AttributionResult 'Unknown' 'NameOnly' '' '' "Only a loosely matching program name ($app) points at this folder, which is not enough to name an app." @($app)}
     return New-AttributionResult 'Unknown' 'NameOnly' '' '' "Only a folder with the same name as $app was found. A matching name alone is not enough to name an app." @($app)
 }
 

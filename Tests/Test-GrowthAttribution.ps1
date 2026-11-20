@@ -125,6 +125,17 @@ try{
     Assert ($r.Status -eq 'Unknown' -and $r.Reason -eq 'Unmapped') 'User temporary data has no association: Unmapped'
     $r=Get-GrowthAttribution (Row "$P\Shared\cache") $mapped
     Assert ($r.Status -eq 'Unknown' -and $r.Reason -eq 'Shared') 'A cache inside a registered installation folder: Shared'
+    # Review findings: (a) a loose name match is not a known profile; (b) a program that cannot be mapped means uniqueness is unproven.
+    $insiders=@(Get-ProgramAssociations @([pscustomobject]@{Id='v1';Name='Visual Studio Code Insiders';Publisher='Microsoft';InstallLocation='';Kind='Desktop'}))
+    Assert (@($insiders|Where-Object{$_.Root -eq "$R2\Code"})[0].Basis -eq 'KnownLoose') '"Visual Studio Code Insiders" matches App storage''s VS Code pattern only loosely: not a Known profile'
+    $r=Get-GrowthAttribution (Row "$R2\Code\CachedData") $insiders $noLinks
+    Assert ($r.Status -eq 'Unknown' -and $r.Reason -eq 'NameOnly' -and $r.App -eq '') 'A stale stable-VS Code folder is NOT attributed to "Visual Studio Code Insiders"'
+    $partial=@(Get-ProgramAssociations @([pscustomobject]@{Id='i1';Name='Microsoft OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'},[pscustomobject]@{Id='bad';Name='Broken record'}))   # no Publisher/InstallLocation: App storage cannot map it
+    Assert (@($partial|Where-Object{$_.Basis -eq 'Incomplete'}).Count -eq 1) 'A program that cannot be mapped marks the associations incomplete'
+    $r=Get-GrowthAttribution (Row "$L2\Microsoft\OneDrive\logs") $partial $noLinks
+    Assert ($r.Status -eq 'Unknown' -and $r.Reason -eq 'Incomplete' -and $r.App -eq '') 'With incomplete associations the otherwise unique OneDrive match is not named'
+    $capped=@(Get-ProgramAssociations @($programs[0],$programs[1],$programs[2]) -Max 2)
+    Assert (@($capped|Where-Object{$_.Basis -eq 'Incomplete'}).Count -eq 1) 'A program list cut off at the cap is marked incomplete'
     $env:LOCALAPPDATA=$savedEnv.LOCALAPPDATA;$env:APPDATA=$savedEnv.APPDATA;$env:USERPROFILE=$savedEnv.USERPROFILE
 
     # ==== 4. Saved program inventory (Reports\Maintenance-*), read-only ==============================================
