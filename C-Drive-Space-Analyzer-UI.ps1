@@ -1,5 +1,5 @@
 #requires -Version 5.1
-param([switch]$SelfTest,[string]$SelfTestTarget,[switch]$MaintenanceSelfTest,[switch]$MaintenanceCancelSelfTest,[switch]$CompanionSelfTest,[switch]$ProgressSelfTest,[switch]$CleanupSelfTest,[switch]$CleanupRestartSelfTest,[switch]$SettingsSelfTest,[switch]$TodayScanSelfTest)
+param([switch]$SelfTest,[string]$SelfTestTarget,[switch]$MaintenanceSelfTest,[switch]$MaintenanceCancelSelfTest,[switch]$CompanionSelfTest,[switch]$ProgressSelfTest,[switch]$CleanupSelfTest,[switch]$CleanupRestartSelfTest,[switch]$SettingsSelfTest,[switch]$TodayScanSelfTest,[switch]$TodayTrendSelfTest)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Xaml
@@ -9,7 +9,7 @@ $enginePath=Join-Path $PSScriptRoot 'C-Drive-Space-Analyzer.ps1'
 
 # Per-user data folder and shared settings (1.6.6, Modules\AppData.psm1). Self-tests never touch the real data folder:
 # without an explicit CDSA_DATA_ROOT they get a disposable one, and they do not import the app folder's data.
-$script:IsSelfTest=[bool]($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest -or $ProgressSelfTest -or $CleanupSelfTest -or $CleanupRestartSelfTest -or $SettingsSelfTest -or $TodayScanSelfTest)
+$script:IsSelfTest=[bool]($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest -or $ProgressSelfTest -or $CleanupSelfTest -or $CleanupRestartSelfTest -or $SettingsSelfTest -or $TodayScanSelfTest -or $TodayTrendSelfTest)
 if($script:IsSelfTest -and -not $env:CDSA_DATA_ROOT){$env:CDSA_DATA_ROOT=Join-Path $env:TEMP ('CDSA-SelfTest-'+[guid]::NewGuid().ToString('N'))}
 $script:AppVersion=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
 $script:DataPaths=Invoke-StartupDataMaintenance -AppDirectory $PSScriptRoot -AppVersion $script:AppVersion -NoMigration:$script:IsSelfTest
@@ -143,7 +143,7 @@ $timer.Add_Tick({
   if(-not $script:scanProcess.HasExited){$quiet=(Get-Date)-$script:lastProgressUpdate;$health=if($quiet.TotalSeconds -gt 90){'No recent progress update; a folder may be slow. You can cancel.'}else{'Scan process is running.'};$heartbeatText.Text="$health  Elapsed: $($elapsed.ToString('hh\:mm\:ss'))  Process: $($script:scanProcess.Id)";return}
   $timer.Stop();$script:scanProcess.WaitForExit();$exitCode=[int]$script:scanProcess.ExitCode;Set-ScanningState $false
   if($exitCode -ne 0){$detail='';if(Test-Path $script:errorFile){$rawError=[string](Get-Content -Raw $script:errorFile -ErrorAction SilentlyContinue);if(-not [string]::IsNullOrWhiteSpace($rawError)){$detail=$rawError.Trim()}};$scanStatus.Text="The scan engine stopped with exit code $exitCode.";$heartbeatText.Text=if($detail){'Error: '+(($detail -split "`r?`n")[0])}else{'The scan did not complete. No cleanup was performed.'};$footer.Text='Analysis failed';Complete-Activity $scanStatus.Text 'Failed';Set-TodayScanStatus 'Failed' "the scan engine stopped with exit code $exitCode";if($detail -and -not $ProgressSelfTest){[Windows.MessageBox]::Show($detail,'Scan error details')};return}
-  Load-ScanResults;if($SelfTest -and $SelfTestTarget -and $script:allRows.Count -eq 0){throw 'The storage UI self-test requires a fixture of at least 1 MB and nonempty findings.'};$scanProgress.Value=100;$percentText.Text='100%';$scanStatus.Text="Analysis complete. $($script:allRows.Count) findings loaded.";$heartbeatText.Text="Completed in $($elapsed.ToString('hh\:mm\:ss')).";$footer.Text='Analysis complete - Results ready';Update-TodayScanResults;Complete-Activity $scanStatus.Text;Set-TodayScanStatus 'Complete';if($script:scanOrigin -eq 'Today'){Show-Page 7 'Today';$window.UpdateLayout();(D 'TodayResultsPanel').BringIntoView()}else{Show-Page 0 'Full storage analysis'};if($SelfTest){$window.Tag='PASS';$window.Close()}
+  Load-ScanResults;if($SelfTest -and $SelfTestTarget -and $script:allRows.Count -eq 0){throw 'The storage UI self-test requires a fixture of at least 1 MB and nonempty findings.'};$scanProgress.Value=100;$percentText.Text='100%';$scanStatus.Text="Analysis complete. $($script:allRows.Count) findings loaded.";$heartbeatText.Text="Completed in $($elapsed.ToString('hh\:mm\:ss')).";$footer.Text='Analysis complete - Results ready';Update-TodayScanResults;Update-TodayTrend;Complete-Activity $scanStatus.Text;Set-TodayScanStatus 'Complete';if($script:scanOrigin -eq 'Today'){Show-Page 7 'Today';$window.UpdateLayout();(D 'TodayResultsPanel').BringIntoView()}else{Show-Page 0 'Full storage analysis'};if($SelfTest){$window.Tag='PASS';$window.Close()}
  }catch{$timer.Stop();Set-ScanningState $false;$message=$_.Exception.ToString();Write-UiError $message;$scanStatus.Text='The interface could not finish processing the scan result.';$heartbeatText.Text=$_.Exception.Message;$footer.Text='Interface error - details saved';Complete-Activity $_.Exception.Message 'Failed';Set-TodayScanStatus 'Failed' 'the results could not be shown (details saved locally)';if($SelfTest){$window.Tag='FAIL';$window.Close()}elseif(-not $ProgressSelfTest){[Windows.MessageBox]::Show($_.Exception.Message,'Interface error')}}
 })
 (C 'StartScan').Add_Click({Start-Analysis});(C 'StartScanTop').Add_Click({Start-Analysis})
@@ -176,6 +176,7 @@ if($SelfTest){$window.Add_ContentRendered({(C 'MinSizeText').Text='1';Start-Anal
 if($ProgressSelfTest){. (Join-Path $PSScriptRoot 'Tests\Progress-UI.SelfTest.ps1')}
 if($SettingsSelfTest){. (Join-Path $PSScriptRoot 'Tests\Settings-UI.SelfTest.ps1')}
 if($TodayScanSelfTest){. (Join-Path $PSScriptRoot 'Tests\TodayScan-UI.SelfTest.ps1')}
+if($TodayTrendSelfTest){. (Join-Path $PSScriptRoot 'Tests\TodayTrend-UI.SelfTest.ps1')}
 [void]$window.ShowDialog()
 if($CleanupSelfTest -or $CleanupRestartSelfTest){Complete-CleanupSelfTest}
 if($script:IsSelfTest -and $window.Tag -ne 'PASS'){exit 1}

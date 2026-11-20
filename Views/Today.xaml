@@ -31,9 +31,25 @@
     </StackPanel></Border>
    </Grid>
   </StackPanel>
+  <Border Name="TodayTrendCard" Style="{DynamicResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <StackPanel Margin="0,0,20,0"><TextBlock Text="C: free-space trend" FontSize="19" FontWeight="SemiBold"/>
+    <TextBlock Name="TodayTrendHeadline" FontSize="22" FontWeight="Bold" TextWrapping="Wrap" Margin="0,8,0,0"/>
+    <TextBlock Name="TodayTrendPeriod" Foreground="#33445C" TextWrapping="Wrap" Margin="0,4,0,0"/>
+    <TextBlock Name="TodayTrendValues" Foreground="#33445C" TextWrapping="Wrap" Margin="0,3,0,0"/>
+    <TextBlock Name="TodayTrendLast" Foreground="#627188" TextWrapping="Wrap" Margin="0,3,0,0"/>
+    <TextBlock Name="TodayTrendGaps" Foreground="#8A5A00" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,6,0,0"/>
+    <TextBlock Name="TodayTrendSkipped" Foreground="#8A5A00" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,4,0,0"/>
+    <TextBlock Name="TodayTrendNote" Foreground="#8795A8" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
+   </StackPanel>
+   <StackPanel Name="TodayTrendChartPanel" Grid.Column="1" VerticalAlignment="Center" Width="380">
+    <Border Background="#F4F7FC" CornerRadius="8" Padding="8"><Canvas Name="TodayTrendChart" Width="364" Height="96" ClipToBounds="True"/></Border>
+    <Grid Margin="2,4,2,0"><TextBlock Name="TodayTrendAxisStart" Foreground="#8795A8" FontSize="11" HorizontalAlignment="Left"/><TextBlock Name="TodayTrendAxisEnd" Foreground="#8795A8" FontSize="11" HorizontalAlignment="Right"/></Grid>
+    <TextBlock Name="TodayTrendLegend" Foreground="#8795A8" FontSize="11" TextWrapping="Wrap" Margin="2,2,2,0"/>
+   </StackPanel>
+  </Grid></Border>
   <UniformGrid Columns="3">
    <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="C: AVAILABLE" Foreground="#627188"/><TextBlock Name="TodayFree" FontSize="29" FontWeight="Bold" Margin="0,8,0,0"/><TextBlock Name="TodayHealth" Foreground="#1769E0" TextWrapping="Wrap"/></StackPanel></Border>
-   <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="WHAT CHANGED" Foreground="#627188"/><TextBlock Name="TodayChange" FontSize="16" TextWrapping="Wrap" Margin="0,8,0,0"/></StackPanel></Border>
+   <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="WHAT CHANGED" Foreground="#627188"/><TextBlock Name="TodayChange" FontSize="16" TextWrapping="Wrap" Margin="0,8,0,0"/><TextBlock Name="TodayChangeSource" Text="From saved scans and checks. Details in C: free-space trend above." Foreground="#627188" TextWrapping="Wrap" Margin="0,4,0,0"/></StackPanel></Border>
    <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="QUIET MONITORING" Foreground="#627188"/><TextBlock Name="TodayMonitor" FontSize="22" FontWeight="SemiBold" Margin="0,8,0,0"/><TextBlock Name="TodayChecked" Foreground="#627188" TextWrapping="Wrap"/></StackPanel></Border>
   </UniformGrid>
   <Border Style="{DynamicResource Card}"><StackPanel><TextBlock Text="Recommended next actions" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14"/>

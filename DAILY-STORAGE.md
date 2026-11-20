@@ -2,7 +2,7 @@
 
 ## Today
 
-The opening screen reads C: free space live. Other recommendations come from the last saved watched-folder check, with time and coverage shown. A fresh installation asks for a baseline. The last two checks provide free-space change, which can reflect unrelated application activity. The live low-space warning takes priority over saved alerts. Evidence shows exact paths before any action.
+The opening screen reads C: free space live. Other recommendations come from the last saved watched-folder check, with time and coverage shown. A fresh installation asks for a baseline. The **What changed** tile summarises the C: free-space trend (below) in one line, from the same saved scans and checks, so the two never disagree. Free-space change can reflect unrelated application activity. The live low-space warning takes priority over saved alerts. Evidence shows exact paths before any action.
 
 Quick checks cover selected hotspots, not the whole drive. Use Full storage analysis for partition investigation and to prepare the existing Safe Cleanup list. Neither quick checks nor app measurements automatically select items for removal.
 
@@ -14,6 +14,18 @@ Quick checks cover selected hotspots, not the whole drive. Use Full storage anal
 - **Safe cleanup options**: only locations the existing Safe Cleanup policy marks eligible (`Modules\CleanupPolicy.psm1`). The total is labelled "Up to ..." and counts a location inside another eligible location once. **Review cleanup** only pre-selects that one location on the Safe Cleanup page (clearing other ticks); nothing is measured or deleted until the user starts the existing review and confirms, and every action-time check still applies.
 
 The card also states coverage, from the scan's `Scan-Summary.json`. A completed scan with full coverage says "Scan complete. No unreadable folders were recorded in the scanned areas." A completed scan where some folders could not be read (normal for system folders without administrator rights) says, calmly, "Scan complete. Some folders couldn't be read. Results reflect the locations scanned.", with the skipped-folder count in the details line underneath. The card also says when the sizes were measured and with which options. A cancelled scan (grey) or a failed scan (red) has its own status wording, says nothing was changed, and labels any results shown as coming from the earlier scan, including their coverage line. Results are kept for the current session only; a later version may show the last scan after a restart.
+
+### C: free-space trend (in development for 1.7, not yet released)
+
+Below the scan card, Today shows how C: free space changed between the first and the last **saved** measurement: the amount and direction ("fell by" / "rose by", GB or MB), the period (its length and both dates and times), the free space at each end, the time of the last measurement (local time, and whether it came from a full scan or a watched-folder check), and a small chart with one dot per measurement. The live **C: AVAILABLE** value is not part of the trend, and no new measurement is taken to draw it.
+
+- **Sources:** full-scan snapshots (`History\Snapshot-yyyyMMdd-HHmmss.json`) and the watched-folder check state (`History\Quiet-State.json`: the latest and previous check plus its list of up to 60 earlier readings). Both measure C: only. Only the newest 1,000 snapshot files are read.
+- **What counts:** a record is used only when its JSON parses, any drive it names is C:, free space is a whole number of bytes from 0 to the drive size, and its time carries a time zone and is not in the future. The earlier-check list stores no drive size, so it is checked against the size recorded in the same file. Anything else is skipped and counted ("N saved records were skipped..."), never repaired or deleted. Readings in the same second count once; a full scan is kept over a check.
+- **States:** no measurement ("No saved C: measurements yet" and how to make one), one measurement (its value and time; a change needs a second one), two or more (the change), and gaps. When two measurements are more than **7 days** apart the card says so, with the longest gap's dates, and the chart's line breaks there. Nothing is assumed between two measurements; the change compares only the first and the last.
+- **Not read:** files beyond the read limit, linked files (not followed) and files in use at that moment are listed separately ("N saved files were not read ..."), because nothing is known about them.
+- **Read-only:** the trend never writes, moves or deletes anything. A trend that cannot be read shows a short message on its own card only. Parsed snapshots are kept in memory while the app runs (snapshots never change once saved), so opening Today does not re-read them all.
+- **Limits:** a full scan's time is when it saved its snapshot, at the end of the scan; free space was read near its start, so on a long scan the time shown can be a few minutes late. Full scans record total free space (Windows `FreeSpace`); checks record the space available to you (`AvailableFreeSpace`). They are the same unless disk quotas are set, in which case the two kinds of reading can differ. Readings saved while the PC clock was ahead count as "in the future" and are skipped until that time passes.
+- **Not yet:** which locations grew and which application probably caused it come in later increments of 1.7.
 
 ## Application storage details
 

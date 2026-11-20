@@ -25,6 +25,7 @@ Windows PowerShell 5.1 and WPF; no downloaded runtime or third-party packages.
 | Companion-UI.ps1 | Today, app storage and monitoring interaction, shared locking and cancellation |
 | TodayScan-UI.ps1 | Today's one-click scan (`Start-Analysis 'Today'`, saved scan settings) and results card; actions only navigate (Open folder, View finding, pre-select for Review cleanup) |
 | Modules/ScanResults.psm1 | Pure Today results model: ranked largest areas (overlap labelled, never summed) and cleanup options (policy verdict from the rows, nested locations counted once). Reads the scan's `Bytes` CSV column and `Scan-Summary.json` (SchemaVersion 1) |
+| Modules/FreeSpaceTrend.psm1 | Read-only C: free-space trend for Today (1.7): reads saved `History\Snapshot-*.json` and `History\Quiet-State.json`, skips and counts invalid records, merges same-second duplicates, reports gaps of more than 7 days. Pure trend and chart-geometry functions; never writes. Drawn by `Update-TodayTrend` in Companion-UI.ps1 |
 | Quiet-Monitor.ps1 | Optional short-lived scheduled process, overlap mutex and new-alert notifications |
 | Views/*.xaml | New page layouts |
 | Tests/*.ps1 | Disposable-fixture regression and worker integration tests |

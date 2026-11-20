@@ -143,6 +143,8 @@ $todayTestTimer.Add_Tick({
             Assert-Today ([int64]$s.AccessIssues -eq 0 -and (D 'TodayScanCoverage').Text -eq 'Scan complete. No unreadable folders were recorded in the scanned areas.') 'Complete scan with full coverage: calm headline'
             Assert-Today ((D 'TodayScanCoverageDetail').Text -notlike '*could not be read*') 'No skipped-folder count when nothing was skipped'
             Save-TodayStateLook 'CompleteFull'
+            # The free-space trend is refreshed from the snapshot this scan saved (same C: reading as its Scan-Summary.json).
+            Assert-Today ($script:todayTrend -and $script:todayTrend.Last -and $script:todayTrend.Last.Source -eq 'Full scan' -and $script:todayTrend.Last.FreeBytes -eq [int64]$s.FreeBytes -and (D 'TodayTrendLast').Text -like 'Last measurement: *full scan.') "After the scan, the free-space trend shows its saved reading ($([int64]$s.FreeBytes) bytes free)"
             Assert-TopList (Get-ExpectedTop 'Main' 3 $MB) 'What uses the most space'
             $top=@($script:todayScan.Summary.TopSpace)
             Assert-Today (-not $top[0].InsideNote -and $top[1].InsideNote -like 'Part of*') 'A folder inside a larger listed folder is labelled, so sizes are not read as additive'

@@ -1,4 +1,8 @@
 Import-Module (Join-Path $PSScriptRoot 'Modules\StorageCompanion.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Modules\FreeSpaceTrend.psm1') -Force
+# The trend reads the History folder where full scans save snapshots and watched-folder checks save their state.
+# (Replaced only by Tests\TodayTrend-UI.SelfTest.ps1, which points it at disposable fixture folders.)
+$script:todayTrendHistory=$script:DataPaths.History;$script:todayTrend=$null
 $script:companionControls=@{};$script:companionProcess=$null;$script:companionMode='';$script:companionFolder='';$script:storageProgram=$null;$script:companionPhase=0
 $script:companionHistory=$script:DataPaths.History
 if($CompanionSelfTest){$script:companionHistory=Join-Path $script:DataPaths.History ('Companion-Test-'+[guid]::NewGuid().ToString('N'));$testSettings=New-QuietSettings;$testSettings.WatchIds=@();Write-CompanionJson (Join-Path $script:companionHistory 'Quiet-Settings.json') $testSettings}
@@ -18,9 +22,46 @@ function Save-CompanionTestPreview([string]$Name){
     $path=Join-Path $script:companionHistory ($Name+'.png');$stream=[IO.File]::Create($path)
     try{$encoder.Save($stream)}finally{$stream.Dispose()}
 }
+function Set-TodayTrendLine([string]$Name,[string]$Text){(D $Name).Text=$Text;(D $Name).Visibility=$(if($Text){'Visible'}else{'Collapsed'})}
+function Update-TodayTrend {
+    # C: free-space trend (1.7): read-only over saved snapshots and checks (Modules\FreeSpaceTrend.psm1). Never writes.
+    # A failure here only affects this card: it never stops a scan, a check or the rest of Today from showing.
+    try{Show-TodayTrend}
+    catch{
+        $script:todayTrend=$null;try{Write-UiError ('Free-space trend: '+$_.Exception.ToString())}catch{}
+        (D 'TodayChange').Text='Not available: the free-space trend could not be shown.'
+        (D 'TodayTrendChart').Children.Clear();(D 'TodayTrendHeadline').Text='The free-space trend could not be shown';(D 'TodayTrendHeadline').Foreground='#172033';(D 'TodayTrendPeriod').Text='Nothing was changed. Details were saved locally.'
+        foreach($n in 'TodayTrendValues','TodayTrendLast','TodayTrendGaps','TodayTrendSkipped'){Set-TodayTrendLine $n ''};(D 'TodayTrendChartPanel').Visibility='Collapsed'
+    }
+}
+function Show-TodayTrend {
+    $chart=D 'TodayTrendChart';$chart.Children.Clear()
+    $trend=Get-FreeSpaceTrendFromHistory -HistoryDirectory $script:todayTrendHistory
+    $script:todayTrend=$trend
+    # The WHAT CHANGED tile summarises this same trend (until 1.7 it compared only the last two watched-folder checks,
+    # which could contradict the trend card on the same page).
+    (D 'TodayChange').Text=$trend.ShortText
+    (D 'TodayTrendHeadline').Text=$trend.Headline;(D 'TodayTrendHeadline').Foreground=$(switch($trend.Direction){'Fell'{'#B42318'}'Rose'{'#18864B'}default{'#172033'}})
+    (D 'TodayTrendPeriod').Text=$trend.PeriodText;Set-TodayTrendLine 'TodayTrendValues' $trend.ValuesText;Set-TodayTrendLine 'TodayTrendLast' $trend.LastText
+    Set-TodayTrendLine 'TodayTrendGaps' $trend.GapText;Set-TodayTrendLine 'TodayTrendSkipped' $trend.SkippedText;(D 'TodayTrendNote').Text=$trend.Note
+    if($trend.State -eq 'Empty'){(D 'TodayTrendChartPanel').Visibility='Collapsed';return}
+    (D 'TodayTrendChartPanel').Visibility='Visible'
+    # Dots are saved measurements; lines join only readings without a gap between them, so a gap is never drawn as measured.
+    $brush=[Windows.Media.SolidColorBrush][Windows.Media.Color]::FromRgb(0x17,0x69,0xE0)
+    foreach($segment in @(Get-FreeSpaceTrendSegments $trend -Width $chart.Width -Height $chart.Height)){
+        $points=@($segment)
+        if($points.Count -ge 2){$line=New-Object Windows.Shapes.Polyline;$line.Stroke=$brush;$line.StrokeThickness=2;foreach($p in $points){$line.Points.Add((New-Object Windows.Point $p.X,$p.Y))};[void]$chart.Children.Add($line)}
+        foreach($p in $points){$dot=New-Object Windows.Shapes.Ellipse;$dot.Width=6;$dot.Height=6;$dot.Fill=$brush;[Windows.Controls.Canvas]::SetLeft($dot,$p.X-3);[Windows.Controls.Canvas]::SetTop($dot,$p.Y-3);[void]$chart.Children.Add($dot)}
+    }
+    $fmt={param($t)[TimeZoneInfo]::ConvertTimeFromUtc($t,[TimeZoneInfo]::Local).ToString('yyyy-MM-dd',[Globalization.CultureInfo]::InvariantCulture)}
+    (D 'TodayTrendAxisStart').Text=& $fmt $trend.First.TimeUtc;(D 'TodayTrendAxisEnd').Text=$(if($trend.ReadingCount -ge 2){& $fmt $trend.Last.TimeUtc}else{''})
+    (D 'TodayTrendLegend').Text=if($trend.GapCount){"Dots are saved measurements; higher means more free space. The line breaks where there is a gap of more than $($trend.GapDays) days."}else{'Dots are saved measurements; higher means more free space.'}
+    [Windows.Automation.AutomationProperties]::SetName($chart,("Free-space chart. "+$trend.Headline+'. '+$trend.PeriodText))
+}
 function Update-Today {
+    Update-TodayTrend
     $summary=Get-TodaySummary $script:companionHistory
-    (D 'TodayFree').Text=Format-CompanionSize $summary.Drive.Free;(D 'TodayHealth').Text=$summary.Health;(D 'TodayChange').Text=$summary.Change
+    (D 'TodayFree').Text=Format-CompanionSize $summary.Drive.Free;(D 'TodayHealth').Text=$summary.Health   # WHAT CHANGED is set by Update-TodayTrend
     (D 'TodayMonitor').Text=if($summary.MonitoringEnabled){'Enabled'}else{'Off'}
     if($summary.SnoozeUntilUtc){(D 'TodayMonitor').Text+=' / snoozed'}
     (D 'TodayChecked').Text='Last watched-folder check: '+$summary.LastChecked;(D 'TodayCoverage').Text=$summary.Coverage
