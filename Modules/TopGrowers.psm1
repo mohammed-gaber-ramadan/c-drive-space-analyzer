@@ -14,7 +14,8 @@
 #      unreadable folder, no link skipped), with a whole-number byte size >= 0.
 # Anything else is "not comparable" and is counted with its reason, never repaired or guessed.
 # Growth = Current bytes - Previous bytes, greater than 0. At most 3 are shown, largest first; equal increases are ordered by
-# path (ordinal, upper-case). Sizes are logical file sizes; this module names no application.
+# path (ordinal, upper-case). Sizes are logical file sizes; this module names no application (Modules\GrowthAttribution.psm1
+# adds a separate, labelled inference on top of these rows and never changes them).
 # Read-only: files are opened for reading only; nothing is written, moved, renamed, deleted or "repaired". Links are not followed.
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'FreeSpaceTrend.psm1')   # Format-TrendSize, ConvertTo-TrendBytes, ConvertTo-TrendTimeUtc, Format-TrendDuration
@@ -125,7 +126,7 @@ function Get-TopGrowingLocations {
     return [pscustomobject]@{State=$state;Reason=$why;FileState=$FileState;Rows=$rows;GrowerCount=$growers.Count;ComparedCount=$compared.Count;SkippedCount=$skipped;SkippedReasons=$reasons
         PreviousTimeUtc=$(if($prev -and $prev.Valid){$prev.TimeUtc}else{$null});CurrentTimeUtc=$(if($cur -and $cur.Valid){$cur.TimeUtc}else{$null})
         Headline=$headline;Detail=$detail;PeriodText=$periodText;MoreText=$moreText;SkippedText=$skipText
-        Note='From the last two saved watched-folder checks (logical file sizes, local times); a larger size is not proof that something is wrong. Which application is behind a location is not shown yet.'}
+        Note='From the last two saved watched-folder checks (logical file sizes, local times); a larger size is not proof that something is wrong.'}
 }
 
 function Get-TopGrowingLocationsFromHistory {
@@ -134,4 +135,4 @@ function Get-TopGrowingLocationsFromHistory {
     return Get-TopGrowingLocations -Current $p.Current -Previous $p.Previous -FileState $p.FileState -NowUtc $NowUtc -TimeZone $TimeZone
 }
 
-Export-ModuleMember -Function Read-WatchedCheckPair,Get-TopGrowingLocations,Get-TopGrowingLocationsFromHistory
+Export-ModuleMember -Function Get-GrowthPathKey,Read-WatchedCheckPair,Get-TopGrowingLocations,Get-TopGrowingLocationsFromHistory

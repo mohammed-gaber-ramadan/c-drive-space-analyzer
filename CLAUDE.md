@@ -35,6 +35,7 @@ Read before changing behaviour: `ARCHITECTURE.md`, `SAFETY-MODEL.md`, `CONTRIBUT
 | `TodayScan-UI.ps1` / `Modules/ScanResults.psm1` | Today's one-click read-only scan and results card (two ranked lists with navigation-only actions) and its pure model |
 | `Modules/FreeSpaceTrend.psm1` | Today's C: free-space trend: read-only over saved snapshots and watched-folder checks (validation, duplicates, gaps), drawn by `Update-TodayTrend` in `Companion-UI.ps1` |
 | `Modules/TopGrowers.psm1` | Today's top growing watched locations: read-only over the latest two saved watched-folder checks in `Quiet-State.json` (complete + comparable rule, ranking, states), drawn by `Update-TodayGrowth` in `Companion-UI.ps1` |
+| `Modules/GrowthAttribution.psm1` | Today's "Likely app" label on growth rows: a pure, labelled inference (`Get-GrowthAttribution`) from App storage's existing app-to-location associations (`Get-ProgramAssociations` over the saved program inventory, `Read-LatestProgramInventory`). Exact/contained path match on whole segments, Known or Package basis only, exactly one program, never a link; otherwise Unknown with a reason. Never changes the growth rows |
 | `ProgramMaintenance-UI.ps1` / `Companion-UI.ps1` | Page controllers for Programs/Leftovers and Today/App storage/Monitoring. They load `Views/*.xaml`. Control lookups use `C` (main), `M` (maintenance) and `D` (companion). |
 | `C-Drive-Space-Analyzer.ps1` | Scan engine: `-NoUI` CLI, `-LibraryMode` (dot-sourced by the UI), and a legacy WinForms UI when run with no switches |
 | `Maintenance-Worker.ps1` | Background process: program inventory, leftovers, recycle/registry requests, WinGet query |
@@ -83,6 +84,7 @@ $T="$env:TEMP\cdsa-tests"
 .\Tests\Test-ScanResultsView.ps1  -TestDirectory "$T\srv"  # Today results model (ranking, overlap, estimate) + junction root not eligible
 .\Tests\Test-FreeSpaceTrend.ps1  -TestDirectory "$T\fst"  # Today free-space trend: disposable history with invalid records, duplicates, gaps; hashes unchanged
 .\Tests\Test-TopGrowers.ps1      -TestDirectory "$T\tg"   # Today top growing locations: disposable Quiet-State.json (growth/shrink/ties/>3 growers, partial, one check, malformed, read limit); hashes unchanged
+.\Tests\Test-GrowthAttribution.ps1 -TestDirectory "$T\ga"   # Today Likely app: supported match, shared, ambiguous, name-only, unmapped, ...\Foo vs ...\Foobar, case/slash, real junctions, program mapping, saved-inventory reader, growth rows unchanged, hashes unchanged
 .\Tests\Test-AppData.ps1         -TestDirectory "$T\ad"   # data folder, settings model, migration, every entry point
 .\Tests\Test-MigrationRetention.ps1 -TestDirectory "$T\mr"  # locked/malformed earlier settings + real start-up retention, retry, restart (issue #12)
 $env:CDSA_DATA_ROOT="$T\settings-ui"; powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -SettingsSelfTest  # screenshots in <data folder>\SettingsSelfTest

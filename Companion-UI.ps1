@@ -6,6 +6,10 @@ $script:todayTrendHistory=$script:DataPaths.History;$script:todayTrend=$null
 Import-Module (Join-Path $PSScriptRoot 'Modules\TopGrowers.psm1') -Force
 # Top growing locations read the same History folder (Quiet-State.json). Tests\TodayGrowth-UI.SelfTest.ps1 points it at disposable folders.
 $script:todayGrowthHistory=$script:DataPaths.History;$script:todayGrowth=$null
+Import-Module (Join-Path $PSScriptRoot 'Modules\GrowthAttribution.psm1') -Force
+# "Likely app" labels (1.7, increment 3): an inference from the saved program inventory, shown beside the measured growth.
+# $script:todayGrowthPrograms is the test seam (Tests\TodayGrowth-UI.SelfTest.ps1): when set it replaces the inventory. $script:todayGrowthAttr keeps what each row showed.
+$script:todayGrowthPrograms=$null;$script:todayGrowthAttr=@();$script:todayGrowthAssocCache=$null
 $script:companionControls=@{};$script:companionProcess=$null;$script:companionMode='';$script:companionFolder='';$script:storageProgram=$null;$script:companionPhase=0
 $script:companionHistory=$script:DataPaths.History
 if($CompanionSelfTest){$script:companionHistory=Join-Path $script:DataPaths.History ('Companion-Test-'+[guid]::NewGuid().ToString('N'));$testSettings=New-QuietSettings;$testSettings.WatchIds=@();Write-CompanionJson (Join-Path $script:companionHistory 'Quiet-Settings.json') $testSettings}
@@ -68,8 +72,49 @@ function Update-TodayGrowth {
     catch{
         $script:todayGrowth=$null;try{Write-UiError ('Top growing locations: '+$_.Exception.ToString())}catch{}
         (D 'TodayGrowthHeadline').Text='Growing locations could not be shown';(D 'TodayGrowthPeriod').Text='Nothing was changed. Details were saved locally.';(D 'TodayGrowthNote').Text=''
-        foreach($n in 'TodayGrowthDetail','TodayGrowthMore','TodayGrowthSkipped'){Set-TodayTrendLine $n ''};(D 'TodayGrowthRows').Visibility='Collapsed'
+        foreach($n in 'TodayGrowthDetail','TodayGrowthMore','TodayGrowthSkipped','TodayGrowthAttrNote'){Set-TodayTrendLine $n ''};(D 'TodayGrowthRows').Visibility='Collapsed';$script:todayGrowthAttr=@()
     }
+}
+function Get-TodayGrowthAssociations {
+    # Where the app-to-location associations come from (read-only, nothing new is collected): the program list loaded in this
+    # session, else the newest saved program inventory (Reports\Maintenance-*). Result: Available + Associations + SourceText.
+    $programs=$null;$text='';$key=''
+    if($null -ne $script:todayGrowthPrograms){$programs=@($script:todayGrowthPrograms);$text='the program list';$key='seam:'+[Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($script:todayGrowthPrograms)}
+    else{
+        $session=$null;try{$session=@($script:programs)}catch{}
+        if($session -and $session.Count){$programs=$session;$text='the program list loaded in this session';$key='session:'+[Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($script:programs)+':'+$session.Count}
+        else{
+            $inv=Read-LatestProgramInventory -ReportsDirectory $script:DataPaths.Reports
+            if($inv.State -eq 'Read' -and @($inv.Programs).Count){$programs=@($inv.Programs);$text="the program inventory saved $($inv.TimeText)";$key='saved:'+$inv.Folder+':'+[Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($inv)}
+        }
+    }
+    if($null -eq $programs){return [pscustomobject]@{Available=$false;Associations=@();SourceText=''}}
+    # Mapping every program touches the disk (existence checks only), so it is reused for a minute.
+    $c=$script:todayGrowthAssocCache;if($c -and $c.Key -eq $key -and ([datetime]::UtcNow-$c.At).TotalSeconds -lt 60){return $c.Value}
+    $v=[pscustomobject]@{Available=$true;Associations=@(Get-ProgramAssociations $programs);SourceText=$text}
+    $script:todayGrowthAssocCache=@{Key=$key;At=[datetime]::UtcNow;Value=$v};return $v
+}
+function Test-TodayGrowthFolderOpenable([string]$Path){
+    # Open folder opens exactly the shown folder, and only a real folder that is not (under) a link.
+    try{return ([IO.Directory]::Exists($Path) -and (Test-NoReparseAncestor $Path))}catch{return $false}
+}
+function Show-TodayGrowthAttribution($Rows) {
+    # The Likely app label is an inference, so it sits in its own box under the measured numbers and is never part of them.
+    $ctx=$null;if(@($Rows).Count){$ctx=Get-TodayGrowthAssociations}
+    $results=@();$i=0
+    foreach($r in @($Rows)){
+        $i++;$a=$null;if($ctx -and $ctx.Available){$a=Get-GrowthAttribution $r $ctx.Associations};$results+=,$a
+        $box=D "TodayGrow${i}AttrBox"
+        if($a){$box.Visibility='Visible';(D "TodayGrow${i}Attr").Text=$a.Label;(D "TodayGrow${i}Evidence").Text=$a.Evidence;(D "TodayGrow${i}Attr").FontWeight=$(if($a.Status -eq 'Attributed'){'SemiBold'}else{'Normal'})}else{$box.Visibility='Collapsed';(D "TodayGrow${i}Attr").Text='';(D "TodayGrow${i}Evidence").Text=''}
+        $open=D "TodayGrow${i}Open";$open.Tag=[string]$i;$ok=Test-TodayGrowthFolderOpenable $r.Path;$open.IsEnabled=$ok
+        $open.ToolTip=$(if($ok){"Open $($r.Path) in File Explorer"}else{'Not available: the folder was not found or is a link (links are not followed).'})
+        [Windows.Automation.AutomationProperties]::SetName($open,"Open folder: $($r.Name)")
+        $row=D "TodayGrow$i";[Windows.Automation.AutomationProperties]::SetName($row,("$($r.Name), $($r.IncreaseText). $($r.DetailText)"+$(if($a){". $($a.Label) (inferred). $($a.Evidence)"}else{''})))
+    }
+    $script:todayGrowthAttr=@($results)
+    if($ctx -and $ctx.Available){Set-TodayTrendLine 'TodayGrowthAttrNote' "Likely app labels are inferred from the app-to-location links App storage uses, taken from $($ctx.SourceText). They are not measured and not proof of cause; an app is named only when exactly one program is linked to the folder."}
+    elseif($ctx){Set-TodayTrendLine 'TodayGrowthAttrNote' 'No application is named: no program inventory is available yet. Run the program inventory on the Programs page, then return here.'}
+    else{Set-TodayTrendLine 'TodayGrowthAttrNote' ''}
 }
 function Show-TodayGrowth {
     $g=Get-TopGrowingLocationsFromHistory -HistoryDirectory $script:todayGrowthHistory
@@ -85,7 +130,13 @@ function Show-TodayGrowth {
         (D "TodayGrow${i}Detail").Text=$r.DetailText;(D "TodayGrow${i}Amount").Text='+'+(Format-TrendSize $r.IncreaseBytes)
         [Windows.Automation.AutomationProperties]::SetName($row,("$($r.Name), $($r.IncreaseText). $($r.DetailText)"))
     }
+    Show-TodayGrowthAttribution $rows   # after the measured rows are drawn; a failure here is caught by Update-TodayGrowth
 }
+foreach($openIndex in 1..3){(D "TodayGrow${openIndex}Open").Add_Click({
+    $i=[int]$args[0].Tag;$rows=@($script:todayGrowth.Rows);if($i -lt 1 -or $i -gt $rows.Count){return};$path=[string]$rows[$i-1].Path
+    if(-not (Test-TodayGrowthFolderOpenable $path)){& $script:todayNotify 'That folder was not found or is a link, so it was not opened. Links are never followed.' 'Open folder';return}
+    try{& $script:todayOpenLocation $path $false}catch{& $script:todayNotify ('The folder could not be opened: '+$_.Exception.Message) 'Open folder'}
+})}
 function Update-Today {
     Update-TodayTrend;Update-TodayGrowth
     $summary=Get-TodaySummary $script:companionHistory

@@ -255,7 +255,7 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
 **Increments:**
 1. **Today free-space trend (first).** A free-space trend and the top growers from saved checks and snapshots, each with time and coverage labels. It starts on Today, next to the scan results. *Status:* the free-space trend is in development (PR #20, unreleased). Top growing watched locations (up to three, from the last two complete watched-folder checks; no application named) follow in the next PR, unreleased.
 2. **Treemap with breadcrumbs.** Built from the scan tree. Click to drill down, breadcrumbs to go back, sized by logical bytes, partial areas marked, no double counting. Arrow keys and Enter work, and each tile has an accessible name and a text alternative (a list view).
-3. **Clearer application-level recommendations.** Link growth to the likely owning application (existing app-storage associations). Show the evidence ("inferred", "shared") and one safe next action: open the app's own cleanup, Safe Cleanup if eligible, or review.
+3. **Clearer application-level recommendations.** Link growth to the likely owning application (existing app-storage associations). Show the evidence ("inferred", "shared") and one safe next action: open the app's own cleanup, Safe Cleanup if eligible, or review. *Status:* the first part (a labelled "Likely app" on Today's growth rows, with the evidence and an Open folder action; shared, ambiguous and unmapped locations stay unnamed) is in development, unreleased. App-level next actions beyond Open folder follow later.
 
 **Exclusions.** New deletion abilities, duplicate finder, drive picker.
 **Risks.** Overclaiming ownership: the wording must keep "likely/inferred", and nothing is auto-selected.

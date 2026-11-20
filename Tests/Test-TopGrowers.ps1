@@ -63,7 +63,7 @@ Assert ($r.Rows[0].PreviousTimeText -eq $PrevText -and $r.Rows[0].CurrentTimeTex
 Assert (@($r.Rows|Where-Object{$_.Name -in 'Docker','Thumbs','Old logs','Stable'}).Count -eq 0) 'Fourth and fifth growers, the shrunk and the unchanged location are not shown'
 Assert ($r.Headline -eq '5 locations grew; the largest 3 shown' -and $r.MoreText -eq '2 more growing locations not shown.') "Headline '$($r.Headline)' and more-line '$($r.MoreText)'"
 Assert ($r.PeriodText -eq "Compared the check of $PrevText with the check of $CurText (1 day apart), 7 locations measured completely in both.") "Period text: '$($r.PeriodText)'"
-Assert ($r.SkippedText -eq '' -and $r.Note -like '*not proof*' -and $r.Note -like '*application*not shown yet*') 'No skipped line; the note says growth is not proof and that no application is named'
+Assert ($r.SkippedText -eq '' -and $r.Note -like '*not proof*' -and $r.Note -notlike '*application*') 'No skipped line; the note says growth is not proof and the growth model names no application (the Likely app label is separate)'
 # A different time zone changes only the displayed times.
 $plus2=[TimeZoneInfo]::CreateCustomTimeZone('test+2',[TimeSpan]::FromHours(2),'test','test')
 $r2=Invoke-ReadOnly $d 'Normal in UTC+2' $plus2
