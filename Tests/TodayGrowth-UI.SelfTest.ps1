@@ -109,7 +109,7 @@ $script:growthSelfTestStart={
         # A card that cannot be computed must only affect itself.
         $script:grt.Phase='Fault';$script:todayGrowthHistory=''
         (C 'NavToday').RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)));$window.UpdateLayout()
-        Assert-Growth ((D 'TodayGrowthHeadline').Text -eq 'Growing locations could not be shown' -and (D 'TodayGrowthRows').Visibility -eq 'Collapsed' -and $mainTabs.SelectedIndex -eq 7 -and (D 'TodayFree').Text -and (D 'TodayTrendHeadline').Text) 'A failure shows a plain message on this card only; the rest of Today (including the trend) still loads'
+        Assert-Growth ((D 'TodayGrowthHeadline').Text -eq 'Growing locations could not be shown' -and (D 'TodayGrowthRows').Visibility -eq 'Collapsed' -and (D 'TodayGrowthNote').Text -eq '' -and $mainTabs.SelectedIndex -eq 7 -and (D 'TodayFree').Text -and (D 'TodayTrendHeadline').Text) 'A failure shows a plain message on this card only; the rest of Today (including the trend) still loads'
         Save-GrowthShot 'Today-Growth-Fault'
         $outcome='PASS'
     }catch{$detail=$_.Exception.Message+"`r`n"+$_.ScriptStackTrace;try{Write-UiError $detail;Save-GrowthShot ('Failure-'+$script:grt.Phase)}catch{}}

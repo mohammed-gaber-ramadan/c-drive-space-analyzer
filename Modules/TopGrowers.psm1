@@ -23,7 +23,6 @@ $script:GrowthShowMax=3
 $script:GrowthMaxWatches=500    # bounded: watches read per check
 
 function Get-GrowthProperty($Object,[string]$Name){if($null -ne $Object -and $Object -isnot [string] -and $Object.PSObject.Properties[$Name]){return $Object.$Name};return $null}
-function Format-GrowthTime([datetime]$TimeUtc,[TimeZoneInfo]$TimeZone){return [TimeZoneInfo]::ConvertTimeFromUtc([datetime]::SpecifyKind($TimeUtc,[DateTimeKind]::Utc),$TimeZone).ToString('yyyy-MM-dd HH:mm',[Globalization.CultureInfo]::InvariantCulture)}
 function Get-GrowthPathKey($Path){
     # Normalized comparison key, or $null when the value is not a usable absolute drive-letter path.
     if($Path -isnot [string]){return $null}
@@ -101,7 +100,7 @@ function Get-TopGrowingLocations {
     $cmp=[Comparison[object]]{param($a,$b) if($a.Increase -ne $b.Increase){return $(if($a.Increase -gt $b.Increase){-1}else{1})};return [string]::CompareOrdinal($a.Key,$b.Key)}
     $growers.Sort($cmp)
     $shown=@($growers|Select-Object -First $Max)
-    $prevText=if($prev -and $prev.Valid){Format-GrowthTime $prev.TimeUtc $TimeZone}else{''};$curText=if($cur -and $cur.Valid){Format-GrowthTime $cur.TimeUtc $TimeZone}else{''}
+    $prevText=if($prev -and $prev.Valid){Format-TrendTime $prev.TimeUtc $TimeZone}else{''};$curText=if($cur -and $cur.Valid){Format-TrendTime $cur.TimeUtc $TimeZone}else{''}
     $rank=0;$rows=@(foreach($g in $shown){$rank++;[pscustomobject]@{Rank=$rank;Name=$g.Name;Path=$g.Path;IncreaseBytes=$g.Increase;PreviousBytes=$g.PreviousBytes;CurrentBytes=$g.CurrentBytes
         PreviousTimeUtc=$prev.TimeUtc;CurrentTimeUtc=$cur.TimeUtc;PreviousTimeText=$prevText;CurrentTimeText=$curText
         IncreaseText="Grew by $(Format-TrendSize $g.Increase)";DetailText="$(Format-TrendSize $g.PreviousBytes) at $prevText, $(Format-TrendSize $g.CurrentBytes) at $curText"}})

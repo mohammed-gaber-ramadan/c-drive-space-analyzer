@@ -223,4 +223,4 @@ function Get-FreeSpaceTrendSegments {
     return $segments.ToArray()
 }
 
-Export-ModuleMember -Function Format-TrendSize,ConvertTo-TrendBytes,ConvertTo-TrendTimeUtc,ConvertFrom-TrendSnapshot,ConvertFrom-TrendQuietState,Read-FreeSpaceHistory,Format-TrendDuration,Get-FreeSpaceTrend,Get-FreeSpaceTrendFromHistory,Get-FreeSpaceTrendSegments
+Export-ModuleMember -Function Format-TrendTime,Format-TrendSize,ConvertTo-TrendBytes,ConvertTo-TrendTimeUtc,ConvertFrom-TrendSnapshot,ConvertFrom-TrendQuietState,Read-FreeSpaceHistory,Format-TrendDuration,Get-FreeSpaceTrend,Get-FreeSpaceTrendFromHistory,Get-FreeSpaceTrendSegments

@@ -67,7 +67,7 @@ function Update-TodayGrowth {
     try{Show-TodayGrowth}
     catch{
         $script:todayGrowth=$null;try{Write-UiError ('Top growing locations: '+$_.Exception.ToString())}catch{}
-        (D 'TodayGrowthHeadline').Text='Growing locations could not be shown';(D 'TodayGrowthPeriod').Text='Nothing was changed. Details were saved locally.'
+        (D 'TodayGrowthHeadline').Text='Growing locations could not be shown';(D 'TodayGrowthPeriod').Text='Nothing was changed. Details were saved locally.';(D 'TodayGrowthNote').Text=''
         foreach($n in 'TodayGrowthDetail','TodayGrowthMore','TodayGrowthSkipped'){Set-TodayTrendLine $n ''};(D 'TodayGrowthRows').Visibility='Collapsed'
     }
 }
