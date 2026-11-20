@@ -61,12 +61,12 @@ function Measure-CompanionFolder {
 function Get-AppStorageLocations($Program){
     $rows=[Collections.Generic.List[object]]::new()
     if($Program.InstallLocation){try{$full=Get-LocalPath $Program.InstallLocation
-        if($full -notin @([IO.Path]::GetPathRoot($full),$env:USERPROFILE,$env:SystemRoot,$env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramData,$env:LOCALAPPDATA,$env:APPDATA)){$rows.Add([pscustomobject]@{Path=$full;Category='Installation';Evidence='Registered installation location; may be shared.'})}
+        if($full -notin @([IO.Path]::GetPathRoot($full),$env:USERPROFILE,$env:SystemRoot,$env:ProgramFiles,${env:ProgramFiles(x86)},$env:ProgramData,$env:LOCALAPPDATA,$env:APPDATA)){$rows.Add([pscustomobject]@{Path=$full;Category='Installation';Evidence='Registered installation location; may be shared.';Basis='Install'})}
     }catch{}}
     if($Program.Name -match '^[\p{L}\p{Nd}][\p{L}\p{Nd} ._()+-]{2,99}$'){
         foreach($root in @($env:LOCALAPPDATA,$env:APPDATA)){
-            $rows.Add([pscustomobject]@{Path=(Join-Path $root $Program.Name);Category='Application data';Evidence='Exact application-name folder; ownership is inferred.'})
-            if($Program.Publisher -match '^[\p{L}\p{Nd}][\p{L}\p{Nd} ._()+-]{2,79}$'){$rows.Add([pscustomobject]@{Path=(Join-Path (Join-Path $root $Program.Publisher) $Program.Name);Category='Application data';Evidence='Publisher/application-name folder; ownership is inferred.'})}
+            $rows.Add([pscustomobject]@{Path=(Join-Path $root $Program.Name);Category='Application data';Evidence='Exact application-name folder; ownership is inferred.';Basis='Name'})
+            if($Program.Publisher -match '^[\p{L}\p{Nd}][\p{L}\p{Nd} ._()+-]{2,79}$'){$rows.Add([pscustomobject]@{Path=(Join-Path (Join-Path $root $Program.Publisher) $Program.Name);Category='Application data';Evidence='Publisher/application-name folder; ownership is inferred.';Basis='Publisher'})}
         }
     }
     $known=@()
@@ -77,8 +77,10 @@ function Get-AppStorageLocations($Program){
         '(?i)^Cursor'{$known+=Join-Path $env:APPDATA 'Cursor';break}
         '(?i)Codex'{$known+=Join-Path $env:USERPROFILE '.codex';break}
     }
-    if($Program.PSObject.Properties['PackageFamilyName'] -and $Program.PackageFamilyName){$known+=Join-Path (Join-Path $env:LOCALAPPDATA 'Packages') $Program.PackageFamilyName}
-    foreach($path in $known){$rows.Add([pscustomobject]@{Path=$path;Category='Application data';Evidence='Known application profile; excludes synchronized user folders.'})}
+    $package=@();if($Program.PSObject.Properties['PackageFamilyName'] -and $Program.PackageFamilyName){$package+=Join-Path (Join-Path $env:LOCALAPPDATA 'Packages') $Program.PackageFamilyName}
+    # Basis (1.7): how the location was tied to the program. Known and Package come from a fixed list / a registered package family; Name and Publisher are folder-name matches; Install may be shared.
+    foreach($path in $known){$rows.Add([pscustomobject]@{Path=$path;Category='Application data';Evidence='Known application profile; excludes synchronized user folders.';Basis='Known'})}
+    foreach($path in $package){$rows.Add([pscustomobject]@{Path=$path;Category='Application data';Evidence='Known application profile; excludes synchronized user folders.';Basis='Package'})}
     $selected=[Collections.Generic.List[object]]::new()
     foreach($row in @($rows|Sort-Object {$_.Path.Length})){
         if(-not [IO.Directory]::Exists($row.Path)){continue};$overlap=$false

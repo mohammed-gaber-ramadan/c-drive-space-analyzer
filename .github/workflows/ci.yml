@@ -37,6 +37,7 @@ jobs:
           & .\Tests\Test-ScanResultsView.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-scanresults"
           & .\Tests\Test-FreeSpaceTrend.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-trend"
           & .\Tests\Test-TopGrowers.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-growers"
+          & .\Tests\Test-GrowthAttribution.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-attrib"
           & .\Tests\Test-AppData.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-appdata"
           & .\Tests\Test-MigrationRetention.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-migret"
       - name: Background Safe Cleanup UI regression (20,000 disposable files)

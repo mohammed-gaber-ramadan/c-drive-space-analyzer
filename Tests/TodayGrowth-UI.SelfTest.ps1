@@ -2,9 +2,13 @@
 # real WPF host. For each state it writes a disposable History folder (Quiet-State.json) from the manifest below, points the
 # card at it, opens Today through the real Today navigation button, and checks what the card shows against the manifest:
 # headline, the rows (location, path, increase with units, both measurement times), the "more" and "skipped" lines, and
-# that the other Today cards are untouched. Every History file's SHA-256, length and last-write time must be identical before
-# and after. Screenshots: <SelfTestTarget>\TodayGrowth-<id>\Screenshots\Today-Growth-<State>.png
-# Expected values come from the manifest (written by hand), never from Modules\TopGrowers.psm1.
+# that the other Today cards are untouched. Every file in the state folder (History and any fixture folders) must have an identical
+# SHA-256, length and last-write time before and after. Screenshots: <SelfTestTarget>\TodayGrowth-<id>\Screenshots\Today-Growth-<State>.png
+# Likely app (1.7, increment 3): the AttribA and AttribB states give the card a program list (seam $script:todayGrowthPrograms), real
+# disposable app-data folders and one real junction, and check per row the label, the evidence line, that Open folder opens exactly the
+# shown folder and is not offered for a link, and that the measured numbers are the ones in the manifest. The other states have no
+# inventory: no label is shown and the card says so.
+# Expected values come from the manifest (written by hand), never from Modules\TopGrowers.psm1 or Modules\GrowthAttribution.psm1.
 if(-not $SelfTestTarget -or -not [IO.Path]::IsPathRooted($SelfTestTarget)){throw 'The Today growth self-test requires an absolute -SelfTestTarget folder.'}
 $script:grt=[pscustomobject]@{Phase='Start';Checks=0;Base=(Join-Path ([IO.Path]::GetFullPath($SelfTestTarget)) ('TodayGrowth-'+[guid]::NewGuid().ToString('N').Substring(0,12)));Log=[Collections.Generic.List[string]]::new()}
 $script:grt|Add-Member Shots (Join-Path $script:grt.Base 'Screenshots');[void][IO.Directory]::CreateDirectory($script:grt.Shots)
@@ -25,30 +29,55 @@ $script:grtStates=[ordered]@{
     Partial=[pscustomobject]@{Folder=$true;Checks=2;Watches=@((New-GrW 'Downloads' 'C:\Users\tester\Downloads' 10 12.25),(New-GrW 'Browser cache' 'C:\Users\tester\AppData\Local\Browser' 1 40 $true $false),(New-GrW 'Mail' 'C:\Users\tester\Mail' 3 $null),(New-GrW 'Build' 'C:\Users\tester\Build' $null 7))
         Expect=[pscustomobject]@{State='Partial';Headline='1 location grew';Detail='';More='';Skipped=3
             Rows=@(@{Name='Downloads';Path='C:\Users\tester\Downloads';Inc=2.25;A=10;B=12.25})}}   # skipped: Browser cache (partial in the current check, would be +39 GB), Mail (only in the previous), Build (only in the current)
+    # Likely app states. {L}/{R}/{P}/{J} become real disposable folders inside the state folder: Local app data, Roaming, Programs, and a junction to a real folder.
+    AttribA=[pscustomobject]@{Folder=$true;Checks=2;Attr=$true;Watches=@((New-GrW 'OneDrive diagnostic logs' '{L}\Microsoft\OneDrive\logs' 1 7),(New-GrW 'VS Code cache' '{R}\Code\Cache' 2 6),(New-GrW 'Shared tool cache' '{P}\Shared\cache' 1 4))
+        Expect=[pscustomobject]@{State='Normal';Headline='3 locations grew';Detail='';More='';Skipped=0
+            Rows=@(@{Name='OneDrive diagnostic logs';Path='{L}\Microsoft\OneDrive\logs';Inc=6;A=1;B=7;Kind='Attributed';Label='Likely app: Microsoft OneDrive';Evidence="This folder is inside {L}\Microsoft\OneDrive, which App storage lists as Microsoft OneDrive's data location (known application profile). Inferred from the program inventory, not proof.";Open=$true},
+                   @{Name='VS Code cache';Path='{R}\Code\Cache';Inc=4;A=2;B=6;Kind='Unknown';Label='Likely app: not named';Evidence='More than one program is associated with this folder in App storage (Code, Visual Studio Code), so no single app is named.';Open=$true},
+                   @{Name='Shared tool cache';Path='{P}\Shared\cache';Inc=3;A=1;B=4;Kind='Unknown';Label='Likely app: not named';Evidence='This folder is inside an installation folder registered by Shared Tool. App storage marks such folders as possibly shared, so no app is named.';Open=$true})}}
+    AttribB=[pscustomobject]@{Folder=$true;Checks=2;Attr=$true;Watches=@((New-GrW 'Temp' '{L}\Temp' 1 7),(New-GrW 'Thing cache' '{L}\Packages\Vendor.Thing_abc\LocalCache' 2 6),(New-GrW 'Linked data' '{J}\Data' 1 4))
+        Expect=[pscustomobject]@{State='Normal';Headline='3 locations grew';Detail='';More='';Skipped=0
+            Rows=@(@{Name='Temp';Path='{L}\Temp';Inc=6;A=1;B=7;Kind='Unknown';Label='Likely app: not named';Evidence='No app is associated with this folder in App storage.';Open=$true},
+                   @{Name='Thing cache';Path='{L}\Packages\Vendor.Thing_abc\LocalCache';Inc=4;A=2;B=6;Kind='Attributed';Label='Likely app: Store Thing';Evidence="This folder is inside {L}\Packages\Vendor.Thing_abc, which App storage lists as Store Thing's data location (Store package folder). Inferred from the program inventory, not proof.";Open=$true},
+                   @{Name='Linked data';Path='{J}\Data';Inc=3;A=1;B=4;Kind='Unknown';Label='Likely app: not named';Evidence='This folder, or one of its parents, is a link (junction or symlink). Links are never followed, so no app is named.';Open=$false})}}
 }
 
 function Assert-Growth([bool]$Condition,[string]$Message){if(-not $Condition){throw "FAILED [$($script:grt.Phase)]: $Message"};$script:grt.Checks++;$script:grt.Log.Add("ok [$($script:grt.Phase)] $Message")}
 function Get-GrowthTestTime([double]$Hours){return $script:grtNow.AddHours(-$Hours)}
 function Format-GrowthTestLocal([datetime]$Utc){return [TimeZoneInfo]::ConvertTimeFromUtc($Utc,[TimeZoneInfo]::Local).ToString('yyyy-MM-dd HH:mm',[Globalization.CultureInfo]::InvariantCulture)}
 function Format-GrowthTestSize([double]$GB){if($GB -ge 1){return ('{0:N2} GB' -f $GB)};return ('{0:N1} MB' -f ($GB*1024))}
-function New-GrowthTestWatch($W,[string]$Side){
+function Expand-GrowthTokens([string]$Text,$Map){if($null -eq $Map){return $Text};foreach($k in $Map.Keys){$Text=$Text.Replace($k,$Map[$k])};return $Text}
+function New-GrowthTestWatch($W,[string]$Side,$Map){
     $gb=$(if($Side -eq 'A'){$W.A}else{$W.B});if($null -eq $gb){return $null}
     $complete=$(if($Side -eq 'A'){$W.PC}else{$W.CC});$exists=$(if($Side -eq 'B'){$W.Ex}else{$true})
-    return [ordered]@{Id=($W.N.ToLower() -replace '\W','');Name=$W.N;Kind='Folder';Path=$W.P;Bytes=[int64]($gb*$GBg);Size='x';Files=1;Complete=$complete;Exists=$exists;Errors=0}
+    return [ordered]@{Id=($W.N.ToLower() -replace '\W','');Name=$W.N;Kind='Folder';Path=(Expand-GrowthTokens $W.P $Map);Bytes=[int64]($gb*$GBg);Size='x';Files=1;Complete=$complete;Exists=$exists;Errors=0}
 }
-function Write-GrowthFixture([string]$Dir,$Spec){
+function Write-GrowthFixture([string]$Dir,$Spec,$Map=$null){
     [void][IO.Directory]::CreateDirectory($Dir)
     $drive=[ordered]@{Capacity=[int64](476*$GBg);Free=[int64](100*$GBg);Used=0}
-    $cur=[ordered]@{CheckedAtUtc=(Get-GrowthTestTime $script:grtCurH).ToString('o');Drive=$drive;Watches=@($Spec.Watches|ForEach-Object{New-GrowthTestWatch $_ 'B'}|Where-Object{$_})}
-    $prev=$null;if($Spec.Checks -ge 2){$prev=[ordered]@{CheckedAtUtc=(Get-GrowthTestTime $script:grtPrevH).ToString('o');Drive=$drive;Watches=@($Spec.Watches|ForEach-Object{New-GrowthTestWatch $_ 'A'}|Where-Object{$_})}}
-    if($Spec.Checks -eq 1){$cur.Watches=@($Spec.Watches|ForEach-Object{New-GrowthTestWatch $_ 'B'}|Where-Object{$_})}
+    $cur=[ordered]@{CheckedAtUtc=(Get-GrowthTestTime $script:grtCurH).ToString('o');Drive=$drive;Watches=@($Spec.Watches|ForEach-Object{New-GrowthTestWatch $_ 'B' $Map}|Where-Object{$_})}
+    $prev=$null;if($Spec.Checks -ge 2){$prev=[ordered]@{CheckedAtUtc=(Get-GrowthTestTime $script:grtPrevH).ToString('o');Drive=$drive;Watches=@($Spec.Watches|ForEach-Object{New-GrowthTestWatch $_ 'A' $Map}|Where-Object{$_})}}
+    if($Spec.Checks -eq 1){$cur.Watches=@($Spec.Watches|ForEach-Object{New-GrowthTestWatch $_ 'B' $Map}|Where-Object{$_})}
     $doc=[ordered]@{Current=$cur;Previous=$prev;Alerts=@();ActiveKeys=@();History=@()}
     [IO.File]::WriteAllText((Join-Path $Dir 'Quiet-State.json'),(ConvertTo-Json -InputObject $doc -Depth 8),[Text.UTF8Encoding]::new($false))
 }
+function New-GrowthAttributionFixture([string]$Root){
+    # Real disposable app-data folders, one program list and one junction (all inside the self-test folder).
+    $m=@{'{L}'="$Root\Local";'{R}'="$Root\Roaming";'{P}'="$Root\Programs";'{J}'="$Root\link";'{U}'="$Root\User"}
+    foreach($d in '{L}\Microsoft\OneDrive\logs','{R}\Code\Cache','{U}\.vscode','{L}\Packages\Vendor.Thing_abc\LocalCache','{L}\Temp','{P}\Shared\cache',"$Root\real\Data"){[void][IO.Directory]::CreateDirectory((Expand-GrowthTokens $d $m))}
+    [IO.File]::WriteAllText("$Root\real\Data\marker.txt",'target of the junction; never read or changed by the card')
+    [void](New-Item -ItemType Junction -Path $m['{J}'] -Target "$Root\real")
+    $programs=@([pscustomobject]@{Id='i1';Name='Microsoft OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'},[pscustomobject]@{Id='i2';Name='Visual Studio Code';Publisher='Microsoft';InstallLocation='';Kind='Desktop'},
+        [pscustomobject]@{Id='i3';Name='Code';Publisher='';InstallLocation='';Kind='Desktop'},[pscustomobject]@{Id='i4';Name='Store Thing';Publisher='Vendor';InstallLocation='';Kind='Store';PackageFamilyName='Vendor.Thing_abc'},
+        [pscustomobject]@{Id='i5';Name='Shared Tool';Publisher='Vendor';InstallLocation=($m['{P}']+'\Shared');Kind='Desktop'})
+    return [pscustomobject]@{Map=$m;Programs=$programs}
+}
+function Remove-GrowthJunction([string]$Root){$j=Join-Path $Root 'link';try{if([IO.Directory]::Exists($j) -and ([IO.File]::GetAttributes($j) -band [IO.FileAttributes]::ReparsePoint)){[IO.Directory]::Delete($j,$false)}}catch{}}   # the link only, never its target
 function Get-GrowthFolderState([string]$Dir){
+    # The junction (if any) is skipped by name: its target is inside the same folder and is listed once as a real folder.
     if(-not [IO.Directory]::Exists($Dir)){return '<no folder>'}
     $sha=[Security.Cryptography.SHA256]::Create()
-    try{return (@([IO.Directory]::GetFiles($Dir,'*',[IO.SearchOption]::AllDirectories)|Sort-Object|ForEach-Object{$f=New-Object IO.FileInfo $_;"$($f.Name)|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)|"+[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($_)))}) -join "`n")}finally{$sha.Dispose()}
+    try{return (@([IO.Directory]::GetFiles($Dir,'*',[IO.SearchOption]::AllDirectories)|Where-Object{$_ -notlike (Join-Path $Dir 'link\*')}|Sort-Object|ForEach-Object{$f=New-Object IO.FileInfo $_;"$($f.FullName.Substring($Dir.Length))|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)|"+[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($_)))}) -join "`n")}finally{$sha.Dispose()}
 }
 function Save-GrowthShot([string]$Name){
     (D 'TodayGrowthCard').BringIntoView();$window.Dispatcher.Invoke([Action]{},[Windows.Threading.DispatcherPriority]::ContextIdle);$window.UpdateLayout()
@@ -59,44 +88,78 @@ function Save-GrowthShot([string]$Name){
 
 function Test-GrowthState([string]$Name,$Spec){
     $script:grt.Phase=$Name;$e=$Spec.Expect
-    $dir=Join-Path $script:grt.Base "$Name\History"
-    if($Spec.Folder){Write-GrowthFixture $dir $Spec}   # Empty: the History folder does not exist at all
-    $before=Get-GrowthFolderState $dir
-    $script:todayGrowthHistory=$dir;$script:todayTrendHistory=$dir
-    Show-Page 0 'Full storage analysis';(C 'NavToday').RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)));$window.UpdateLayout()
-    Assert-Growth ($mainTabs.SelectedIndex -eq 7) 'The Today button opens Today'
-    $g=$script:todayGrowth
-    Assert-Growth ($null -ne $g -and $g.State -eq $e.State) "Card state is $($e.State) (actual $(if($g){$g.State}))"
-    $prevT=Format-GrowthTestLocal (Get-GrowthTestTime $script:grtPrevH);$curT=Format-GrowthTestLocal (Get-GrowthTestTime $script:grtCurH)
-    Assert-Growth ((D 'TodayGrowthHeadline').Text -eq $e.Headline) "Headline: '$((D 'TodayGrowthHeadline').Text)'"
-    $detailExpected=if($e.Detail -eq 'ONECHECK'){"Only one watched-folder check is saved (from $curT). Run Check watched locations again later: growth needs two complete checks of the same location."}else{$e.Detail}
-    $detail=D 'TodayGrowthDetail'
-    if($detailExpected){Assert-Growth ($detail.Visibility -eq 'Visible' -and $detail.Text -eq $detailExpected) "Detail: '$($detail.Text)'"}else{Assert-Growth ($detail.Visibility -eq 'Collapsed') 'No detail line'}
-    $rows=@($e.Rows)
-    Assert-Growth ((D 'TodayGrowthRows').Visibility -eq $(if($rows.Count){'Visible'}else{'Collapsed'})) "Rows area is $(if($rows.Count){'shown'}else{'hidden'})"
-    foreach($i in 1..3){
-        $b=D "TodayGrow$i"
-        if($i -gt $rows.Count){Assert-Growth ($b.Visibility -eq 'Collapsed') "Row $i is not shown";continue}
-        $x=$rows[$i-1]
-        Assert-Growth ($b.Visibility -eq 'Visible' -and (D "TodayGrow${i}Rank").Text -eq "$i") "Row $i is shown with rank $i"
-        Assert-Growth ((D "TodayGrow${i}Name").Text -eq $x.Name -and (D "TodayGrow${i}Path").Text -eq $x.Path) "Row $i location: $($x.Name), $($x.Path)"
-        Assert-Growth ((D "TodayGrow${i}Amount").Text -eq "+$(Format-GrowthTestSize $x.Inc)") "Row $i increase with units: '$((D "TodayGrow${i}Amount").Text)'"
-        Assert-Growth ([math]::Round($x.B-$x.A,2) -eq $x.Inc) "Row $i manifest self-check: current minus previous is the increase"
-        Assert-Growth ((D "TodayGrow${i}Detail").Text -eq "$(Format-GrowthTestSize $x.A) at $prevT, $(Format-GrowthTestSize $x.B) at $curT") "Row $i shows both sizes and both measurement times: '$((D "TodayGrow${i}Detail").Text)'"
+    $sroot=Join-Path $script:grt.Base $Name;$dir=Join-Path $sroot 'History';$map=$null;$fx=$null;$attr=[bool]($Spec.PSObject.Properties['Attr'] -and $Spec.Attr)
+    $savedEnv=@{LOCALAPPDATA=$env:LOCALAPPDATA;APPDATA=$env:APPDATA;USERPROFILE=$env:USERPROFILE};$savedOpen=$script:todayOpenLocation;$savedNotify=$script:todayNotify
+    try{
+        if($attr){$fx=New-GrowthAttributionFixture $sroot;$map=$fx.Map}
+        if($Spec.Folder){Write-GrowthFixture $dir $Spec $map}   # Empty: the History folder does not exist at all
+        $before=Get-GrowthFolderState $sroot
+        $script:grtOpened=[Collections.Generic.List[string]]::new();$script:grtNotified=[Collections.Generic.List[string]]::new()
+        $script:todayOpenLocation={param([string]$Path,[bool]$IsFile) $script:grtOpened.Add($Path)};$script:todayNotify={param($Message,$Title) $script:grtNotified.Add($Message)}
+        if($attr){$env:LOCALAPPDATA=$map['{L}'];$env:APPDATA=$map['{R}'];$env:USERPROFILE=$map['{U}'];$script:todayGrowthPrograms=$fx.Programs}else{$script:todayGrowthPrograms=$null}
+        $script:todayGrowthAssocCache=$null
+        $script:todayGrowthHistory=$dir;$script:todayTrendHistory=$dir
+        Show-Page 0 'Full storage analysis';(C 'NavToday').RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)));$window.UpdateLayout()
+        Assert-Growth ($mainTabs.SelectedIndex -eq 7) 'The Today button opens Today'
+        $g=$script:todayGrowth
+        Assert-Growth ($null -ne $g -and $g.State -eq $e.State) "Card state is $($e.State) (actual $(if($g){$g.State}))"
+        $prevT=Format-GrowthTestLocal (Get-GrowthTestTime $script:grtPrevH);$curT=Format-GrowthTestLocal (Get-GrowthTestTime $script:grtCurH)
+        Assert-Growth ((D 'TodayGrowthHeadline').Text -eq $e.Headline) "Headline: '$((D 'TodayGrowthHeadline').Text)'"
+        $detailExpected=if($e.Detail -eq 'ONECHECK'){"Only one watched-folder check is saved (from $curT). Run Check watched locations again later: growth needs two complete checks of the same location."}else{$e.Detail}
+        $detail=D 'TodayGrowthDetail'
+        if($detailExpected){Assert-Growth ($detail.Visibility -eq 'Visible' -and $detail.Text -eq $detailExpected) "Detail: '$($detail.Text)'"}else{Assert-Growth ($detail.Visibility -eq 'Collapsed') 'No detail line'}
+        $rows=@($e.Rows)
+        Assert-Growth ((D 'TodayGrowthRows').Visibility -eq $(if($rows.Count){'Visible'}else{'Collapsed'})) "Rows area is $(if($rows.Count){'shown'}else{'hidden'})"
+        foreach($i in 1..3){
+            $b=D "TodayGrow$i"
+            if($i -gt $rows.Count){Assert-Growth ($b.Visibility -eq 'Collapsed') "Row $i is not shown";continue}
+            $x=$rows[$i-1];$xPath=Expand-GrowthTokens $x.Path $map
+            Assert-Growth ($b.Visibility -eq 'Visible' -and (D "TodayGrow${i}Rank").Text -eq "$i") "Row $i is shown with rank $i"
+            Assert-Growth ((D "TodayGrow${i}Name").Text -eq $x.Name -and (D "TodayGrow${i}Path").Text -eq $xPath) "Row $i location: $($x.Name), $xPath"
+            Assert-Growth ((D "TodayGrow${i}Amount").Text -eq "+$(Format-GrowthTestSize $x.Inc)") "Row $i increase with units: '$((D "TodayGrow${i}Amount").Text)'"
+            Assert-Growth ([math]::Round($x.B-$x.A,2) -eq $x.Inc) "Row $i manifest self-check: current minus previous is the increase"
+            Assert-Growth ((D "TodayGrow${i}Detail").Text -eq "$(Format-GrowthTestSize $x.A) at $prevT, $(Format-GrowthTestSize $x.B) at $curT") "Row $i shows both sizes and both measurement times: '$((D "TodayGrow${i}Detail").Text)'"
+            # Likely app: separate box, never mixed into the measured texts above.
+            $box=D "TodayGrow${i}AttrBox";$open=D "TodayGrow${i}Open"
+            if($attr){
+                $label=D "TodayGrow${i}Attr";$ev=D "TodayGrow${i}Evidence";$wantEv=Expand-GrowthTokens $x.Evidence $map
+                Assert-Growth ($box.Visibility -eq 'Visible' -and $label.Text -eq $x.Label) "Row $i label: '$($label.Text)'"
+                Assert-Growth ($ev.Text -eq $wantEv) "Row $i evidence: '$($ev.Text)'"
+                Assert-Growth ($script:todayGrowthAttr[$i-1].Status -eq $x.Kind) "Row $i is $($x.Kind) (actual $($script:todayGrowthAttr[$i-1].Status))"
+                Assert-Growth ($label.Text -notmatch 'GB|MB' -and (D "TodayGrow${i}Detail").Text -notmatch 'Likely' -and (D "TodayGrow${i}Amount").Text -notmatch 'Likely' -and (D "TodayGrow${i}Name").Text -notmatch 'Likely') "Row ${i}: the inference is in its own box and not part of the measured name, path, increase or sizes"
+                if($x.Kind -eq 'Unknown'){Assert-Growth ($label.FontWeight -ne [Windows.FontWeights]::SemiBold -and $label.Text -eq 'Likely app: not named') "Row ${i}: an unattributed row names no app"}
+            }else{
+                Assert-Growth ($box.Visibility -eq 'Collapsed' -and (D "TodayGrow${i}Attr").Text -eq '') "Row ${i}: no program inventory, so no Likely app label"
+            }
+            # Open folder opens exactly the folder shown, and is not offered for a missing folder or a link.
+            $wantOpen=if($attr){[bool]$x.Open}else{$false}
+            Assert-Growth ($open.IsEnabled -eq $wantOpen) "Row $i Open folder is $(if($wantOpen){'enabled'}else{'not available'})"
+            $script:grtOpened.Clear();$script:grtNotified.Clear();$open.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
+            if($wantOpen){Assert-Growth ($script:grtOpened.Count -eq 1 -and $script:grtOpened[0] -eq $xPath -and $script:grtOpened[0] -eq (D "TodayGrow${i}Path").Text) "Row $i Open folder opened exactly the shown folder: $($script:grtOpened[0])"}
+            else{Assert-Growth ($script:grtOpened.Count -eq 0 -and $script:grtNotified.Count -eq 1) "Row $i Open folder opened nothing (a missing folder or a link is never opened); the user was told"}
+        }
+        if($rows.Count){Assert-Growth ((D 'TodayGrowthPeriod').Text -match "^Compared the check of $([regex]::Escape($prevT)) with the check of $([regex]::Escape($curT)) \(2 days apart\), \d+ locations? measured completely in both\.$") "Period line names both checks: '$((D 'TodayGrowthPeriod').Text)'"}
+        elseif($e.State -eq 'NoGrowth'){Assert-Growth ((D 'TodayGrowthPeriod').Text -like "Compared the check of $prevT with the check of $curT (2 days apart), 2 locations measured completely in both.") "Period line: '$((D 'TodayGrowthPeriod').Text)'"}
+        else{Assert-Growth ((D 'TodayGrowthPeriod').Visibility -eq 'Collapsed') 'No period line when there is no pair of checks'}
+        $more=D 'TodayGrowthMore';if($e.More){Assert-Growth ($more.Visibility -eq 'Visible' -and $more.Text -eq $e.More) "More line: '$($more.Text)'"}else{Assert-Growth ($more.Visibility -eq 'Collapsed') 'No more line'}
+        $sk=D 'TodayGrowthSkipped'
+        if($e.Skipped){Assert-Growth ($sk.Visibility -eq 'Visible' -and $sk.Text -like "$($e.Skipped) locations were not compared (*).") "Skipped count shown: '$($sk.Text)'"}else{Assert-Growth ($sk.Visibility -eq 'Collapsed') 'No skipped line'}
+        Assert-Growth ((D 'TodayGrowthNote').Text -like '*not proof*' -and (D 'TodayGrowthNote').Text -notlike '*application*') 'The measured-growth note says growth is not proof and names no application'
+        $an=D 'TodayGrowthAttrNote'
+        if(-not $rows.Count){Assert-Growth ($an.Visibility -eq 'Collapsed' -and $an.Text -eq '') 'No growing rows (or no comparable checks): no attribution text at all'}
+        elseif($attr){Assert-Growth ($an.Visibility -eq 'Visible' -and $an.Text -like 'Likely app labels are inferred from*taken from the program list.*not measured and not proof of cause*exactly one program*') "Attribution note labels the inference: '$($an.Text)'"}
+        else{Assert-Growth ($an.Visibility -eq 'Visible' -and $an.Text -eq 'No application is named: no program inventory is available yet. Run the program inventory on the Programs page, then return here.') "No inventory: the card says no application is named: '$($an.Text)'"}
+        Assert-Growth (-not ((@((D 'TodayGrowthCard').Child.Children|ForEach-Object{if($_ -is [Windows.Controls.TextBlock]){$_.Text}})) -join ' ' -match 'caused|culprit')) 'The card makes no claim about what caused growth'
+        # The other Today cards are not affected by this card.
+        Assert-Growth ((D 'TodayResultsPanel').Visibility -eq 'Collapsed' -and (D 'TodayScanDrive').IsEnabled -and (D 'TodayTrendCard').Visibility -eq 'Visible' -and (D 'TodayTrendHeadline').Text) 'Scan C: drive, its results card and the free-space trend are unchanged'
+        Save-GrowthShot ("Today-Growth-$Name")
+        $after=Get-GrowthFolderState $sroot
+        Assert-Growth ($before -eq $after) "History and fixture files unchanged (SHA-256, length, last-write time; nothing added or removed)$(if(-not $Spec.Folder){': the missing folder was not created'})"
+        if($attr){Assert-Growth ((Get-Content -LiteralPath "$sroot\real\Data\marker.txt" -Raw) -eq 'target of the junction; never read or changed by the card') 'The junction target is untouched'}
+    }finally{
+        $env:LOCALAPPDATA=$savedEnv.LOCALAPPDATA;$env:APPDATA=$savedEnv.APPDATA;$env:USERPROFILE=$savedEnv.USERPROFILE;$script:todayOpenLocation=$savedOpen;$script:todayNotify=$savedNotify;$script:todayGrowthPrograms=$null;$script:todayGrowthAssocCache=$null
+        Remove-GrowthJunction $sroot
     }
-    if($rows.Count){Assert-Growth ((D 'TodayGrowthPeriod').Text -match "^Compared the check of $([regex]::Escape($prevT)) with the check of $([regex]::Escape($curT)) \(2 days apart\), \d+ locations? measured completely in both\.$") "Period line names both checks: '$((D 'TodayGrowthPeriod').Text)'"}
-    elseif($e.State -eq 'NoGrowth'){Assert-Growth ((D 'TodayGrowthPeriod').Text -like "Compared the check of $prevT with the check of $curT (2 days apart), 2 locations measured completely in both.") "Period line: '$((D 'TodayGrowthPeriod').Text)'"}
-    else{Assert-Growth ((D 'TodayGrowthPeriod').Visibility -eq 'Collapsed') 'No period line when there is no pair of checks'}
-    $more=D 'TodayGrowthMore';if($e.More){Assert-Growth ($more.Visibility -eq 'Visible' -and $more.Text -eq $e.More) "More line: '$($more.Text)'"}else{Assert-Growth ($more.Visibility -eq 'Collapsed') 'No more line'}
-    $sk=D 'TodayGrowthSkipped'
-    if($e.Skipped){Assert-Growth ($sk.Visibility -eq 'Visible' -and $sk.Text -like "$($e.Skipped) locations were not compared (*).") "Skipped count shown: '$($sk.Text)'"}else{Assert-Growth ($sk.Visibility -eq 'Collapsed') 'No skipped line'}
-    Assert-Growth ((D 'TodayGrowthNote').Text -like '*not proof*' -and (D 'TodayGrowthNote').Text -like '*application*not shown yet*') 'The note says growth is not proof and no application is named'
-    Assert-Growth (-not ((@((D 'TodayGrowthCard').Child.Children|ForEach-Object{if($_ -is [Windows.Controls.TextBlock]){$_.Text}})) -join ' ' -match 'caused|culprit')) 'The card makes no claim about what caused growth'
-    # The other Today cards are not affected by this card.
-    Assert-Growth ((D 'TodayResultsPanel').Visibility -eq 'Collapsed' -and (D 'TodayScanDrive').IsEnabled -and (D 'TodayTrendCard').Visibility -eq 'Visible' -and (D 'TodayTrendHeadline').Text) 'Scan C: drive, its results card and the free-space trend are unchanged'
-    Save-GrowthShot ("Today-Growth-$Name")
-    $after=Get-GrowthFolderState $dir
-    Assert-Growth ($before -eq $after) "History files unchanged (SHA-256, length, last-write time; nothing added or removed)$(if(-not $Spec.Folder){': the missing folder was not created'})"
 }
 
 $script:growthSelfTestStart={
@@ -109,7 +172,7 @@ $script:growthSelfTestStart={
         # A card that cannot be computed must only affect itself.
         $script:grt.Phase='Fault';$script:todayGrowthHistory=''
         (C 'NavToday').RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)));$window.UpdateLayout()
-        Assert-Growth ((D 'TodayGrowthHeadline').Text -eq 'Growing locations could not be shown' -and (D 'TodayGrowthRows').Visibility -eq 'Collapsed' -and (D 'TodayGrowthNote').Text -eq '' -and $mainTabs.SelectedIndex -eq 7 -and (D 'TodayFree').Text -and (D 'TodayTrendHeadline').Text) 'A failure shows a plain message on this card only; the rest of Today (including the trend) still loads'
+        Assert-Growth ((D 'TodayGrowthHeadline').Text -eq 'Growing locations could not be shown' -and (D 'TodayGrowthRows').Visibility -eq 'Collapsed' -and (D 'TodayGrowthNote').Text -eq '' -and (D 'TodayGrowthAttrNote').Visibility -eq 'Collapsed' -and $mainTabs.SelectedIndex -eq 7 -and (D 'TodayFree').Text -and (D 'TodayTrendHeadline').Text) 'A failure shows a plain message on this card only; the rest of Today (including the trend) still loads'
         Save-GrowthShot 'Today-Growth-Fault'
         $outcome='PASS'
     }catch{$detail=$_.Exception.Message+"`r`n"+$_.ScriptStackTrace;try{Write-UiError $detail;Save-GrowthShot ('Failure-'+$script:grt.Phase)}catch{}}

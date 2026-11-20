@@ -25,7 +25,7 @@ Below the scan card, Today shows how C: free space changed between the first and
 - **Not read:** files beyond the read limit, linked files (not followed) and files in use at that moment are listed separately ("N saved files were not read ..."), because nothing is known about them.
 - **Read-only:** the trend never writes, moves or deletes anything. A trend that cannot be read shows a short message on its own card only. Parsed snapshots are kept in memory while the app runs (snapshots never change once saved), so opening Today does not re-read them all.
 - **Limits:** a full scan's time is when it saved its snapshot, at the end of the scan; free space was read near its start, so on a long scan the time shown can be a few minutes late. Full scans record total free space (Windows `FreeSpace`); checks record the space available to you (`AvailableFreeSpace`). They are the same unless disk quotas are set, in which case the two kinds of reading can differ. Readings saved while the PC clock was ahead count as "in the future" and are skipped until that time passes.
-- **Not yet:** which application probably caused growth comes in a later increment of 1.7. The next section covers which locations grew.
+- **Not here:** which application is behind a location. The next section covers which locations grew, and adds a separately labelled "Likely app" inference.
 
 ### Top growing locations (in development for 1.7, not yet released)
 
@@ -35,7 +35,17 @@ Below the trend, Today shows up to **three** watched locations with the largest 
 - **Complete and comparable:** both checks have a valid time (with a time zone, not in the future) and the earlier one is strictly earlier. A location counts only when it has the same normalized path in both checks (drive-letter path; upper/lower case, `/` versus `\` and a trailing `\` are ignored; listed once per check), exists in both, and was **measured completely in both** (no time or entry budget reached, no unreadable folder, no link skipped) with a whole-number byte size. A partial reading is never compared, however large it looks.
 - **Growth:** current size minus earlier size, greater than 0. Locations that shrank or did not change are not shown. Largest first; equal increases are ordered by path. Only the first 500 watched locations per check are read.
 - **States:** **No comparable checks yet** (no check saved, only one, or no location complete in both; the card says what to do: run Check watched locations again later), **No growth found** (comparable locations exist and none grew), a normal list of one to three growing locations (with "N more growing locations not shown" when there are more), and **partial** (some locations could not be compared; the card gives the count and the reasons). "No growth found" and "No comparable checks yet" are different messages on purpose.
-- **Read-only, no attribution:** the card never writes, repairs or deletes anything, adds no new measurement, and names no application; a larger size is not proof that something is wrong.
+- **Read-only:** the card never writes, repairs or deletes anything and adds no new measurement; a larger size is not proof that something is wrong. Each row has **Open folder**, which opens exactly the folder shown (only if it exists and is not a link; links are never followed).
+
+#### Likely app (inference, in development for 1.7, not yet released)
+
+Under the measured numbers of each row, a separate grey box says either **Likely app: X** with one line of evidence, or **Likely app: not named** with the reason. It is an inference, never part of the measured growth: the folder, increase, sizes, times and ranking are exactly what the growth rules above produce.
+
+- **Source (nothing new is collected):** the app-to-location links that App storage already uses, applied to the program list loaded in this session or, if none, the newest saved program inventory (`Reports\Maintenance-*`). If neither exists, the card says so and names no app.
+- **Match:** the growing folder equals an app's data location or lies inside it, compared by whole path segments (`...\Foo` does not match `...\Foobar`; upper/lower case, `/` and a trailing `\` are ignored). A folder that merely contains an app's location is not matched.
+- **Strong enough to name an app:** only App storage's *known application profiles* (for example OneDrive, Google Drive, VS Code, Cursor, Codex) and a Store app's registered *package folder*. A folder that just has the app's name (or publisher and name) is never enough, and a registered *installation folder* is treated as possibly shared.
+- **Named only when exactly one program claims the folder.** Otherwise it is not named: **shared** (inside an installation folder), **ambiguous** (more than one program is linked, or a strong link plus another program's folder-name link), **name only**, **unmapped** (no link), or **link** (the folder or a parent is a junction or symlink: not checked, not followed).
+- **Not proof:** an app's data folder growing is not proof that the app caused it. Wording stays "likely", "inferred", "not proof".
 
 ## Application storage details
 
