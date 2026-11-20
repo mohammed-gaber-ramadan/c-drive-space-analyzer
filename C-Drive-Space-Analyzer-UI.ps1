@@ -1,5 +1,5 @@
 #requires -Version 5.1
-param([switch]$SelfTest,[string]$SelfTestTarget,[switch]$MaintenanceSelfTest,[switch]$MaintenanceCancelSelfTest,[switch]$CompanionSelfTest,[switch]$ProgressSelfTest,[switch]$CleanupSelfTest,[switch]$CleanupRestartSelfTest,[switch]$SettingsSelfTest,[switch]$TodayScanSelfTest,[switch]$TodayTrendSelfTest)
+param([switch]$SelfTest,[string]$SelfTestTarget,[switch]$MaintenanceSelfTest,[switch]$MaintenanceCancelSelfTest,[switch]$CompanionSelfTest,[switch]$ProgressSelfTest,[switch]$CleanupSelfTest,[switch]$CleanupRestartSelfTest,[switch]$SettingsSelfTest,[switch]$TodayScanSelfTest,[switch]$TodayTrendSelfTest,[switch]$TodayGrowthSelfTest)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Xaml
@@ -9,7 +9,7 @@ $enginePath=Join-Path $PSScriptRoot 'C-Drive-Space-Analyzer.ps1'
 
 # Per-user data folder and shared settings (1.6.6, Modules\AppData.psm1). Self-tests never touch the real data folder:
 # without an explicit CDSA_DATA_ROOT they get a disposable one, and they do not import the app folder's data.
-$script:IsSelfTest=[bool]($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest -or $ProgressSelfTest -or $CleanupSelfTest -or $CleanupRestartSelfTest -or $SettingsSelfTest -or $TodayScanSelfTest -or $TodayTrendSelfTest)
+$script:IsSelfTest=[bool]($SelfTest -or $MaintenanceSelfTest -or $MaintenanceCancelSelfTest -or $CompanionSelfTest -or $ProgressSelfTest -or $CleanupSelfTest -or $CleanupRestartSelfTest -or $SettingsSelfTest -or $TodayScanSelfTest -or $TodayTrendSelfTest -or $TodayGrowthSelfTest)
 if($script:IsSelfTest -and -not $env:CDSA_DATA_ROOT){$env:CDSA_DATA_ROOT=Join-Path $env:TEMP ('CDSA-SelfTest-'+[guid]::NewGuid().ToString('N'))}
 $script:AppVersion=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
 $script:DataPaths=Invoke-StartupDataMaintenance -AppDirectory $PSScriptRoot -AppVersion $script:AppVersion -NoMigration:$script:IsSelfTest
@@ -177,6 +177,7 @@ if($ProgressSelfTest){. (Join-Path $PSScriptRoot 'Tests\Progress-UI.SelfTest.ps1
 if($SettingsSelfTest){. (Join-Path $PSScriptRoot 'Tests\Settings-UI.SelfTest.ps1')}
 if($TodayScanSelfTest){. (Join-Path $PSScriptRoot 'Tests\TodayScan-UI.SelfTest.ps1')}
 if($TodayTrendSelfTest){. (Join-Path $PSScriptRoot 'Tests\TodayTrend-UI.SelfTest.ps1')}
+if($TodayGrowthSelfTest){. (Join-Path $PSScriptRoot 'Tests\TodayGrowth-UI.SelfTest.ps1')}
 [void]$window.ShowDialog()
 if($CleanupSelfTest -or $CleanupRestartSelfTest){Complete-CleanupSelfTest}
 if($script:IsSelfTest -and $window.Tag -ne 'PASS'){exit 1}

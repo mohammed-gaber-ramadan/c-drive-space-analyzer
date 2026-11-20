@@ -34,6 +34,7 @@ Read before changing behaviour: `ARCHITECTURE.md`, `SAFETY-MODEL.md`, `CONTRIBUT
 | `Activity-UI.ps1` | Pinned activity/progress panel shared by all operations |
 | `TodayScan-UI.ps1` / `Modules/ScanResults.psm1` | Today's one-click read-only scan and results card (two ranked lists with navigation-only actions) and its pure model |
 | `Modules/FreeSpaceTrend.psm1` | Today's C: free-space trend: read-only over saved snapshots and watched-folder checks (validation, duplicates, gaps), drawn by `Update-TodayTrend` in `Companion-UI.ps1` |
+| `Modules/TopGrowers.psm1` | Today's top growing watched locations: read-only over the latest two saved watched-folder checks in `Quiet-State.json` (complete + comparable rule, ranking, states), drawn by `Update-TodayGrowth` in `Companion-UI.ps1` |
 | `ProgramMaintenance-UI.ps1` / `Companion-UI.ps1` | Page controllers for Programs/Leftovers and Today/App storage/Monitoring. They load `Views/*.xaml`. Control lookups use `C` (main), `M` (maintenance) and `D` (companion). |
 | `C-Drive-Space-Analyzer.ps1` | Scan engine: `-NoUI` CLI, `-LibraryMode` (dot-sourced by the UI), and a legacy WinForms UI when run with no switches |
 | `Maintenance-Worker.ps1` | Background process: program inventory, leftovers, recycle/registry requests, WinGet query |
@@ -81,11 +82,13 @@ $T="$env:TEMP\cdsa-tests"
 .\Tests\Test-CleanupResultsView.ps1   # Safe Cleanup results card model and failure classification (no files touched)
 .\Tests\Test-ScanResultsView.ps1  -TestDirectory "$T\srv"  # Today results model (ranking, overlap, estimate) + junction root not eligible
 .\Tests\Test-FreeSpaceTrend.ps1  -TestDirectory "$T\fst"  # Today free-space trend: disposable history with invalid records, duplicates, gaps; hashes unchanged
+.\Tests\Test-TopGrowers.ps1      -TestDirectory "$T\tg"   # Today top growing locations: disposable Quiet-State.json (growth/shrink/ties/>3 growers, partial, one check, malformed, read limit); hashes unchanged
 .\Tests\Test-AppData.ps1         -TestDirectory "$T\ad"   # data folder, settings model, migration, every entry point
 .\Tests\Test-MigrationRetention.ps1 -TestDirectory "$T\mr"  # locked/malformed earlier settings + real start-up retention, retry, restart (issue #12)
 $env:CDSA_DATA_ROOT="$T\settings-ui"; powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -SettingsSelfTest  # screenshots in <data folder>\SettingsSelfTest
 $env:CDSA_DATA_ROOT="$T\today-ui"; powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -TodayScanSelfTest -SelfTestTarget "$T\today"  # Today -> scan -> results -> every action; cancel/fail/no-cleanup/partial; screenshots in the fixture
 $env:CDSA_DATA_ROOT="$T\trend-ui"; powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -TodayTrendSelfTest -SelfTestTarget "$T\trend"  # free-space trend: empty/single/normal/gap/invalid-only states; screenshots in the fixture
+$env:CDSA_DATA_ROOT="$T\growth-ui"; powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -TodayGrowthSelfTest -SelfTestTarget "$T\growth"  # top growing locations: no history/one check/no growth/normal/partial/fault states; screenshots in the fixture
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -CleanupSelfTest -SelfTestTarget "$T\ui"  # 20k-file UI run, stop/fail/crash/close; screenshots in the fixture
 .\Tests\Test-ReleaseConsistency.ps1
 .\Tests\Test-BuildRelease.ps1    -TestDirectory "$T\br"   # builds from a normal checkout and a git worktree in a throwaway repo (issue #8)

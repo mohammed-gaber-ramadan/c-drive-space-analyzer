@@ -25,7 +25,17 @@ Below the scan card, Today shows how C: free space changed between the first and
 - **Not read:** files beyond the read limit, linked files (not followed) and files in use at that moment are listed separately ("N saved files were not read ..."), because nothing is known about them.
 - **Read-only:** the trend never writes, moves or deletes anything. A trend that cannot be read shows a short message on its own card only. Parsed snapshots are kept in memory while the app runs (snapshots never change once saved), so opening Today does not re-read them all.
 - **Limits:** a full scan's time is when it saved its snapshot, at the end of the scan; free space was read near its start, so on a long scan the time shown can be a few minutes late. Full scans record total free space (Windows `FreeSpace`); checks record the space available to you (`AvailableFreeSpace`). They are the same unless disk quotas are set, in which case the two kinds of reading can differ. Readings saved while the PC clock was ahead count as "in the future" and are skipped until that time passes.
-- **Not yet:** which locations grew and which application probably caused it come in later increments of 1.7.
+- **Not yet:** which application probably caused growth comes in a later increment of 1.7. The next section covers which locations grew.
+
+### Top growing locations (in development for 1.7, not yet released)
+
+Below the trend, Today shows up to **three** watched locations with the largest measured increase between the last two saved watched-folder checks: the location's name and path, how much it grew (GB or MB), its size at each check, and the time of **both** checks (local time).
+
+- **Source:** `History\Quiet-State.json`, which keeps the per-location sizes of exactly two finished checks (the latest and the one before). Older checks keep only their free space, so this pair is the only comparable pair the app holds. A check that is stopped or fails never writes the file, so a saved check is always a finished one.
+- **Complete and comparable:** both checks have a valid time (with a time zone, not in the future) and the earlier one is strictly earlier. A location counts only when it has the same normalized path in both checks (drive-letter path; upper/lower case, `/` versus `\` and a trailing `\` are ignored; listed once per check), exists in both, and was **measured completely in both** (no time or entry budget reached, no unreadable folder, no link skipped) with a whole-number byte size. A partial reading is never compared, however large it looks.
+- **Growth:** current size minus earlier size, greater than 0. Locations that shrank or did not change are not shown. Largest first; equal increases are ordered by path. Only the first 500 watched locations per check are read.
+- **States:** **No comparable checks yet** (no check saved, only one, or no location complete in both; the card says what to do: run Check watched locations again later), **No growth found** (comparable locations exist and none grew), a normal list of one to three growing locations (with "N more growing locations not shown" when there are more), and **partial** (some locations could not be compared; the card gives the count and the reasons). "No growth found" and "No comparable checks yet" are different messages on purpose.
+- **Read-only, no attribution:** the card never writes, repairs or deletes anything, adds no new measurement, and names no application; a larger size is not proof that something is wrong.
 
 ## Application storage details
 
