@@ -1,4 +1,33 @@
-# C Drive Space Analyzer 1.6.1
+# C Drive Space Analyzer 1.7.0
+
+## 1.7.0 private preview 1: See what changed
+
+Package: `C-Drive-Space-Analyzer-v1.7.0-preview1-private.zip`. This is a **private preview** of 1.7 for testers. It is not the 1.7.0 release: it is not tagged, has no GitHub release and has not had owner acceptance. The app says "private preview 1" in its window title and on the About page. 1.7 is still in development; a final 1.7.0 will carry the same version number without the preview marker.
+
+### What's in this preview
+Three increments on **Today**, each read-only, each below the Scan C: drive card:
+- **C: free-space trend.** How C: free space changed between the first and the last *saved* measurement (full-scan snapshots and watched-folder checks): the amount and direction, the period, the free space at each end, the time of the last measurement and a small chart. It says when there is no measurement, only one, or a gap of more than 7 days, and counts any saved records it skipped as unusable.
+- **Top growing locations.** Up to three watched locations with the largest measured increase between the last two saved watched-folder checks, with their sizes and the time of both checks. A location counts only when it was measured completely in both checks. "No comparable checks yet", "No growth found" and partial results are different messages. Each row has **Open folder**.
+- **Likely app.** Under each growing location, a separate grey box names a *likely* application, with one line of evidence, only when App storage's existing app-to-location links point to exactly one program. Otherwise it says "not named" and why (shared, ambiguous, name only, unmapped, incomplete, link). It is an inference, never proof, and it never changes the measured numbers.
+
+Nothing here adds a way to delete anything. Safe Cleanup, recycling, registry and uninstall paths are unchanged from 1.6.1.
+
+### Later, not in this preview
+- The **treemap** with breadcrumbs (1.7 increment 2) is not built yet.
+- Recommendations beyond the "Likely app" label, a wider test group and a public release are later. The preview is for private testing only.
+
+### Trying it
+1. Close any running copy. Extract the ZIP to a new folder and run `Run C Drive Space Analyzer.cmd`.
+2. The trend and growth cards need saved data. Run **Scan C: drive** on Today at least twice on different days (or a Full storage analysis), and for growth turn on quiet monitoring and run **Check watched locations** twice. For a "Likely app", also use **Refresh programs and leftovers** once.
+3. Please report anything that looks wrong or overclaims.
+
+### Upgrading from 1.6.1
+Your data folder (`%LOCALAPPDATA%\CDriveSpaceAnalyzer`) is used as is: no migration, and settings and history from 1.6.1 stay valid. The preview keeps the 1.6.1 settings format; it only reads existing history. If you extract into a **new** folder, first click **Disable monitoring** on Quiet monitoring in the old copy, then turn it on again in the new one.
+
+### Known limits
+- The trend and growth cards show nothing useful until at least two saved measurements (or two watched-folder checks) exist.
+- Growth compares only the last two checks, because the app keeps location sizes for exactly two.
+- Checked at 100% display scaling only. Not yet checked at 150% or on a clean Windows VM.
 
 ## 1.6.1: Scan → understand → act
 
@@ -17,7 +46,7 @@ Package: `C-Drive-Space-Analyzer-v1.6.1.zip`. The owner tested the candidate and
 - The scan report CSV has a new last column, `Bytes`. Each scan folder also gets a small `Scan-Summary.json` (coverage and options).
 
 ### Upgrading from 1.6.0
-Close the app, then extract 1.6.1 over the old folder. Your data folder (`%LOCALAPPDATA%\CDriveSpaceAnalyzer`) carries over unchanged and there is no migration. Quiet monitoring keeps working, because its task belongs to that app folder. If you extract into a **new** folder instead, first click **Disable** on Quiet monitoring in the old copy, then turn it on again in 1.6.1. To go back, extract 1.6.0 again; it ignores the new report files.
+Close the app, then extract 1.6.1 over the old folder. Your data folder (`%LOCALAPPDATA%\CDriveSpaceAnalyzer`) carries over unchanged and there is no migration. Quiet monitoring keeps working, because its task belongs to that app folder. If you extract into a **new** folder instead, first click **Disable monitoring** on Quiet monitoring in the old copy, then turn it on again in 1.6.1. To go back, extract 1.6.0 again; it ignores the new report files.
 
 ### Known limits
 - Today's scan results are kept for the current session only. After a restart, scan again (or open the earlier report under Reports & History).

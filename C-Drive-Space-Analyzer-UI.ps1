@@ -164,7 +164,10 @@ $window.Add_Closing({param($sender,$eventArgs);if(-not (Confirm-CloseWithUnsaved
 . (Join-Path $PSScriptRoot 'SafeCleanup-UI.ps1')
 . (Join-Path $PSScriptRoot 'Settings-UI.ps1')
 . (Join-Path $PSScriptRoot 'TodayScan-UI.ps1')
-(C 'AboutVersion').Text='Version '+(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json).Version
+$script:VersionInfo=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Version.json')|ConvertFrom-Json
+$script:AppChannel=$(if($script:VersionInfo.PSObject.Properties['Channel']){[string]$script:VersionInfo.Channel}else{''})  # optional marker, e.g. 'private preview 1'; absent in a final release
+(C 'AboutVersion').Text='Version '+$script:VersionInfo.Version+$(if($script:AppChannel){" ($script:AppChannel)"}else{''})
+if($script:AppChannel){$window.Title="C Drive Space Analyzer ($script:AppChannel)"}
 # Prune old application report folders and snapshots on startup (Companion/Maintenance folders accumulate between scans).
 if($script:DataPaths.RetentionError){Write-UiError ('Retention skipped: '+$script:DataPaths.RetentionError)}
 Update-DriveCards;Refresh-Reports

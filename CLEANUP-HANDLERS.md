@@ -1,4 +1,4 @@
-# Cleanup handlers - 1.6.1
+# Cleanup handlers - 1.7.0
 
 Existing Safe Cleanup supports single/multiple/all eligible roots, explicit confirmation and nested-path deduplication. Eligibility now uses exact current-user paths in Modules/CleanupPolicy.psm1:
 
