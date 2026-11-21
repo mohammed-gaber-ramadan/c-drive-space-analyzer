@@ -11,7 +11,7 @@ The plan for turning C Drive Space Analyzer into a professional public Windows a
 
 ## Now / Next / Later (owner direction, 2026-11-21)
 
-*Visual summary: [`docs/roadmap-overview.html`](docs/roadmap-overview.html), a snapshot at `5c517b2`; download it and open it in a browser, because GitHub shows HTML as source in a private repo. This document is authoritative.*
+*Visual summary: [`docs/roadmap-overview.html`](docs/roadmap-overview.html), a snapshot updated 2026-11-21 (in-use files increment added); download it and open it in a browser, because GitHub shows HTML as source in a private repo. This document is authoritative.*
 
 **Status words used in this roadmap.** *Stable release:* tagged and published as a normal GitHub release. *Private preview:* a tagged GitHub prerelease for a few trusted testers only, not a stable release. *Merged, unreleased:* on `main` but in no release or preview. *Planned:* not built yet.
 
@@ -318,8 +318,25 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
    - *Problem:* users may read a partial or old measurement as complete and current.
    - *Benefit:* every result says what was covered, when it was measured, and what was skipped.
    - *Verify:* screenshots of complete, partial and old-measurement states, using fixtures with known coverage.
+4. **Explain in-use files and who holds them** *(planned, added 2026-11-21)*. Safe Cleanup already skips files another program has open and classifies them InUse. This increment names the program before and after cleaning.
+   - *What it does:*
+     1. When the user reviews a Safe Cleanup selection, the app asks Windows Restart Manager which programs have files open in the selected locations. The query is read-only and bounded by a file cap and a time limit. If the check is partial, the prompt says so.
+     2. If any files are in use, the prompt names each program by its friendly name (for example "Google Drive", not `GoogleDriveFS.exe`), with the location, file count and size. It then gives a program-specific step: for sync apps, quit from the taskbar-corner icon (syncing resumes when started again); for browsers, close all windows.
+     3. The prompt offers **Check again**, **Clean what's available now** and **Cancel**. It shows when the check was made and never promises complete removal.
+     4. Results attribute skipped files to the named program instead of the generic hint.
+   - *Wording rules:* files held by Windows or a service read "In use by Windows; these usually clear after a restart", and the app never tells the user to close a system component. If the owner is unknown or not identifiable, it reads "in use by another program that Windows didn't identify", and the app never guesses. Log locations get one line: save the logs first if working with the vendor's support.
+   - *Also part of this increment:* Google Drive logs get the same runaway-log warning that OneDrive logs already get.
+   - *Problem:* cleanup silently skips files another program has open, and the user only learns afterwards, with no program named.
+   - *Benefit:* the user knows before and after cleaning which program holds files and exactly what to do. The user stays in control.
+   - *Verify:*
+     - A fixture where a test-owned helper process holds known files open. The prompt and results must name that helper, and skipped count and bytes must match the fixture manifest.
+     - After the helper exits, Check again followed by cleanup removes the rest.
+     - A fixture where Google Drive's log folder reaches the threshold raises the runaway-log warning.
+     - UI screenshots of three states: no locks, a known owner, an unidentified owner.
+     - A packaged-app run with real OneDrive running.
+   - *Safety:* the app never closes, kills or restarts another program. A "close it for me" option, including Restart Manager shutdown, would be a new capability under the full safety gate and is held. Deletion logic is unchanged: same allow-list, same action-time revalidation, same audit. Because the increment changes the Safe Cleanup flow, its PR carries the `safety-review` label and gets a fresh-context review.
 
-**Exclusions.** New deletion abilities and new cleanup roots.
+**Exclusions.** New deletion abilities and new cleanup roots. *(2026-11-21: closing other programs is also excluded; see increment 4.)*
 **Risks.** Carrying a selection across pages must never select anything for deletion. The destination's own revalidation still runs.
 
 ## 1.7: See what changed (private preview 1 shipped; finishing in small increments)
@@ -513,7 +530,7 @@ What other tools ship, briefly, and how it shapes this roadmap. These summaries 
 - more Safe Cleanup handlers (each with adversarial fixtures)
 - native toast notifications
 - snapshot diffs in Reports
-- cloud-sync awareness, through supported client mechanisms only
+- cloud-sync awareness, through supported client mechanisms only. *(2026-11-21: excluded are force-closing sync or other clients, elevated (administrator) cleanup, and machine-wide `%ProgramData%` log roots such as `%ProgramData%\Google\DriveFS\Logs`. They conflict with `SAFETY-MODEL.md` and CLAUDE.md's exact current-user-path rule. The safe part is already covered by Safe Cleanup plus increment 4 of the scan-to-action journey.)*
 - links to Windows Storage Sense / component cleanup, never run by the app
 - localization, including RTL
 - an IT/admin mode
