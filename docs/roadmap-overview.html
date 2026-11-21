@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C Drive Space Analyzer Roadmap</title>
+<style>
+/* Layout: a drive-usage bar as the hero illustration, then lanes Shipped → Now → Next → Later, each card = problem / benefit / verify */
+:root{
+  --bg:#F3F6F8; --surface:#FFFFFF; --sunk:#E7EDF1; --fg:#13202B; --muted:#56687A; --line:#D3DCE3;
+  --accent:#1D64A8; --accent-soft:#DCE9F6;
+  --stable:#2C7A4B; --stable-soft:#DDF0E3;
+  --preview:#A8650C; --preview-soft:#F7E8D2;
+  --planned:#1D64A8; --cand:#6B4FA6; --cand-soft:#ECE6F7; --trig:#5E6B78; --trig-soft:#E6EAEE;
+  --f-display:"Archivo","Segoe UI",system-ui,sans-serif;
+  --f-body:"IBM Plex Sans","Segoe UI",system-ui,sans-serif;
+  --f-mono:"IBM Plex Mono",Consolas,ui-monospace,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0E151C; --surface:#151F28; --sunk:#1B2833; --fg:#E4ECF2; --muted:#93A5B5; --line:#2A3A47;
+  --accent:#6FAEEA; --accent-soft:#1A3047;
+  --stable:#6CC793; --stable-soft:#16301F; --preview:#E6A452; --preview-soft:#352712;
+  --planned:#6FAEEA; --cand:#B29BE6; --cand-soft:#2A2340; --trig:#A3B1BE; --trig-soft:#24303A; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0E151C; --surface:#151F28; --sunk:#1B2833; --fg:#E4ECF2; --muted:#93A5B5; --line:#2A3A47;
+  --accent:#6FAEEA; --accent-soft:#1A3047;
+  --stable:#6CC793; --stable-soft:#16301F; --preview:#E6A452; --preview-soft:#352712;
+  --planned:#6FAEEA; --cand:#B29BE6; --cand-soft:#2A2340; --trig:#A3B1BE; --trig-soft:#24303A; color-scheme:dark}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 var(--f-body);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 56px}
+.wrap{max-width:1120px;margin:0 auto;display:flex;flex-direction:column;gap:44px}
+h1,h2,h3{font-family:var(--f-display);text-wrap:balance;margin:0;line-height:1.15}
+h1{font-size:clamp(28px,4.4vw,44px);font-weight:800;letter-spacing:-.01em}
+h2{font-size:22px;font-weight:800}
+h3{font-size:16px;font-weight:600}
+p{margin:0}
+a{color:var(--accent)}
+.eyebrow{font:500 12px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.mono{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+
+/* hero */
+.hero{display:grid;grid-template-columns:1.1fr 1fr;gap:32px;align-items:center}
+.hero-text{display:flex;flex-direction:column;gap:14px;min-width:0}
+.promise{font-size:18px;max-width:46ch}
+.promise em{font-style:normal;font-weight:600;color:var(--accent)}
+.meta{display:flex;flex-wrap:wrap;gap:8px}
+.tag{font:500 12px var(--f-mono);padding:3px 9px;border-radius:999px;background:var(--sunk);color:var(--muted)}
+.drive{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px;min-width:0}
+.drive svg{width:100%;height:auto;display:block}
+
+/* legend / filter */
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.filters span{margin-right:4px}
+.chip{font:500 13px var(--f-body);border:1px solid var(--line);background:var(--surface);color:var(--fg);padding:5px 12px;border-radius:999px;cursor:pointer;display:inline-flex;gap:7px;align-items:center}
+.chip[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.chip:focus-visible,.card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
+
+/* lanes */
+.lane{display:grid;grid-template-columns:200px 1fr;gap:24px}
+.lane-head{display:flex;flex-direction:column;gap:8px;position:relative;padding-top:4px}
+.lane-head .when{font:800 13px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;padding:4px 10px;border-radius:6px;align-self:flex-start}
+.lane-head p{color:var(--muted);font-size:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;min-width:0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 16px 14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.card.wide{grid-column:1/-1}
+.card-top{display:flex;gap:12px;align-items:flex-start}
+.ico{width:40px;height:40px;border-radius:10px;background:var(--sunk);display:grid;place-items:center;flex:none;color:var(--accent)}
+.ico svg{width:24px;height:24px}
+.card-title{display:flex;flex-direction:column;gap:4px;min-width:0}
+.status{font:500 11.5px var(--f-mono);letter-spacing:.04em;text-transform:uppercase;display:inline-flex;align-items:center;gap:6px}
+.pbv{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:14px;margin:0}
+.pbv dt{font:500 11px var(--f-mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding-top:3px}
+.pbv dd{margin:0;min-width:0}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.steps li{display:grid;grid-template-columns:28px 1fr;gap:10px;font-size:14px}
+.steps .n{font:500 12px var(--f-mono);width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent)}
+.steps b{font-weight:600}
+.steps small{display:block;color:var(--muted);font-size:13px}
+.note{font-size:13px;color:var(--muted);border-top:1px dashed var(--line);padding-top:8px}
+
+.s-stable{color:var(--stable)} .s-stable .dot,.dot.s-stable{background:var(--stable)}
+.s-preview{color:var(--preview)} .dot.s-preview{background:var(--preview)}
+.s-planned{color:var(--planned)} .dot.s-planned{background:var(--planned)}
+.s-cand{color:var(--cand)} .dot.s-cand{background:var(--cand)}
+.s-demand{color:var(--cand)} .dot.s-demand{background:transparent;border:2px solid var(--cand)}
+.s-trig{color:var(--trig)} .dot.s-trig{background:transparent;border:2px dashed var(--trig)}
+.when.shipped{background:var(--stable-soft);color:var(--stable)}
+.when.now{background:var(--preview-soft);color:var(--preview)}
+.when.next{background:var(--accent-soft);color:var(--accent)}
+.when.later{background:var(--trig-soft);color:var(--trig)}
+.card.demand{border-style:dashed}
+.card.trig{border-style:dashed;background:transparent}
+
+/* guardrails + decisions + context */
+.split{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.rules{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:10px;font-size:14px}
+.rules li{display:grid;grid-template-columns:22px 1fr;gap:8px}
+.rules svg{width:18px;height:18px;color:var(--stable);margin-top:2px}
+.decisions{counter-reset:d;list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:12px;font-size:14px}
+.decisions li{display:grid;grid-template-columns:30px 1fr;gap:8px}
+.decisions .n{font:500 12px var(--f-mono);color:var(--muted);padding-top:2px}
+.decisions small{display:block;color:var(--muted);font-size:13px}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:14px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:500 11.5px var(--f-mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);background:var(--sunk)}
+tr:last-child td{border-bottom:0}
+td:first-child{font-weight:600;white-space:nowrap}
+footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--line);padding-top:16px}
+
+@media (max-width:860px){
+  .hero,.split{grid-template-columns:1fr}
+  .lane{grid-template-columns:1fr;gap:12px}
+  .cards{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:no-preference){
+  .card{transition:opacity .2s ease}
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-scan" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 14h3M7 10h7"/><path d="M15 14l2 2 3-4"/></g></symbol>
+    <symbol id="i-trend" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18"/><path d="M4 16l5-5 4 3 7-8"/><path d="M16 6h4v4"/></g></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="9" r="3"/><circle cx="17" cy="10" r="2.4"/><path d="M3 19c.6-3 2.6-4.5 5-4.5s4.4 1.5 5 4.5M14.5 19c.4-2.2 1.6-3.3 3.2-3.3S20.6 16.8 21 19"/></g></symbol>
+    <symbol id="i-route" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 6h7a3 3 0 0 1 0 6H10a3 3 0 0 0 0 6h7"/></g></symbol>
+    <symbol id="i-compare" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="10" width="5" height="10" rx="1"/><rect x="10" y="6" width="5" height="14" rx="1"/><path d="M18 4v16" stroke-dasharray="2 2.5"/></g></symbol>
+    <symbol id="i-tree" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M12 11h9M16 11v10"/></g></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h7l5 5v6"/><path d="M13 3v5h5"/><path d="M6 3v18h6"/><circle cx="17" cy="18" r="3"/><path d="M19.2 20.2L21 22"/></g></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h6l2 2h10v10H3z"/><path d="M15 12.5a2.5 2.5 0 1 1-1-2"/><path d="M14.5 9v1.6h-1.6"/></g></symbol>
+    <symbol id="i-drives" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M16 7h2M16 17h2"/></g></symbol>
+    <symbol id="i-report" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 16v-3M12 16V9M16 16v-5"/><path d="M8 6.5h5" stroke-dasharray="1.5 2"/></g></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-4 9 4-9 4z"/><path d="M3 8v8l9 4 9-4V8"/><path d="M12 12v8"/></g></symbol>
+    <symbol id="i-dup" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="4" width="11" height="13" rx="1.5"/><rect x="9" y="8" width="11" height="13" rx="1.5"/><path d="M12 14.5l2 2 3.5-4" stroke-linecap="round"/></g></symbol>
+    <symbol id="i-ship" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 4v6c0 4-3 6.5-7 8-4-1.5-7-4-7-8V7z"/><path d="M9 12l2 2 4-4"/></g></symbol>
+    <symbol id="i-speed" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/><path d="M7 17h0M17 17h0"/></g></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h12l-2 4 2 4H5"/></g></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<div class="wrap">
+
+<header class="hero">
+  <div class="hero-text">
+    <span class="eyebrow">Product roadmap · owner direction 2026-11-21</span>
+    <h1>C Drive Space Analyzer roadmap</h1>
+    <p class="promise">Every release should answer one question faster, more clearly or more safely: <em>what grew, which app likely caused it, and what can I safely do next?</em></p>
+    <div class="meta">
+      <span class="tag">Stable v1.6.1</span>
+      <span class="tag">Private preview v1.7.0-preview.1</span>
+      <span class="tag">Estimates provisional</span>
+    </div>
+  </div>
+  <figure class="drive" style="margin:0" aria-label="Illustration: the roadmap drawn as a drive usage bar. Shipped and preview segments are filled, Now is marked as the current position, Next and Later are outlined.">
+    <svg viewBox="0 0 460 210" role="img">
+      <title>Roadmap as a drive bar</title>
+      <text style="fill:var(--muted);" x="0" y="16" font-family="IBM Plex Mono, monospace" font-size="12">C:\ roadmap — illustrative, not to scale</text>
+      <!-- drive body -->
+      <rect style="fill:var(--sunk);stroke:var(--line);" x="0" y="34" width="460" height="64" rx="10"/>
+      <!-- shipped -->
+      <rect style="fill:var(--stable);" x="6" y="40" width="96" height="52" rx="6"/>
+      <rect style="fill:var(--preview);" x="104" y="40" width="74" height="52" rx="6"/>
+      <!-- now -->
+      <rect style="fill:var(--preview);stroke:var(--preview);" x="180" y="40" width="44" height="52" rx="6" fill-opacity=".35" stroke-width="1.5"/>
+      <!-- next -->
+      <rect style="fill:var(--accent);stroke:var(--accent);" x="226" y="40" width="96" height="52" rx="6" fill-opacity=".18" stroke-width="1.5"/>
+      <!-- later -->
+      <rect style="stroke:var(--trig);" x="324" y="40" width="130" height="52" rx="6" fill="none" stroke-width="1.5" stroke-dasharray="5 4"/>
+      <!-- you are here -->
+      <path style="fill:var(--fg);" d="M202 104 l-7 10 h14 z"/>
+      <text style="fill:var(--fg);" x="202" y="130" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11">you are here</text>
+      <!-- labels -->
+      <g style="fill:var(--muted);" font-family="IBM Plex Mono, monospace" font-size="11">
+        <text style="fill:var(--surface);" x="54" y="70" text-anchor="middle" font-weight="500">v1.6.1</text>
+        <text style="fill:var(--surface);" x="141" y="70" text-anchor="middle" font-weight="500">preview</text>
+        <text style="fill:var(--accent);" x="274" y="70" text-anchor="middle" font-weight="500">NEXT</text>
+        <text style="fill:var(--trig);" x="389" y="70" text-anchor="middle" font-weight="500">LATER</text>
+      </g>
+      <!-- legend rows -->
+      <g style="fill:var(--fg);" font-family="IBM Plex Sans, sans-serif" font-size="12">
+        <rect style="fill:var(--stable);" x="0" y="152" width="12" height="12" rx="3"/><text x="18" y="162">Stable</text>
+        <rect style="fill:var(--preview);" x="80" y="152" width="12" height="12" rx="3"/><text x="98" y="162">Private preview</text>
+        <rect style="fill:var(--accent);stroke:var(--accent);" x="204" y="152" width="12" height="12" rx="3" fill-opacity=".25"/><text x="222" y="162">Planned</text>
+        <rect style="stroke:var(--trig);" x="290" y="152" width="12" height="12" rx="3" fill="none" stroke-dasharray="3 2"/><text x="308" y="162">Demand or trigger led</text>
+      </g>
+      <text style="fill:var(--muted);" x="0" y="196" font-family="IBM Plex Sans, sans-serif" font-size="12">Tester feedback decides which Next item goes first.</text>
+    </svg>
+  </figure>
+</header>
+
+<div class="filters" role="group" aria-label="Show items by status">
+  <span class="eyebrow">Show</span>
+  <button class="chip" id="f-all" data-f="all" aria-pressed="true">All</button>
+  <button class="chip" id="f-planned" data-f="planned" aria-pressed="false"><span class="dot s-planned"></span>Planned</button>
+  <button class="chip" id="f-cand" data-f="cand" aria-pressed="false"><span class="dot s-cand"></span>Candidate</button>
+  <button class="chip" id="f-demand" data-f="demand" aria-pressed="false"><span class="dot s-demand"></span>Demand-led</button>
+  <button class="chip" id="f-trig" data-f="trig" aria-pressed="false"><span class="dot s-trig"></span>When triggered</button>
+</div>
+
+<!-- SHIPPED -->
+<section class="lane" aria-labelledby="l-shipped">
+  <div class="lane-head">
+    <span class="when shipped" id="l-shipped">Shipped</span>
+    <p>What people can use today.</p>
+  </div>
+  <div class="cards">
+    <article class="card" data-s="shipped">
+      <div class="card-top"><div class="ico" style="color:var(--stable)"><svg><use href="#i-scan"/></svg></div>
+        <div class="card-title"><span class="status s-stable"><span class="dot s-stable"></span>Stable · 2026-11-19</span><h3>v1.6.1 Scan, understand, act</h3></div></div>
+      <ul class="steps">
+        <li><span class="n" style="background:var(--stable-soft);color:var(--stable)">✓</span><span>One-click <b>Scan C: drive</b> on Today</span></li>
+        <li><span class="n" style="background:var(--stable-soft);color:var(--stable)">✓</span><span>Ranked storage findings and eligible cleanup options</span></li>
+        <li><span class="n" style="background:var(--stable-soft);color:var(--stable)">✓</span><span>Open folder, View finding, Review cleanup</span></li>
+      </ul>
+    </article>
+    <article class="card" data-s="shipped">
+      <div class="card-top"><div class="ico" style="color:var(--preview)"><svg><use href="#i-trend"/></svg></div>
+        <div class="card-title"><span class="status s-preview"><span class="dot s-preview"></span>Private preview · 2026-11-21</span><h3>v1.7.0-preview.1 See what changed</h3></div></div>
+      <ul class="steps">
+        <li><span class="n" style="background:var(--preview-soft);color:var(--preview)">✓</span><span><b>C: free-space trend</b> from saved measurements</span></li>
+        <li><span class="n" style="background:var(--preview-soft);color:var(--preview)">✓</span><span><b>Top growing locations</b>, up to three</span></li>
+        <li><span class="n" style="background:var(--preview-soft);color:var(--preview)">✓</span><span><b>Likely app</b> label with Open folder<small>An inference from existing location evidence, not proof of ownership.</small></span></li>
+      </ul>
+    </article>
+  </div>
+</section>
+
+<!-- NOW -->
+<section class="lane" aria-labelledby="l-now">
+  <div class="lane-head">
+    <span class="when now" id="l-now">Now</span>
+    <p>Learn from real use before building more.</p>
+  </div>
+  <div class="cards">
+    <article class="card wide" data-s="planned">
+      <div class="card-top"><div class="ico"><svg><use href="#i-people"/></svg></div>
+        <div class="card-title"><span class="status s-planned"><span class="dot s-planned"></span>Planned · preview published, no feedback recorded yet</span><h3>Private preview feedback</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>We don't yet know how people other than the owner use the app.</dd>
+        <dt>Benefit</dt><dd>The next increments fix friction real testers hit, not friction we guessed.</dd>
+        <dt>Verify</dt><dd>A dated feedback log for each tester, with repeated friction marked.</dd>
+      </dl>
+      <p class="note">2–3 trusted testers, feedback recorded by hand, no telemetry. For each tester we note how quickly they get a useful finding, where they need help, whether they choose an appropriate action, and whether they come back.</p>
+    </article>
+  </div>
+</section>
+
+<!-- NEXT -->
+<section class="lane" aria-labelledby="l-next">
+  <div class="lane-head">
+    <span class="when next" id="l-next">Next</span>
+    <p>Two tracks. Tester feedback decides which goes first.</p>
+  </div>
+  <div class="cards">
+    <article class="card" data-s="planned">
+      <div class="card-top"><div class="ico"><svg><use href="#i-route"/></svg></div>
+        <div class="card-title"><span class="status s-planned"><span class="dot s-planned"></span>Planned · builds on v1.6.1</span><h3>Scan-to-action journey</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>After a scan, it's hard to tell big results from actionable ones, and people lose their place between pages.</dd>
+        <dt>Benefit</dt><dd>A shorter path from "what uses space" to "what can I safely do", inside existing reviewed flows.</dd>
+      </dl>
+      <ol class="steps">
+        <li><span class="n">1</span><span><b>Tell top consumers and cleanup opportunities apart</b><small>Verify: screenshots of both lists, and ask testers which list they would act on.</small></span></li>
+        <li><span class="n">2</span><span><b>Carry the chosen finding or app into the right review</b><small>Verify: a self-test checks that the item is selected on each destination page. Adds no deletion path.</small></span></li>
+        <li><span class="n">3</span><span><b>Make scope, measurement time and partial coverage clear</b><small>Verify: fixtures with known coverage show complete, partial and old states.</small></span></li>
+      </ol>
+    </article>
+    <article class="card" data-s="planned">
+      <div class="card-top"><div class="ico"><svg><use href="#i-compare"/></svg></div>
+        <div class="card-title"><span class="status s-planned"><span class="dot s-planned"></span>Planned · builds on the preview</span><h3>Finish “See what changed”</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>An old or incomplete check can look like real growth, and a likely app can only be opened as a folder.</dd>
+        <dt>Benefit</dt><dd>Changes on Today can be trusted, and an app that likely grew is one step from a safe review.</dd>
+      </dl>
+      <ol class="steps">
+        <li><span class="n">4</span><span><b>Compare only compatible measurements</b>, labelling stale, missing and partial data<small>Verify: fixture histories with independently known results, plus a screenshot of each labelled state.</small></span></li>
+        <li><span class="n">5</span><span><b>App-level next actions</b>: App storage, Safe Cleanup if eligible, or program review<small>Verify: a self-test for each action. Shared, ambiguous and unmapped rows get no app action.</small></span></li>
+      </ol>
+    </article>
+  </div>
+</section>
+
+<!-- LATER -->
+<section class="lane" aria-labelledby="l-later">
+  <div class="lane-head">
+    <span class="when later" id="l-later">Later</span>
+    <p>Order and timing follow evidence. Dashed cards start only on demand or a trigger.</p>
+  </div>
+  <div class="cards">
+    <article class="card" data-s="planned">
+      <div class="card-top"><div class="ico"><svg><use href="#i-tree"/></svg></div>
+        <div class="card-title"><span class="status s-planned"><span class="dot s-planned"></span>Planned · may move up</span><h3>Read-only treemap with breadcrumbs</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>Lists alone make it hard to see where space sits in the folder tree.</dd>
+        <dt>Benefit</dt><dd>Drill down visually, and use breadcrumbs to step back.</dd>
+        <dt>Verify</dt><dd>Treemap totals equal scan totals, plus a keyboard walk-through.</dd>
+      </dl>
+    </article>
+    <article class="card" data-s="planned">
+      <div class="card-top"><div class="ico"><svg><use href="#i-file"/></svg></div>
+        <div class="card-title"><span class="status s-planned"><span class="dot s-planned"></span>Planned</span><h3>Large-file explorer, read-only</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>Large files are buried in the scan results.</dd>
+        <dt>Benefit</dt><dd>Open containing folder first, then size, type and age filters in small steps.</dd>
+        <dt>Verify</dt><dd>Fixture files appear in their known order, and each filter matches the manifest.</dd>
+      </dl>
+    </article>
+    <article class="card demand" data-s="cand">
+      <div class="card-top"><div class="ico" style="color:var(--cand)"><svg><use href="#i-refresh"/></svg></div>
+        <div class="card-title"><span class="status s-cand"><span class="dot s-cand"></span>Candidate</span><h3>Selected-folder rescan</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>Checking one folder after a change means a full scan.</dd>
+        <dt>Benefit</dt><dd>A quick, scoped refresh.</dd>
+        <dt>Verify</dt><dd>Rescanned totals match direct measurement, and other folders don't change.</dd>
+      </dl>
+    </article>
+    <article class="card demand" data-s="demand">
+      <div class="card-top"><div class="ico" style="color:var(--cand)"><svg><use href="#i-drives"/></svg></div>
+        <div class="card-title"><span class="status s-demand"><span class="dot s-demand"></span>Demand-led</span><h3>Custom folders and secondary drives</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>Data on other drives or outside preset areas is invisible.</dd>
+        <dt>Benefit</dt><dd>The same read-only analysis for the folder or drive the user picks.</dd>
+        <dt>Verify</dt><dd>Scans of a second fixture drive match direct measurement.</dd>
+      </dl>
+    </article>
+    <article class="card" data-s="planned">
+      <div class="card-top"><div class="ico"><svg><use href="#i-report"/></svg></div>
+        <div class="card-title"><span class="status s-planned"><span class="dot s-planned"></span>Planned</span><h3>Reports with privacy controls</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>Plain reports are hard to share and may expose personal paths.</dd>
+        <dt>Benefit</dt><dd>A clear summary that is safe to share, with redaction on by default.</dd>
+        <dt>Verify</dt><dd>A redacted report contains no user name or profile path.</dd>
+      </dl>
+    </article>
+    <article class="card" data-s="planned">
+      <div class="card-top"><div class="ico"><svg><use href="#i-box"/></svg></div>
+        <div class="card-title"><span class="status s-planned"><span class="dot s-planned"></span>Planned · safety gate applies</span><h3>Uninstall and leftover review</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>Registered size can differ from real storage, and after an uninstall it's hard to see which leftovers remain.</dd>
+        <dt>Benefit</dt><dd>Measured storage and registered size shown side by side, and one app followed through Keep, Recycle and registry backup/restore.</dd>
+        <dt>Verify</dt><dd>Fixture programs with known sizes, using test-owned registry keys only.</dd>
+      </dl>
+    </article>
+    <article class="card demand" data-s="demand">
+      <div class="card-top"><div class="ico" style="color:var(--cand)"><svg><use href="#i-dup"/></svg></div>
+        <div class="card-title"><span class="status s-demand"><span class="dot s-demand"></span>Demand-led</span><h3>Duplicate discovery, read-only</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>Users can't tell true copies from files that only share a name or size.</dd>
+        <dt>Benefit</dt><dd>Content-verified duplicates and their locations. No removal action.</dd>
+        <dt>Verify</dt><dd>Only true duplicates in a mixed fixture are reported.</dd>
+      </dl>
+      <p class="note">Removing duplicates is held as a separate safety decision.</p>
+    </article>
+    <article class="card trig" data-s="trig">
+      <div class="card-top"><div class="ico" style="color:var(--trig)"><svg><use href="#i-ship"/></svg></div>
+        <div class="card-title"><span class="status s-trig"><span class="dot s-trig"></span>When distribution becomes a barrier</span><h3>Packaging and distribution investigation</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>Launching, upgrading or wider sharing may get harder than a ZIP allows.</dd>
+        <dt>Benefit</dt><dd>A timeboxed choice of channel and signing route, based on evidence.</dd>
+        <dt>Verify</dt><dd>Clean-Windows and distribution checks before any wider beta.</dd>
+      </dl>
+    </article>
+    <article class="card trig" data-s="trig">
+      <div class="card-top"><div class="ico" style="color:var(--trig)"><svg><use href="#i-speed"/></svg></div>
+        <div class="card-title"><span class="status s-trig"><span class="dot s-trig"></span>When measured impact warrants it</span><h3>Further cleanup speed</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>Very large cleanups can take minutes.</dd>
+        <dt>Benefit</dt><dd>Shorter waits, with the same per-file safety checks.</dd>
+        <dt>Verify</dt><dd>Before and after benchmark tables, with every Safe Cleanup check passing unchanged.</dd>
+      </dl>
+    </article>
+    <article class="card wide" data-s="planned">
+      <div class="card-top"><div class="ico"><svg><use href="#i-flag"/></svg></div>
+        <div class="card-title"><span class="status s-planned"><span class="dot s-planned"></span>Planned</span><h3>Public beta, then 2.0</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>People outside the owner's PC can't yet safely install, trust, update or report problems with the app.</dd>
+        <dt>Benefit</dt><dd>A signed install, a working upgrade path, diagnostics with redaction, and then a stable public 2.0.</dd>
+        <dt>Verify</dt><dd>Install, upgrade and uninstall on a clean Windows 11 VM, with every safety workflow run from the installed build.</dd>
+      </dl>
+    </article>
+  </div>
+</section>
+
+<div class="split">
+  <section class="panel" aria-labelledby="h-guard">
+    <span class="eyebrow">Guardrails for every item</span>
+    <h2 id="h-guard">Read-only first, evidence always</h2>
+    <ul class="rules">
+      <li><svg><use href="#i-check"/></svg><span>Next adds no new deletion abilities and no new cleanup roots.</span></li>
+      <li><svg><use href="#i-check"/></svg><span>Likely app stays labelled as an inference, and nothing is auto-selected for deletion.</span></li>
+      <li><svg><use href="#i-check"/></svg><span>Deeper automation or any new deletion capability goes through the full safety gate: adversarial fixtures, fresh-context review, owner reads the risky diff, explicit approval.</span></li>
+      <li><svg><use href="#i-check"/></svg><span>Each increment is one PR with tests, packaged-app verification and dated owner acceptance.</span></li>
+      <li><svg><use href="#i-check"/></svg><span>Release docs are final inside the release PR before the ZIP is built.</span></li>
+    </ul>
+  </section>
+  <section class="panel" aria-labelledby="h-dec">
+    <span class="eyebrow">Open priority decisions</span>
+    <h2 id="h-dec">What the evidence will settle</h2>
+    <ol class="decisions">
+      <li><span class="n">#6</span><span>Which Next track goes first<small>Settled by whichever area testers repeatedly struggle with.</small></span></li>
+      <li><span class="n">#7</span><span>Treemap priority<small>Stays Later unless testers repeatedly struggle to find where space is.</small></span></li>
+      <li><span class="n">#8</span><span>Demand-led items<small>Selected-folder rescan, other drives and folders, and duplicate discovery start only when recorded feedback asks for them.</small></span></li>
+      <li><span class="n">#9</span><span>Packaging and cleanup speed<small>Start when distribution becomes a barrier or real-run timing shows user impact.</small></span></li>
+    </ol>
+  </section>
+</div>
+
+<section aria-labelledby="h-ctx" style="display:flex;flex-direction:column;gap:14px">
+  <span class="eyebrow">Competitor context · official pages, checked 2026-11-21</span>
+  <h2 id="h-ctx">What others ship, and what it means for us</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Product</th><th>Ships</th><th>For our roadmap</th></tr></thead>
+      <tbody>
+        <tr><td><a href="https://diskanalyzer.com/about">WizTree</a></td><td>Fast MFT scans on NTFS, treemap, file view, CSV export; <a href="https://diskanalyzer.com/whats-new">Rescan selected folder</a> in 4.34</td><td>Treemap is a navigation aid, and selected-folder rescan is a candidate. We compete on explaining change.</td></tr>
+        <tr><td><a href="https://manuals.jam-software.com/treesize/EN/snapshots.html">TreeSize</a></td><td>Shadow-copy snapshots and scan comparison</td><td>We compare our own saved measurements without admin rights, and say when they aren't comparable.</td></tr>
+        <tr><td><a href="https://github.com/windirstat/windirstat">WinDirStat</a></td><td>Treemaps, file types, largest files, hash-based duplicates</td><td>Visual views get a text alternative, and sampled matches are labelled as such.</td></tr>
+        <tr><td><a href="https://www.revouninstaller.com/online-manual/uninstaller/">Revo Uninstaller Pro</a></td><td>Leftover scans, Recycle Bin by default, registry backup</td><td>We already have similar flows. The gap is following one app from uninstall to its leftovers.</td></tr>
+        <tr><td><a href="https://support.microsoft.com/en-us/windows/experience/storage-filemanagement/free-up-drive-space-in-windows">Windows</a></td><td>Cleanup recommendations, Storage Sense</td><td>We don't copy built-in cleanup. We explain what grew and link to Windows' own tools.</td></tr>
+        <tr><td><a href="https://support.ccleaner.com/articles/en_US/Master_Article/what-is-health-check">CCleaner Health Check</a></td><td>One-pass privacy, junk and startup analysis</td><td>We keep explicit per-item review and narrow allow-lists.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<footer>
+  <span>Snapshot of <span class="mono">ROADMAP.md</span> at <span class="mono">5c517b2</span> (PR #25), 2026-11-21.</span>
+  <span><span class="mono">ROADMAP.md</span> is authoritative. If they disagree, <span class="mono">ROADMAP.md</span> wins. Refresh this page when the roadmap's Now / Next / Later overview changes.</span>
+</footer>
+
+</div>
+
+<script>
+(function(){
+  var chips=[].slice.call(document.querySelectorAll('.chip'));
+  var cards=[].slice.call(document.querySelectorAll('.card[data-s]'));
+  function apply(f){
+    chips.forEach(function(c){c.setAttribute('aria-pressed',String(c.dataset.f===f));});
+    cards.forEach(function(card){var s=card.dataset.s;card.hidden=!(f==='all'||s===f||s==='shipped');});
+    document.querySelectorAll('.lane').forEach(function(l){
+      var vis=l.querySelectorAll('.card:not([hidden])').length;l.hidden=vis===0;});
+    try{localStorage.setItem('cdsa-roadmap-filter',f);}catch(e){}
+  }
+  chips.forEach(function(c){c.addEventListener('click',function(){apply(c.dataset.f);});});
+  var saved='all';try{saved=localStorage.getItem('cdsa-roadmap-filter')||'all';}catch(e){}
+  if(!chips.some(function(c){return c.dataset.f===saved;}))saved='all';
+  apply(saved);
+})();
+</script>
+</body>
+</html>
