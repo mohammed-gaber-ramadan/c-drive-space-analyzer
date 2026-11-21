@@ -1,4 +1,4 @@
-# Safety model - 1.6.1
+# Safety model - 1.7.0
 
 Analysis reads metadata and writes its own reports/history. Storage scans list each folder once into an in-memory inventory that exists only for that scan; it never decides what may be deleted, and Safe Cleanup re-reads and re-validates everything at action time. Folder links below a scanned area are never followed. Shortcut analysis reads .lnk target metadata without launching targets. Default scans upload nothing. Registry review/backup reads exact app-key values and stores them locally. Only the optional confirmed WinGet update query contacts the configured public source; it may use installed package/version identifiers.
 

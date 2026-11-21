@@ -1,4 +1,4 @@
-# Programs and leftovers - 1.6.1
+# Programs and leftovers - 1.7.0
 
 1. Refresh **Installed Programs**. Mirrored copies of the same registration merge into one row. Different versions, install locations and user scopes remain separate; the **Installed for** column explains scope.
 2. Type any part of a program name/publisher in the labeled search box. Click any column header to toggle ascending/descending order. Size uses actual byte metadata and version sorting treats 2.10 as newer than 2.9.

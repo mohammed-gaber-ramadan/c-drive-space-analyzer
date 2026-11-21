@@ -1,4 +1,4 @@
-# Daily storage features - 1.6.1
+# Daily storage features - 1.7.0
 
 ## Today
 
@@ -15,7 +15,7 @@ Quick checks cover selected hotspots, not the whole drive. Use Full storage anal
 
 The card also states coverage, from the scan's `Scan-Summary.json`. A completed scan with full coverage says "Scan complete. No unreadable folders were recorded in the scanned areas." A completed scan where some folders could not be read (normal for system folders without administrator rights) says, calmly, "Scan complete. Some folders couldn't be read. Results reflect the locations scanned.", with the skipped-folder count in the details line underneath. The card also says when the sizes were measured and with which options. A cancelled scan (grey) or a failed scan (red) has its own status wording, says nothing was changed, and labels any results shown as coming from the earlier scan, including their coverage line. Results are kept for the current session only; a later version may show the last scan after a restart.
 
-### C: free-space trend (in development for 1.7, not yet released)
+### C: free-space trend (1.7 private preview)
 
 Below the scan card, Today shows how C: free space changed between the first and the last **saved** measurement: the amount and direction ("fell by" / "rose by", GB or MB), the period (its length and both dates and times), the free space at each end, the time of the last measurement (local time, and whether it came from a full scan or a watched-folder check), and a small chart with one dot per measurement. The live **C: AVAILABLE** value is not part of the trend, and no new measurement is taken to draw it.
 
@@ -27,7 +27,7 @@ Below the scan card, Today shows how C: free space changed between the first and
 - **Limits:** a full scan's time is when it saved its snapshot, at the end of the scan; free space was read near its start, so on a long scan the time shown can be a few minutes late. Full scans record total free space (Windows `FreeSpace`); checks record the space available to you (`AvailableFreeSpace`). They are the same unless disk quotas are set, in which case the two kinds of reading can differ. Readings saved while the PC clock was ahead count as "in the future" and are skipped until that time passes.
 - **Not here:** which application is behind a location. The next section covers which locations grew, and adds a separately labelled "Likely app" inference.
 
-### Top growing locations (in development for 1.7, not yet released)
+### Top growing locations (1.7 private preview)
 
 Below the trend, Today shows up to **three** watched locations with the largest measured increase between the last two saved watched-folder checks: the location's name and path, how much it grew (GB or MB), its size at each check, and the time of **both** checks (local time).
 
@@ -37,7 +37,7 @@ Below the trend, Today shows up to **three** watched locations with the largest 
 - **States:** **No comparable checks yet** (no check saved, only one, or no location complete in both; the card says what to do: run Check watched locations again later), **No growth found** (comparable locations exist and none grew), a normal list of one to three growing locations (with "N more growing locations not shown" when there are more), and **partial** (some locations could not be compared; the card gives the count and the reasons). "No growth found" and "No comparable checks yet" are different messages on purpose.
 - **Read-only:** the card never writes, repairs or deletes anything and adds no new measurement; a larger size is not proof that something is wrong. Each row has **Open folder**, which opens exactly the folder shown (only if it exists and is not a link; links are never followed).
 
-#### Likely app (inference, in development for 1.7, not yet released)
+#### Likely app (inference, 1.7 private preview)
 
 Under the measured numbers of each row, a separate grey box says either **Likely app: X** with one line of evidence, or **Likely app: not named** with the reason. It is an inference, never part of the measured growth: the folder, increase, sizes, times and ranking are exactly what the growth rules above produce.
 

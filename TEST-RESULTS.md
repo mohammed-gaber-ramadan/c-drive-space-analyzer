@@ -1,4 +1,19 @@
-# Validation - 1.6.1
+# Validation - 1.7.0
+
+## 1.7.0 private preview 1 (November 21, 2026)
+
+Windows 11 Pro 26200, Windows PowerShell 5.1. Branch `claude/preview-1-7-67f531`, cut from `main` at `24dfb58` (PR #22). The version is `1.7.0` with a `Channel` marker of `private preview 1` in `Version.json`; the package is built with `-Label preview1-private`. Every data path used an isolated `CDSA_DATA_ROOT` or a disposable fixture under the worktree's gitignored `artifacts\` folder. The commit, ZIP name, SHA-256 and file list are in the PR description, because a file cannot contain the hash of the commit that includes it.
+
+- **Suite, all passed on the code of this preview** (run on the working tree before the documentation commit; the only file that changed afterwards is this one):
+  - the parse check of every `.ps1` and `.psm1`
+  - Test-Maintenance (37), -ProgramReview (31), -Worker (12), -StorageCompanion (38), -CompanionWorker (10), -ReportsAndRetention (23), -SafeCleanup (94, 1 skipped, 0 known deviations), -SafeCleanupWorker (29), -SafeCleanupFastMode (34, 1 skipped; its stop-timing check passed on the first run), -CleanupResultsView (59)
+  - Test-ScanResultsView (29), **Test-FreeSpaceTrend (61)**, **Test-TopGrowers (71)**, **Test-GrowthAttribution (54)**
+  - Test-AppData (55) and Test-MigrationRetention (50)
+  - Test-BuildRelease (146 checks, normal checkout and git worktree, 51 archive entries)
+- **UI self-tests, all passed:** `-SettingsSelfTest` (44), **`-TodayScanSelfTest` (176)**, **`-TodayTrendSelfTest` (65)**, **`-TodayGrowthSelfTest` (209)**, `-ProgressSelfTest` (22) and `-CleanupSelfTest` (60).
+- **Release consistency and the package check on the final commit, and the self-tests re-run from a fresh extraction of the ZIP,** are recorded in the PR description.
+- **What the preview changes in code:** `Version.json` gains an optional `Channel` field. When it is present, the window title and About page add it, for example "Version 1.7.0 (private preview 1)". When it is absent, nothing changes. No other behaviour differs from `main`. Settings and history formats are untouched, so a 1.6.1 data folder is used as is.
+- **Not checked:** 150% display scaling, a clean Windows VM, the packaged app on a real C: with real history (the self-tests use fixtures), and the `-VerifyRecycle`, `-VerifyRemoval` and `Test-QuietSchedule` local-only checks (nothing in this preview touches those paths).
 
 ## 1.6.1 release package (November 19, 2026)
 
