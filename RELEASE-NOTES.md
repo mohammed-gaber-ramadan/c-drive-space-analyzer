@@ -2,7 +2,7 @@
 
 ## 1.7.0 private preview 1: See what changed
 
-Package: `C-Drive-Space-Analyzer-v1.7.0-preview1-private.zip`. This is a **private preview** of 1.7 for testers. It is not the 1.7.0 release: it is not tagged, has no GitHub release and has not had owner acceptance. The app says "private preview 1" in its window title and on the About page. 1.7 is still in development; a final 1.7.0 will carry the same version number without the preview marker.
+Package: `C-Drive-Space-Analyzer-v1.7.0-preview1-private.zip`. This is a **private preview** of 1.7 for testers, not the final 1.7.0 release. It contains the three Today increments below and was checked on one machine (see Known limits). The app says "private preview 1" in its window title and on the About page. The final 1.7.0 will use the same version number without that marker.
 
 ### What's in this preview
 Three increments on **Today**, each read-only, each below the Scan C: drive card:
@@ -14,7 +14,7 @@ Nothing here adds a way to delete anything. Safe Cleanup, recycling, registry an
 
 ### Later, not in this preview
 - The **treemap** with breadcrumbs (1.7 increment 2) is not built yet.
-- Recommendations beyond the "Likely app" label, a wider test group and a public release are later. The preview is for private testing only.
+- Recommendations beyond the "Likely app" label, a wider test group and a public release are later. The preview is meant for private testing only.
 
 ### Trying it
 1. Close any running copy. Extract the ZIP to a new folder and run `Run C Drive Space Analyzer.cmd`.
@@ -27,7 +27,8 @@ Your data folder (`%LOCALAPPDATA%\CDriveSpaceAnalyzer`) is used as is: no migrat
 ### Known limits
 - The trend and growth cards show nothing useful until at least two saved measurements (or two watched-folder checks) exist.
 - Growth compares only the last two checks, because the app keeps location sizes for exactly two.
-- Checked at 100% display scaling only. Not yet checked at 150% or on a clean Windows VM.
+- The "Likely app" is an inference from existing app-to-location links, not proof that the app caused the growth.
+- Checked at 100% display scaling only, on one Windows 11 machine with fixtures. Not yet checked at 150%, on a clean Windows VM or against a long real-world history.
 
 ## 1.6.1: Scan → understand → act
 
