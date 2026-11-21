@@ -11,6 +11,8 @@ The plan for turning C Drive Space Analyzer into a professional public Windows a
 
 ## Now / Next / Later (owner direction, 2026-11-21)
 
+*Visual summary: [`docs/roadmap-overview.html`](docs/roadmap-overview.html), a snapshot at `5c517b2`; download it and open it in a browser, because GitHub shows HTML as source in a private repo. This document is authoritative.*
+
 **Status words used in this roadmap.** *Stable release:* tagged and published as a normal GitHub release. *Private preview:* a tagged GitHub prerelease for a few trusted testers only, not a stable release. *Merged, unreleased:* on `main` but in no release or preview. *Planned:* not built yet.
 
 **Shipped baseline.**
