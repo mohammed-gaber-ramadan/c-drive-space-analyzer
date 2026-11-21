@@ -270,6 +270,7 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
         <li><span class="n">1</span><span><b>Tell top consumers and cleanup opportunities apart</b><small>Verify: screenshots of both lists, and ask testers which list they would act on.</small></span></li>
         <li><span class="n">2</span><span><b>Carry the chosen finding or app into the right review</b><small>Verify: a self-test checks that the item is selected on each destination page. Adds no deletion path.</small></span></li>
         <li><span class="n">3</span><span><b>Make scope, measurement time and partial coverage clear</b><small>Verify: fixtures with known coverage show complete, partial and old states.</small></span></li>
+        <li><span class="n">4</span><span><b>Explain in-use files and who holds them</b><small>Verify: a fixture helper holds known files open; the prompt names it and skipped totals match. The app never closes other programs.</small></span></li>
       </ol>
     </article>
     <article class="card" data-s="planned">
@@ -396,6 +397,7 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
       <li><svg><use href="#i-check"/></svg><span>Next adds no new deletion abilities and no new cleanup roots.</span></li>
       <li><svg><use href="#i-check"/></svg><span>Likely app stays labelled as an inference, and nothing is auto-selected for deletion.</span></li>
       <li><svg><use href="#i-check"/></svg><span>Deeper automation or any new deletion capability goes through the full safety gate: adversarial fixtures, fresh-context review, owner reads the risky diff, explicit approval.</span></li>
+      <li><svg><use href="#i-check"/></svg><span>The app never closes, kills or restarts another program; it names the program and the user decides.</span></li>
       <li><svg><use href="#i-check"/></svg><span>Each increment is one PR with tests, packaged-app verification and dated owner acceptance.</span></li>
       <li><svg><use href="#i-check"/></svg><span>Release docs are final inside the release PR before the ZIP is built.</span></li>
     </ul>
@@ -431,7 +433,7 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
 </section>
 
 <footer>
-  <span>Snapshot of <span class="mono">ROADMAP.md</span> at <span class="mono">5c517b2</span> (PR #25), 2026-11-21.</span>
+  <span>Snapshot of <span class="mono">ROADMAP.md</span>, updated 2026-11-21 (in-use files increment added).</span>
   <span><span class="mono">ROADMAP.md</span> is authoritative. If they disagree, <span class="mono">ROADMAP.md</span> wins. Refresh this page when the roadmap's Now / Next / Later overview changes.</span>
 </footer>
 
