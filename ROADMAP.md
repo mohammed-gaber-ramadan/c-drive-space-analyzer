@@ -5,14 +5,45 @@ The plan for turning C Drive Space Analyzer into a professional public Windows a
 **Product promise.** The app answers one question better than other cleaners: *"What grew, which application likely caused it, and what can I safely do next?"* Every release should make that answer faster, clearer or safer.
 
 **Planning assumptions** (to revisit, not commitments):
-- Releases take roughly 2–3 weeks each. Each release is a few small increments, and each increment is one branch and one PR.
+- Releases take roughly 2–3 weeks each. Each release is a few small increments, and each increment is one branch and one PR. All estimates in this roadmap are provisional.
 - Stay on Windows PowerShell 5.1 + WPF. A layer gets replaced only if a measurement shows it can't meet a target (see 2.0).
 - The runtime uses only built-in Windows/.NET components. Development-only tools (Pester, PSScriptAnalyzer) are allowed if pinned to exact versions and never shipped.
+
+## Now / Next / Later (owner direction, 2026-11-21)
+
+**Status words used in this roadmap.** *Stable release:* tagged and published as a normal GitHub release. *Private preview:* a tagged GitHub prerelease for a few trusted testers only, not a stable release. *Merged, unreleased:* on `main` but in no release or preview. *Planned:* not built yet.
+
+**Shipped baseline.**
+- **Stable: v1.6.1** (2026-11-19). One-click **Scan C: drive** on Today, ranked storage findings, eligible cleanup options, and actions to open a folder, view a finding or review cleanup.
+- **Private preview: `v1.7.0-preview.1`** (2026-11-21). It adds the **C: free-space trend**, **Top growing locations** and **Likely app** labels with **Open folder** on Today. The app label is an inference from existing location evidence, not proof of ownership. The treemap and app-level actions beyond Open folder are still planned.
+- **Merged, unreleased:** no feature work at present. `main` is the preview's commit.
+
+The detailed sections below hold each item's customer problem, visible benefit and verification. This list and those sections must agree.
+
+| When | Item | Status | Detail |
+|---|---|---|---|
+| **Now** | Private preview feedback: 2–3 trusted testers, feedback recorded by hand | Planned: preview published, no feedback recorded yet | *Private preview feedback* |
+| **Next** | Scan-to-action journey | Planned | *Scan-to-action journey* |
+| **Next** | Finish "See what changed": clearer comparisons, compatible-measurement checks with stale/missing/partial labels, app-level next actions | Planned (first three parts are in the private preview) | *1.7: See what changed*, increments 4–5 |
+| **Later** | Read-only treemap with breadcrumbs | Planned; priority may move up with tester feedback | *1.7: See what changed*, increment 2 |
+| **Later** | Read-only large-file explorer: Open containing folder first, then size, type and age filters | Planned | *Broader investigation*, increments 1–2 |
+| **Later** | Selected-folder rescan | Candidate | *Broader investigation*, increment 3 |
+| **Later** | Custom-folder and secondary-drive scanning | Demand-led | *Broader investigation*, increment 4 |
+| **Later** | Improved reports with privacy controls | Planned | *Broader investigation*, increment 5 |
+| **Later** | Uninstall and leftover review refinements | Planned | *Uninstall and leftover review* |
+| **Later** | Duplicate discovery, read-only (Phase A) | Demand-led | *Duplicate finder* |
+| **Later** | Packaging and distribution investigation | When launch, upgrade or wider distribution becomes a barrier | *Packaging feasibility investigation* |
+| **Later** | Further cleanup speed | When measured user impact warrants it | *Further cleanup speed* |
+| **Later** | Public beta, then 2.0 | Planned | *Public beta*, *2.0* |
+
+Which *Next* item goes first, and when the treemap moves up, are open: see *Open decisions for the owner*. Ideas without a brief are under *Not scheduled*.
 
 ## Where we are (verified 2026-11-21; GitHub and signing facts below verified 2026-11-15)
 
 Verified facts, checked directly:
 - **1.7.0 private preview 1 ("See what changed") is a private test build** (2026-11-21), cut from `main` at `24dfb58` on the branch `claude/preview-1-7-67f531` and packaged as `C-Drive-Space-Analyzer-v1.7.0-preview1-private.zip`. It contains the three Today increments merged so far (PR #20 free-space trend, PR #21 top growing watched locations, PR #22 likely app with Open folder). The treemap (increment 2) is not built, and there is no public or wider release: it is for private testing only. The preview was checked on one Windows 11 machine at 100% scaling with fixtures; no clean-VM run. The version files say `1.7.0` with a `Channel` marker (`private preview 1`) shown in the window title and About page; the final 1.7.0 release removes the marker.
+  - *Status (2026-11-21):* published as the GitHub **prerelease** `v1.7.0-preview.1` (not a stable release). Its annotated tag points to `d60b9a4`, the merge of PR #24, which is also `main`'s current commit. Asset `C-Drive-Space-Analyzer-v1.7.0-preview1-private.zip`, SHA-256 `D025EA931E39EEB1AE9603124EE7896E736442F455763632D73EE4CE46169499`. The latest stable release is still v1.6.1.
+- **Open issue:** #23 (Safe Cleanup fast-mode stop-timing test is flaky; `bug`, `safety-review`). Details stay in the issue.
 - **1.6.1 "Scan → understand → act" is released** (2026-11-19): annotated tag `v1.6.1` on `c70c1c5`, GitHub release with `C-Drive-Space-Analyzer-v1.6.1.zip` (SHA-256 `295509D806EA4BB551E34637E684EC4B92FDC500375ECDB0E3F612ED8A6724FD`), approved by the owner. It ships PR #17 (one-click **Scan C: drive** on Today with two ranked lists and Open folder / View finding / Review cleanup) and PR #18 (calmer coverage wording and the release candidate the owner tested), each merged with owner acceptance; post-merge CI passed. The packaged `RELEASE-NOTES.md` still calls it a release candidate; this is corrected on `main` and will ship in the next release. (Release 1.6.1 is unrelated to the earlier roadmap *increment* numbers 1.6.1–1.6.6, which all shipped in 1.6.0.)
 - **1.6.0 is released** (2026-11-17): annotated tag `v1.6.0` on `72e3289`, GitHub release with `C-Drive-Space-Analyzer-v1.6.0.zip` (SHA-256 `418E9AFFE7816A5DB4CA6C04A91855AE640919DC0CC9AF87E041A772BA0F28DA`), approved by the owner. It contains every 1.6 increment (1.6.1–1.6.6, PRs #3–#6, #9–#11), the release-build fix (PR #13), the release candidate (PR #14, owner-tested as rc1 and rc2) and the final release notes (PR #15), each merged with owner acceptance; post-merge CI passed. Issues #8 and #12 ship in it.
 - CI runs on `windows-latest`: parse check, the fixture test scripts, release consistency, the progress, cleanup and settings UI self-tests, both benchmarks (small runs), the build-from-worktree test and the package build.
@@ -183,7 +214,7 @@ These extend `SAFETY-MODEL.md`. They apply to all work below.
    - `safety-review`: it moves registry backups, audits and Keep decisions, and changes the scheduled-task arguments.
 7. **Release-build fix (issue #8; separate PR before the 1.6 release).** `Build-Release.ps1` fails inside a git worktree because `.git` is a file there. *(Done: PR #13, merged 2026-11-17 as `880b245` after owner acceptance; `Tests/Test-BuildRelease.ps1` builds from both.)*
 8. **1.6 release candidate.** *(Done: the owner tested private candidates rc1 and rc2; rc2 added the Safe Cleanup results page. Accepted 2026-11-17 and merged as PR #14 (`68fc09a`); final notes in PR #15 (`72e3289`). Released as `v1.6.0` on 2026-11-17 with the owner's approval.)* Complete the carried-forward UI checks below (repository and extracted ZIP), then prepare a release candidate ZIP for the owner's own testing. No tags or publishing without the owner's approval. The real Temp folder is never cleaned automatically for benchmarking.
-   - **Recorded for later (from rc1 testing; not in 1.6):** cleanup speed. The owner's run deleted 515,214 files in 249 s (about 2,070 files/s); a 100,000-file disposable fixture ran at 2,325 files/s with listing under 2% of the time. Nearly all time is the per-file safe delete (open without following links, verify the real location, delete through the handle). Options to measure next, each a separate `safety-review` increment with the cleanup benchmark: deleting several folders in parallel, and Windows' POSIX delete semantics. Since rc2 the audit records each location's listing, deletion, folder-removal and re-measure times, so a real run shows where its time went.
+   - **Recorded for later (from rc1 testing; not in 1.6):** cleanup speed. *(Status 2026-11-21: still not scheduled; see* Further cleanup speed*.)* The owner's run deleted 515,214 files in 249 s (about 2,070 files/s); a 100,000-file disposable fixture ran at 2,325 files/s with listing under 2% of the time. Nearly all time is the per-file safe delete (open without following links, verify the real location, delete through the handle). Options to measure next, each a separate `safety-review` increment with the cleanup benchmark: deleting several folders in parallel, and Windows' POSIX delete semantics. Since rc2 the audit records each location's listing, deletion, folder-removal and re-measure times, so a real run shows where its time went.
 **Exclusions.** Themes, onboarding tours, new cleanup roots, treemap, drive selection.
 **Dependencies and risks.** Increments 2 and 5 touch a destructive path, so they carry the `safety-review` label and need owner approval. Increment 4 risks silently changing totals, which the benchmark comparison guards against.
 **Acceptance criteria.**
@@ -216,9 +247,14 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
 
 **Evidence to inspect before accepting.** Fixture test output; before/after benchmark table; screenshots of cleanup progress, cancelled cleanup and the settings page; audit lines from a cancelled run; ZIP verification output.
 
-## Packaging feasibility investigation (time-boxed, after 1.6, before 1.7)
+## Packaging feasibility investigation (time-boxed, when distribution becomes a barrier)
 
-**Why now.** Store/MSIX choices can force changes to where data lives and how registry operations behave. Finding out late would mean redoing finished work.
+**Status (2026-11-21).** Not started. This section was first placed "after 1.6, before 1.7". That timing is out of date: v1.6.0, v1.6.1 and the 1.7 private preview shipped as ZIPs without it. By owner direction (2026-11-21), the investigation is timeboxed and starts when launch, upgrade or wider distribution becomes a real barrier (for example, tester feedback shows the ZIP launch or upgrade gets in the way). Clean-Windows and relevant distribution checks stay required before a wider beta. Since 1.6.6, user state already lives in `%LOCALAPPDATA%\CDriveSpaceAnalyzer`, so the first two questions below are partly answered for ZIP installs. The packaged-install behaviour is still unverified.
+- *Customer problem:* testers or users cannot install, launch or upgrade the app without friction or warnings.
+- *Visible benefit:* a recommended channel with a known install, upgrade and uninstall path.
+- *Verify:* a findings note with a go/no-go recommendation, backed by runs on a disposable clean Windows VM.
+
+**Why now** *(original reasoning, still valid when the investigation starts)*. Store/MSIX choices can force changes to where data lives and how registry operations behave. Finding out late would mean redoing finished work.
 **Form.** About 3–5 days of experiments on a disposable Windows VM, producing a short findings note and a go/no-go recommendation. **No product code changes are merged.**
 
 **Questions to answer:**
@@ -239,7 +275,7 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
   - What the update path is for Store, MSIX sideload and ZIP.
 - **Signing eligibility and costs** for the owner's country, checked against current Microsoft docs. Remember that no signing option guarantees zero SmartScreen warnings, and Store acceptance is never guaranteed.
 
-**Exit.** A written recommendation for the distribution channel(s), and the list of 1.9 tasks it implies. If registry removal can't act on the real registry in the chosen channel, that capability is **held** (inspection-only) in that channel.
+**Exit.** A written recommendation for the distribution channel(s), and the list of public-beta tasks it implies (originally "1.9 tasks"; release numbers after 1.7 are not fixed). If registry removal can't act on the real registry in the chosen channel, that capability is **held** (inspection-only) in that channel.
 **You will learn.** **Spikes:** throwaway experiments that answer a risky question cheaply before you commit to a direction.
 
 ## 1.6.1: Scan → understand → act (released)
@@ -247,16 +283,64 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
 **User problem.** People open the app and don't know where to start.
 **Delivered (PR #17, plus the coverage wording polish).** One click on Today scans C: read-only. Today then shows *What uses the most space* and *Safe cleanup options*, each result with one next step (Open folder, View finding, Review cleanup), and a calm coverage line that keeps the skipped-folder count in the details.
 **Status.** Released as `v1.6.1` on 2026-11-19 with the owner's approval (merged as PR #18, `c70c1c5`).
+**Follow-up.** The next step for this journey is planned in *Scan-to-action journey* below.
 
-## Next feature milestone (1.7): See what changed
+## Private preview feedback (now)
+
+**Customer problem.** We do not yet know how people other than the owner use the app: whether they find something useful quickly, where they get stuck, and whether they come back.
+**Visible benefit.** The next increments fix friction that real testers hit, not friction we guessed.
+**Form.** Give the existing private preview (`v1.7.0-preview.1`) to 2–3 trusted testers. Record feedback by hand, with no telemetry and nothing sent automatically. For each tester, note:
+- how quickly they get a useful finding
+- where they need help
+- whether they choose an appropriate action
+- whether they return to the app
+**Verify.** A short feedback log per tester, dated, with repeated friction marked. Friction that repeats across testers guides the next increment and settles the open priority decisions below.
+**Exclusions.** No new features for the preview itself, and no wider distribution.
+
+## Scan-to-action journey (next; builds on v1.6.1)
+
+**Customer problem.** After a scan, people still have to work out which results are just big and which they can act on. They also lose their place when they move from a finding to the page that can act on it, and they cannot easily tell what was measured, when, and how completely.
+**Visible benefit.** A shorter, clearer path from "what uses space" to "what can I safely do", inside the existing reviewed flows.
+
+**Increments (each one PR; order provisional):**
+1. **Tell top space consumers and cleanup opportunities apart.**
+   - *Problem:* the two Today lists can read alike.
+   - *Benefit:* it is obvious which results are only large and which have an eligible cleanup.
+   - *Verify:* UI self-test screenshots of both lists; ask testers which list they would act on.
+2. **Carry the chosen finding or app into the right review.** From Today or Findings, open Application Storage or the relevant existing review (Safe Cleanup, Programs/Leftovers) with that item already selected.
+   - *Problem:* users must find the same item again on another page.
+   - *Benefit:* one click lands on the item, in a flow that already has its own confirmation and safety checks.
+   - *Verify:* a self-test that follows each action and checks the selected item on the destination page. No new deletion path.
+3. **Make scan scope, measurement time and partial coverage easy to understand.**
+   - *Problem:* users may read a partial or old measurement as complete and current.
+   - *Benefit:* every result says what was covered, when it was measured, and what was skipped.
+   - *Verify:* screenshots of complete, partial and old-measurement states, using fixtures with known coverage.
+
+**Exclusions.** New deletion abilities and new cleanup roots.
+**Risks.** Carrying a selection across pages must never select anything for deletion. The destination's own revalidation still runs.
+
+## 1.7: See what changed (private preview 1 shipped; finishing in small increments)
+
+*Heading renamed 2026-11-21 (was "Next feature milestone (1.7): See what changed"). Increments 1–3 below keep their original wording, with dated status notes added. Increments 4 and 5 were added by owner direction on 2026-11-21.*
 
 **User problem.** Users see big numbers but not *where* the space is, *what changed* or *who caused it*.
 **Visible benefit.** A free-space trend and top growers on Today, a visual map of the drive, and recommendations that name the likely application.
 
 **Increments:**
 1. **Today free-space trend (first).** A free-space trend and the top growers from saved checks and snapshots, each with time and coverage labels. It starts on Today, next to the scan results. *Status:* the free-space trend (PR #20, `8c3cd4a`) and top growing watched locations (up to three, from the last two complete watched-folder checks, PR #21, `ee8d495`) are merged on `main` and included in the 1.7.0 private preview 1.
-2. **Treemap with breadcrumbs.** Built from the scan tree. Click to drill down, breadcrumbs to go back, sized by logical bytes, partial areas marked, no double counting. Arrow keys and Enter work, and each tile has an accessible name and a text alternative (a list view). *Status:* not started; not in the private preview.
-3. **Clearer application-level recommendations.** Link growth to the likely owning application (existing app-storage associations). Show the evidence ("inferred", "shared") and one safe next action: open the app's own cleanup, Safe Cleanup if eligible, or review. *Status:* the first part (a labelled "Likely app" on Today's growth rows, with the evidence and an Open folder action; shared, ambiguous and unmapped locations stay unnamed) is merged (PR #22, `24dfb58`) and included in the 1.7.0 private preview 1. App-level next actions beyond Open folder follow later.
+2. **Treemap with breadcrumbs.** Built from the scan tree. Click to drill down, breadcrumbs to go back, sized by logical bytes, partial areas marked, no double counting. Arrow keys and Enter work, and each tile has an accessible name and a text alternative (a list view). *Status:* not started; not in the private preview. *(2026-11-21: kept as a planned read-only navigation improvement and listed under* Later*. Its priority can move up if testers struggle to find where space is.)*
+   - *Problem:* lists alone make it hard to see where space sits in the folder tree.
+   - *Benefit:* drill down visually and step back with breadcrumbs.
+   - *Verify:* treemap totals equal scan totals in a fixture test; a keyboard walk-through; screenshots of normal and partial areas.
+3. **Clearer application-level recommendations.** Link growth to the likely owning application (existing app-storage associations). Show the evidence ("inferred", "shared") and one safe next action: open the app's own cleanup, Safe Cleanup if eligible, or review. *Status:* the first part (a labelled "Likely app" on Today's growth rows, with the evidence and an Open folder action; shared, ambiguous and unmapped locations stay unnamed) is merged (PR #22, `24dfb58`) and included in the 1.7.0 private preview 1. App-level next actions beyond Open folder follow later. *(2026-11-21: published in the `v1.7.0-preview.1` prerelease; the app-level next actions are increment 5 below.)*
+4. **Clearer comparisons of compatible measurements** *(planned, added 2026-11-21)*. Compare only measurements that cover the same locations in a comparable way. Label stale, missing and partial data instead of showing it as a change.
+   - *Problem:* a difference between an old or incomplete check and a new one can look like real growth.
+   - *Benefit:* users can trust that a change shown on Today is a change, and they can see when the data is too old or too thin to say.
+   - *Verify:* fixture histories with independently known results (incompatible pairs, stale checks, missing checks, partial checks), plus screenshots of each labelled state.
+5. **Useful app-level next actions** *(planned, added 2026-11-21)*. From a growth row with a supported Likely app label, offer one next step through existing flows: the app's own storage view in Application Storage, Safe Cleanup if eligible, or the existing program review. The label stays an inference, and nothing is selected for deletion.
+   - *Problem:* users see a likely app but can only open its folder.
+   - *Benefit:* one step from "this app likely grew" to a safe, existing review of it.
+   - *Verify:* a self-test for each action with a supported label, plus a check that shared, ambiguous and unmapped rows get no app action.
 
 **Exclusions.** New deletion abilities, duplicate finder, drive picker.
 **Risks.** Overclaiming ownership: the wording must keep "likely/inferred", and nothing is auto-selected.
@@ -273,19 +357,39 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
 
 **Evidence.** Unit test output for the treemap and growth logic; screenshots (empty, normal and partial states); a keyboard walk-through note.
 
-## 1.8: Broader investigation
+## Broader investigation (formerly "1.8")
 
-**User problem.** Only `C:` and preset areas are covered, large files are hard to explore, and reports are plain.
-**Visible benefit.** Pick any fixed drive or folder, explore large files, and share clearer reports.
+*Reordered 2026-11-21 by owner direction. The earlier plan put drive selection and custom folders first and the large-file explorer second, with an optional recycle step. Large files now come first and stay read-only. Custom folders and other drives follow demand. Release numbers after 1.7 are not fixed.*
 
-**Increments:**
-1. **Drive selection** (fixed drives) and **custom-folder scanning** in the WPF UI. This ports the WinForms "Advanced" option, then the WinForms UI is retired.
-2. **Large-file explorer:** filter by size, type and age; open the containing folder; *Review first* by default; optional recycle only through the existing reviewed recycle path, with revalidation.
-3. **Improved reports:** a clear summary, charts and the three separate byte numbers.
+**User problem.** Large files are hard to investigate, only `C:` and preset areas are covered, and reports are plain.
+**Visible benefit.** Explore the largest files the scan already found, rescan just the part that changed, and, if users ask for it, scan other folders or drives.
+
+**Increments (each one PR; order provisional):**
+1. **Read-only large-file explorer.** Show the existing largest-file scan results in their own read-only view. The first action is **Open containing folder**.
+   - *Problem:* large files are buried in the scan results.
+   - *Benefit:* see the biggest files and go straight to their folder.
+   - *Verify:* a fixture with files of known sizes appears in the expected order; Open containing folder opens the right folder; nothing can be selected for deletion.
+2. **Size, type and age filters, in small steps** (one filter per increment where practical).
+   - *Problem:* a long list of big files is hard to narrow down.
+   - *Benefit:* find, for example, old installers or large videos quickly.
+   - *Verify:* each filter's results match the fixture's manifest.
+   - Recycling from the explorer is not planned. Adding it would be a new deletion ability under the safety gate.
+3. **Selected-folder rescan** *(candidate)*. Rescan one folder and update that part of the results.
+   - *Problem:* checking one folder after a change means a full scan.
+   - *Benefit:* a quick, scoped refresh.
+   - *Verify:* after a fixture change, totals for the rescanned folder and its parents match direct measurement, and other folders are unchanged.
+4. **Custom-folder and secondary-drive scanning** *(demand-led)*: fixed drives and custom folders in the WPF UI. This ports the WinForms "Advanced" option, then the WinForms UI is retired. It starts only if testers or users ask for it.
+   - *Problem:* data on other drives or outside preset areas is invisible.
+   - *Benefit:* the same read-only analysis for the folder or drive the user picks.
+   - *Verify:* scans of a second fixture drive or folder match direct measurement.
+5. **Improved reports:** a clear summary, charts and the three separate byte numbers.
    - **Privacy controls:** reports can redact the user name and profile paths, and an option excludes program inventory.
    - Every report states what is included.
+   - *Problem:* plain reports are hard to share and may expose personal paths.
+   - *Benefit:* a clear report that is safe to share.
+   - *Verify:* a redacted report contains no user name or profile path (tested); a sample opens correctly in a browser.
 
-**Exclusions.** Duplicate removal, cloud-sync actions.
+**Exclusions.** Deletion from the explorer, duplicate removal, cloud-sync actions.
 **Risks.**
 - Removable or network drives behave differently, so they stay excluded or read-only with clear labels.
 - Shared reports could leak personal paths; redaction is on by default for "share" exports.
@@ -302,16 +406,47 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
 
 **Evidence.** Redaction test output; screenshots; a report sample opened in a browser.
 
+## Uninstall and leftover review (later)
+
+**Customer problem.** The registered size of a program can differ a lot from what it really stores, and after an uninstall it is hard to follow what happened to that app and which leftovers remain.
+**Visible benefit.** Honest size numbers and a clear, per-app path from uninstall to leftover decisions, using the flows that already exist.
+
+**Increments (each one PR; order provisional):**
+1. **Measured storage vs registered size.** Show both, labelled, and never merge them.
+   - *Problem:* the "size" users see may be the installer's registered estimate.
+   - *Benefit:* users can tell what an app was measured to use from what it declares.
+   - *Verify:* fixture programs with known registered and measured sizes show both values with the right labels.
+2. **Follow the selected app's uninstall result and leftover decisions.** Keep the selected app in view from the uninstall launch, through its result, to its leftovers, using the existing **Keep**, **Recycle** and **registry backup/restore** flows.
+   - *Problem:* after the vendor uninstaller closes, users lose track of the app and its leftovers.
+   - *Benefit:* one place shows what happened and what is left to decide.
+   - *Verify:* the existing uninstall fixture and test-owned registry keys only; a self-test with screenshots of each step.
+
+**Safety.** Deeper automation (for example removing leftovers without a per-item review) or any new deletion capability goes through the full safety gate (`safety-review` label, adversarial fixtures, fresh-context review, owner reads the risky diff, explicit approval before merge and release). If it cannot be validated responsibly, it is held.
+
 ## Duplicate finder (separate track, higher risk)
 
-**Phase A (can ship after 1.8): discovery and review only.** Matches on size, then hash, with bounded effort and progress. The results list each duplicate's location and age, and the user can open the containing folder. **No delete or recycle action.**
+**Status (2026-11-21).** Demand-led. Phase A starts only if tester or user feedback supports it. It begins with read-only discovery and verification of file contents. Removing duplicates (Phase B) stays a separate safety decision.
+- *Customer problem:* copies of the same large files waste space, and users cannot tell true copies from files that only share a name or size.
+- *Visible benefit:* a list of content-verified duplicates with their locations, and no action that removes them.
+- *Verify:* a fixture with known true duplicates, same-size different-content files and same-name files; only true duplicates are reported as duplicates.
+
+**Phase A (originally "can ship after 1.8"): discovery and review only.** Matches on size, then hash, with bounded effort and progress. The results list each duplicate's location and age, and the user can open the containing folder. **No delete or recycle action.**
 **Phase B (held):** recycling duplicates. It ships only after recovery behaviour, hard links, OneDrive placeholders, locked files and "keep at least one copy" rules have dedicated adversarial fixtures, and after targeted external review if our own tests can't settle the edge cases.
 **You will learn.** **Staged capability release:** ship the read-only half first and gather evidence before adding risk.
+
+## Further cleanup speed (when measured user impact warrants it)
+
+**Status (2026-11-21).** Not scheduled. The options recorded during 1.6 rc1 testing (see 1.6 increment 8) are parallel deletion across folders and Windows' POSIX delete semantics. Each one would be a separate `safety-review` increment measured with the cleanup benchmark.
+- *Customer problem:* very large cleanups (hundreds of thousands of files) take minutes.
+- *Visible benefit:* shorter waits, with the same per-file safety checks.
+- *Verify:* before/after cleanup benchmark tables, plus every existing Safe Cleanup check passing unchanged.
+- *Trigger:* scheduled when testers or the audit's timing records show the wait is a real problem for users, not only on benchmarks.
 
 ## Public beta
 
 **User problem.** People outside the owner's PC can't safely install, trust, update or report problems with the app.
 **Visible benefit.** A signed install, a working upgrade path, a diagnostics export and clear privacy controls, tested by a small external group.
+**Verify.** The acceptance criteria below, run on a clean Windows 11 VM. *(2026-11-21: the 2–3-tester private preview comes first and is separate from this beta. Clean-Windows and relevant distribution checks stay required before any wider beta.)*
 
 **Deliverables** (shaped by the packaging investigation):
 - **Install:**
@@ -346,6 +481,8 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
 
 ## 2.0: Stable public release and platform decision
 
+*Customer problem:* users need a version they can rely on. *Visible benefit:* a stable public release with verified upgrades. *Verify:* the conditions below.
+
 **Ship 2.0** when beta evidence shows stability: no open safety bugs, all fixture and characterization tests passing, and upgrade paths verified.
 
 **Platform decision.** It is based on measurements, not preference. Keep PowerShell + WPF unless a specific layer misses a target. Examples:
@@ -357,9 +494,19 @@ Replace only that layer (for example a compiled scan component). The existing te
 
 **You will learn.** **Evidence-based architecture decisions:** write down the measurement, the options and why one was chosen.
 
-## Later (not scheduled)
+## Competitor context (checked 2026-11-21 against official pages)
 
-These need a brief and owner decision first:
+What other tools ship, briefly, and how it shapes this roadmap. These summaries come only from the linked pages. They say nothing about how popular a tool is.
+- **WizTree** reads the NTFS Master File Table directly, and offers a treemap, a file view that lists files and folders by size, and CSV export ([about](https://diskanalyzer.com/about)). Version 4.34 (17 November 2026) added *Rescan selected folder*. Its duplicate detection matches name and size (optionally date) and does not compare contents ([what's new](https://diskanalyzer.com/whats-new)). *For us:* raw scan speed and a treemap are already common. We compete on explaining change and next steps, keep the treemap as a planned navigation aid, keep selected-folder rescan as a candidate, and require content verification before calling files duplicates.
+- **TreeSize** can take snapshots through the Windows Volume Shadow Copy service (administrator rights, local drives) and compare a current scan with an earlier scan or snapshot ([snapshots](https://manuals.jam-software.com/treesize/EN/snapshots.html)). *For us:* "See what changed" compares the app's own saved read-only measurements without administrator rights, so it must state when two measurements are not comparable, stale or partial.
+- **WinDirStat** is GPL-licensed and offers treemaps, file-type statistics, largest-file lists, hash-based duplicate detection that labels sampled matches as probable, and cleanup commands ([GitHub](https://github.com/windirstat/windirstat)). *For us:* every visual view needs a text alternative, and any partial or sampled match must be labelled as such, which matches our evidence-based wording.
+- **Revo Uninstaller Pro** scans for leftovers after an uninstall in Safe, Moderate or Advanced modes. It shows registry leftovers in a tree where only the items the program created are deleted, sends files to the Recycle Bin by default, and backs up deleted registry entries for restore ([manual](https://www.revouninstaller.com/online-manual/uninstaller/)). *For us:* our Keep, Recycle and registry backup/restore flows cover similar ground. The gap is following one app from uninstall to its leftover decisions. Automatic leftover removal would need the full safety gate.
+- **Windows** offers *Cleanup recommendations* (temporary files, large or unused files, files synced to the cloud, unused apps) and Storage Sense, which removes items such as temporary files automatically ([Microsoft Support](https://support.microsoft.com/en-us/windows/experience/storage-filemanagement/free-up-drive-space-in-windows)). *For us:* we do not copy built-in cleanup. We explain what grew and which app is likely involved, and only link to Windows' own tools (see *Not scheduled*).
+- **CCleaner Health Check** combines browser tracking-data cleanup, junk-file cleanup and startup-program changes in one analysis; some areas are in the paid edition only ([support article](https://support.ccleaner.com/articles/en_US/Master_Article/what-is-health-check)). *For us:* we keep explicit per-item review and narrow allow-lists rather than broad one-pass cleanup.
+
+## Not scheduled (ideas needing a brief)
+
+*Renamed 2026-11-21 from "Later (not scheduled)" to avoid confusion with the* Later *column of the overview.* These need a brief and owner decision first:
 - more Safe Cleanup handlers (each with adversarial fixtures)
 - native toast notifications
 - snapshot diffs in Reports
@@ -377,5 +524,9 @@ These need a brief and owner decision first:
    - Or pay for GitHub Pro.
 2. **Distribution channel(s) and signing route.** Decide after the packaging investigation and checking eligibility for your country: Store MSIX, Artifact Signing (USA/Canada individuals), or an OV certificate.
 3. **Which account opens PRs.** The CLI account `m-gaber-devvalley` has write access only. Either use it for PRs and the owner account for settings, or sign the CLI in as the owner. *It must not be used to simulate a second reviewer.*
-4. **Beta tester group:** who and how many, and how feedback is collected.
+4. **Beta tester group:** who and how many, and how feedback is collected. *(2026-11-21: decided for the private preview only: 2–3 trusted testers, feedback recorded by hand. The public-beta group is still open.)*
 5. **Product name and branding** before public beta (not tied to "C:").
+6. **Which *Next* item goes first** (added 2026-11-21): the scan-to-action journey or finishing "See what changed". Resolved by the private preview feedback: whichever area testers repeatedly struggle with goes first.
+7. **Treemap priority** (added 2026-11-21): stays *Later* unless testers repeatedly struggle to find where space is.
+8. **Demand-led items** (added 2026-11-21): selected-folder rescan, custom-folder and secondary-drive scanning, and read-only duplicate discovery start only when tester or user feedback asks for them. The owner decides each one from the recorded feedback.
+9. **When to start the packaging investigation and further cleanup speed work** (added 2026-11-21): packaging when launch, upgrade or wider distribution becomes a barrier, and cleanup speed when measured user impact warrants it. The evidence is tester feedback and real-run timing, and the owner decides.
