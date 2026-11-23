@@ -98,6 +98,15 @@ function Test-TodayGrowthFolderOpenable([string]$Path){
     # Open folder opens exactly the shown folder, and only a real folder that is not (under) a link.
     try{return ([IO.Directory]::Exists($Path) -and (Test-NoReparseAncestor $Path))}catch{return $false}
 }
+function Update-TodayGrowthOpenButtons([bool]$Busy=$false){
+    # Open folder is offered only for a real folder that is not (under) a link. Set-ScanningState re-enables every companion
+    # control when an operation ends, so it calls this again to reapply the rule; while an operation runs they stay disabled.
+    $rows=@();if($script:todayGrowth){$rows=@($script:todayGrowth.Rows)}
+    for($i=1;$i -le [math]::Min(3,$rows.Count);$i++){
+        $r=$rows[$i-1];$open=D "TodayGrow${i}Open";$ok=Test-TodayGrowthFolderOpenable $r.Path;$open.IsEnabled=($ok -and -not $Busy)
+        $open.ToolTip=$(if($ok){"Open $($r.Path) in File Explorer"}else{'Not available: the folder was not found or is a link (links are not followed).'})
+    }
+}
 function Show-TodayGrowthAttribution($Rows) {
     # The Likely app label is an inference, so it sits in its own box under the measured numbers and is never part of them.
     $ctx=$null;if(@($Rows).Count){$ctx=Get-TodayGrowthAssociations}
@@ -106,12 +115,10 @@ function Show-TodayGrowthAttribution($Rows) {
         $i++;$a=$null;if($ctx -and $ctx.Available){$a=Get-GrowthAttribution $r $ctx.Associations};$results+=,$a
         $box=D "TodayGrow${i}AttrBox"
         if($a){$box.Visibility='Visible';(D "TodayGrow${i}Attr").Text=$a.Label;(D "TodayGrow${i}Evidence").Text=$a.Evidence;(D "TodayGrow${i}Attr").FontWeight=$(if($a.Status -eq 'Attributed'){'SemiBold'}else{'Normal'})}else{$box.Visibility='Collapsed';(D "TodayGrow${i}Attr").Text='';(D "TodayGrow${i}Evidence").Text=''}
-        $open=D "TodayGrow${i}Open";$open.Tag=[string]$i;$ok=Test-TodayGrowthFolderOpenable $r.Path;$open.IsEnabled=$ok
-        $open.ToolTip=$(if($ok){"Open $($r.Path) in File Explorer"}else{'Not available: the folder was not found or is a link (links are not followed).'})
-        [Windows.Automation.AutomationProperties]::SetName($open,"Open folder: $($r.Name)")
+        $open=D "TodayGrow${i}Open";$open.Tag=[string]$i;[Windows.Automation.AutomationProperties]::SetName($open,"Open folder: $($r.Name)")
         $row=D "TodayGrow$i";[Windows.Automation.AutomationProperties]::SetName($row,("$($r.Name), $($r.IncreaseText). $($r.DetailText)"+$(if($a){". $($a.Label) (inferred). $($a.Evidence)"}else{''})))
     }
-    $script:todayGrowthAttr=@($results)
+    $script:todayGrowthAttr=@($results);Update-TodayGrowthOpenButtons (Test-AnyOperationActive)   # drawn during an operation: stay disabled until Set-ScanningState releases the lock
     if($ctx -and $ctx.Available){Set-TodayTrendLine 'TodayGrowthAttrNote' "Likely app labels are inferred from the app-to-location links App storage uses, taken from $($ctx.SourceText). They are not measured and not proof of cause; an app is named only when exactly one program is linked to the folder."}
     elseif($ctx){Set-TodayTrendLine 'TodayGrowthAttrNote' 'No application is named: no program inventory is available yet. Run the program inventory on the Programs page, then return here.'}
     else{Set-TodayTrendLine 'TodayGrowthAttrNote' ''}
@@ -127,7 +134,7 @@ function Show-TodayGrowth {
         $row=D "TodayGrow$i";if($i -gt $rows.Count){$row.Visibility='Collapsed';continue}
         $r=$rows[$i-1];$row.Visibility='Visible'
         (D "TodayGrow${i}Rank").Text=[string]$r.Rank;(D "TodayGrow${i}Name").Text=$r.Name;(D "TodayGrow${i}Path").Text=$r.Path;(D "TodayGrow${i}Path").ToolTip=$r.Path
-        (D "TodayGrow${i}Detail").Text=$r.DetailText;(D "TodayGrow${i}Amount").Text='+'+(Format-TrendSize $r.IncreaseBytes)
+        (D "TodayGrow${i}Detail").Text=$r.DetailText;(D "TodayGrow${i}Amount").Text=$r.AmountText
         [Windows.Automation.AutomationProperties]::SetName($row,("$($r.Name), $($r.IncreaseText). $($r.DetailText)"))
     }
     Show-TodayGrowthAttribution $rows   # after the measured rows are drawn; a failure here is caught by Update-TodayGrowth
