@@ -32,6 +32,33 @@ Windows 11 Pro 26300, Windows PowerShell 5.1. Branch `claude/s2a-inc2-findings-a
 - **Also re-run:** `-TodayScanSelfTest` (239), `-TodayGrowthSelfTest` (272), `-TodayTrendSelfTest` (65), `-CompanionSelfTest` (pass) and `-ProgressSelfTest` (22), all passed.
 - **Package:** the ZIP built from the final commit, its SHA-256 and the `-FindingsAppStorageSelfTest` run from a fresh extraction are recorded in the PR description, because this file is in the package.
 - **Not checked:** a real program inventory on a real C: (the tests use fixtures), 150% display scaling, a clean Windows VM.
+- **Owner review fixes (round 2, code commit `2697620`):**
+  - **What changed:**
+    - From Findings, Review supported cleanup appears only after the selected app's measurement succeeds.
+    - A failed start or run shows a failure message and allows a retry.
+    - Findings reads only the newest inventory (`-NewestOnly`): an unreadable one, exact-duplicate IDs and letter-case-variant IDs keep the handoff disabled, with **Open Installed Programs**.
+    - Today's Likely app reports letter-case-variant IDs as `IdConflict` instead of "only a folder name matches".
+  - **Fail-before / pass-after for the shared case-variant fix.** Two records `od` and `OD`, both "Microsoft OneDrive", with the OneDrive logs folder:
+    - `Get-GrowthAttribution` at `dcb25f5` returned `Unknown | NameOnly | Only a folder with the same name as Microsoft OneDrive was found...`.
+    - At `2697620` it returns `Unknown | IdConflict | The saved program inventory lists program IDs for this folder that differ only in letter case...`.
+  - **Test-FindingsAppStorage: 43 checks.** New:
+    - case-variant IDs, on Today and on Findings, both when both records claim the folder and when only one does;
+    - IdConflict precedence over Ambiguous and over a loose-name claim;
+    - exact duplicates and Id-less records;
+    - newest-only vs Today's fallback (malformed newest inventory, a newer folder without a results file);
+    - the click-time check.
+    - One KNOWN DEVIATION: two Id-less records whose names differ only in letter case are refused with the pre-existing NameOnly wording; the expected result was NoId. This is safe (not carried), and the inventory builder always sets an Id.
+  - **`-FindingsAppStorageSelfTest`: 83 checks.** New:
+    - cleanup hidden before measuring, shown after success, hidden after a change of app, a failure while running (worker stopped), a cancellation and a start failure (report folder cannot be created);
+    - each failure keeps the app and source line with empty results, and a retry succeeds;
+    - the case-conflict, exact-duplicate and unreadable-newest states with Open Installed Programs;
+    - Today still uses the older valid inventory;
+    - coming back to Findings re-evaluates the selected row.
+    - New screenshots: `AppStorage-MeasureFailed.png`, `Findings-AppStorage-Conflict.png`, `AppStorage-CleanupAfterMeasure.png`.
+  - **Also passed:**
+    - parse check; Test-GrowthAttribution 54, Test-ScanResultsView 67, Test-TopGrowers 105, Test-StorageCompanion 38, Test-CompanionWorker 10, Test-FreeSpaceTrend 61, Test-AppData 55, Test-ReleaseConsistency 12;
+    - self-tests `-TodayScanSelfTest` 239, `-TodayGrowthSelfTest` 272, `-CompanionSelfTest` (pass), `-ProgressSelfTest` 22.
+  - **Inventory builder:** on this PC, `Get-InstalledPrograms` returned 407 records with 0 exact and 0 case-insensitive ID collisions and 0 blank IDs, so no bug report was written.
 
 ## Scan-to-action increment 1: tell top consumers and cleanup opportunities apart (implemented 2026-11-23; merged to `main` in PR #30; not in any release or preview yet)
 
