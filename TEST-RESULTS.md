@@ -2,7 +2,7 @@
 
 ## Unreleased: Top growing locations, honest about old and tiny comparisons (November 23, 2026)
 
-Windows 11 Pro, Windows PowerShell 5.1. Branch `claude/focused-faraday-288720`, rebased onto `main` at `c074b3c` (PR #30). Every data path used an isolated `CDSA_DATA_ROOT` or a disposable fixture under `%TEMP%\cdsa-tests`. Refs #ISSUE (Open folder re-enabled after an operation).
+Windows 11 Pro, Windows PowerShell 5.1. Branch `claude/focused-faraday-288720`, rebased onto `main` at `c074b3c` (PR #30). Every data path used an isolated `CDSA_DATA_ROOT` or a disposable fixture under `%TEMP%\cdsa-tests`. Refs #31 (Open folder re-enabled after an operation).
 
 - **What changed (display only; rows, order, bytes, states and counts are unchanged):** when the newer saved check is 24 hours or more old, the period line adds "The newer check is from N days ago. Run Check watched locations for a current comparison." An increase under 1 MB, or one whose two sizes round to the same text, is shown in exact bytes ("+1,363 bytes", "1 byte"); when the two sizes round alike, both exact byte counts are shown too. After any operation releases the lock, Open folder is offered again only for a real folder that is not a link.
 - **Fixture tests, all passed:** the parse check (52 files), **Test-TopGrowers (92**, was 71: old pair, under 24 hours, the exact 24-hour boundary, the owner's 1,363-byte case, 2 MB inside one rounded GB, under 1 MB with differing sizes, 1 byte, an MB change with unchanged wording; one symbolic-link case skipped without administrator rights, as before), Test-GrowthAttribution (54), Test-FreeSpaceTrend (61), Test-ReleaseConsistency (12).

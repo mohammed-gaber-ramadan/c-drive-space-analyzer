@@ -175,7 +175,7 @@ function Test-GrowthState([string]$Name,$Spec){
 }
 
 function Test-GrowthOpenAfterLock {
-    # Bug #ISSUE: Set-ScanningState $false re-enabled every companion control, including Open folder buttons that are not available
+    # Bug #31: Set-ScanningState $false re-enabled every companion control, including Open folder buttons that are not available
     # (missing folder or link). Row 1 is a real disposable folder, row 2 a folder that does not exist. While an operation holds the
     # lock both are disabled; after it is released row 1 is enabled again and row 2 stays not available, with its tooltip.
     $script:grt.Phase='OpenAfterLock'
