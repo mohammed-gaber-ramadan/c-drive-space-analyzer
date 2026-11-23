@@ -63,7 +63,9 @@ function Get-ProgramAssociations {
 function Read-LatestProgramInventory {
     # Read-only: the newest saved program inventory (Reports\Maintenance-yyyyMMdd-HHmmss-fff\Maintenance-Results.json).
     # State: Missing | Read | Unreadable (malformed, too large, in use, linked). Reports\ is the app's own folder; a link anywhere is not followed.
-    param([Parameter(Mandatory)][string]$ReportsDirectory)
+    # By default a newest inventory that cannot be used falls back to the next older one (Today's Likely app). -NewestOnly (Findings ->
+    # App storage) does not: when the newest folder that holds a results file cannot be read, the result is Unreadable.
+    param([Parameter(Mandatory)][string]$ReportsDirectory,[switch]$NewestOnly)
     $none=[pscustomobject]@{State='Missing';Programs=@();TimeText='';Folder=''}
     try{
         if(-not [IO.Directory]::Exists($ReportsDirectory)){return $none}
@@ -72,11 +74,11 @@ function Read-LatestProgramInventory {
         foreach($name in $names){   # newest first; a newer folder without a usable results file falls back to the next one
             $dir=Join-Path $ReportsDirectory $name;$file=Join-Path $dir 'Maintenance-Results.json'
             if(-not [IO.File]::Exists($file)){continue}
-            if(([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) -ne 0){continue}
-            $info=New-Object IO.FileInfo $file;if($info.Length -gt $script:AttributionMaxInventoryBytes){$none.State='Unreadable';continue}
+            if(([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) -ne 0){if($NewestOnly){$none.State='Unreadable';return $none};continue}
+            $info=New-Object IO.FileInfo $file;if($info.Length -gt $script:AttributionMaxInventoryBytes){$none.State='Unreadable';if($NewestOnly){return $none};continue}
             $cacheKey="$file|$($info.Length)|$($info.LastWriteTimeUtc.Ticks)";if($script:inventoryCache -and $script:inventoryCache.Key -eq $cacheKey){return $script:inventoryCache.Result}   # parsing a large inventory on every visit to Today would be slow
-            $doc=$null;try{$doc=[IO.File]::ReadAllText($file)|ConvertFrom-Json}catch{$none.State='Unreadable';continue}
-            if($null -eq $doc -or $doc -is [string] -or $doc -is [array] -or -not $doc.PSObject.Properties['Programs']){$none.State='Unreadable';continue}
+            $doc=$null;try{$doc=[IO.File]::ReadAllText($file)|ConvertFrom-Json}catch{$none.State='Unreadable';if($NewestOnly){return $none};continue}
+            if($null -eq $doc -or $doc -is [string] -or $doc -is [array] -or -not $doc.PSObject.Properties['Programs']){$none.State='Unreadable';if($NewestOnly){return $none};continue}
             $when=[datetime]::MinValue;$text='';if([datetime]::TryParseExact($name.Substring(12,15),'yyyyMMdd-HHmmss',[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$when)){$text=$when.ToString('yyyy-MM-dd HH:mm',[Globalization.CultureInfo]::InvariantCulture)}
             $res=[pscustomobject]@{State='Read';Programs=@($doc.Programs);TimeText=$text;Folder=$name};$script:inventoryCache=@{Key=$cacheKey;Result=$res}
             return $res
@@ -109,6 +111,10 @@ function Get-GrowthAttribution {
         $claims.Add([pscustomobject]@{Id=[string](Get-AttributionField $a 'ProgramId');App=[string](Get-AttributionField $a 'App');Root=[string](Get-AttributionField $a 'Root');RootKey=$rootKey;Basis=[string](Get-AttributionField $a 'Basis');Exact=($key -eq $rootKey)})
     }
     if($claims.Count -eq 0){return New-AttributionResult 'Unknown' 'Unmapped' '' '' 'No app is associated with this folder in App storage.'}
+    # Program IDs that differ only in letter case are an inventory conflict (Group-Object below would merge them, Select-Object -Unique would not).
+    $ordinal=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal);$folded=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach($c in $claims){[void]$ordinal.Add($c.Id);[void]$folded.Add($c.Id)}
+    if($ordinal.Count -gt $folded.Count){$names=@($claims|ForEach-Object App|Select-Object -Unique|Sort-Object);return New-AttributionResult 'Unknown' 'IdConflict' '' '' 'The saved program inventory lists program IDs for this folder that differ only in letter case, so no app is named. Refresh the program inventory in Installed Programs.' $names}
     # Associations flagged incomplete (a program could not be mapped, or the list was cut off): uniqueness cannot be proven, so nothing is named.
     $incomplete=@($Associations|Where-Object{(Get-AttributionField $_ 'Basis') -eq 'Incomplete'}).Count -gt 0
     $programs=@($claims|Group-Object Id);$strong=@($claims|Where-Object{$_.Basis -in $script:StrongBasis});$strongIds=@($strong|ForEach-Object Id|Select-Object -Unique)
@@ -134,7 +140,9 @@ function Get-GrowthAttribution {
 # The same rules as the Likely app label, applied to a selected finding's path against the newest SAVED program inventory. The
 # result carries the program's identity (its inventory Id and record), never a name guessed from a folder. Read-only, like the rest.
 function New-FindingAppTarget([string]$State,[string]$Reason,[string]$Message,[string]$Path){
-    return [pscustomobject]@{State=$State;Reason=$Reason;Message=$Message;Path=$Path;ProgramId='';App='';Program=$null;Evidence='';InventoryFolder=''}
+    # Action 'RefreshInventory': the cure is a fresh program inventory, so the Findings page offers Open Installed Programs.
+    $action=if($Reason -in @('Missing','Unreadable','Empty','DuplicateId','IdConflict','NoId','Incomplete')){'RefreshInventory'}else{''}
+    return [pscustomobject]@{State=$State;Reason=$Reason;Message=$Message;Path=$Path;ProgramId='';App='';Program=$null;Evidence='';InventoryFolder='';Action=$action}
 }
 function Get-FindingAppTarget {
     # State: NoSelection | NoInventory | Unknown | Ready. Message: one short sentence for the Findings page ('' when Ready or nothing is selected).
@@ -143,16 +151,21 @@ function Get-FindingAppTarget {
     if([string]::IsNullOrWhiteSpace($Path)){return New-FindingAppTarget 'NoSelection' '' '' ''}
     $Path=$Path.Trim().Replace('/','\')   # the link check (Get-LocalPath) accepts backslashes only; the match itself ignores case and separators
     $invState=[string](Get-AttributionField $Inventory 'State');$programs=@(Get-AttributionField $Inventory 'Programs'|Where-Object{$null -ne $_})
-    if($invState -eq 'Unreadable'){return New-FindingAppTarget 'NoInventory' 'Unreadable' 'The saved program inventory could not be read, so no app can be identified for this folder.' $Path}
-    if($invState -ne 'Read'){return New-FindingAppTarget 'NoInventory' 'Missing' 'No program inventory is saved yet, so no app can be identified. Run the program inventory on the Programs page first.' $Path}
-    if($programs.Count -eq 0){return New-FindingAppTarget 'NoInventory' 'Empty' 'The saved program inventory lists no programs, so no app can be identified for this folder.' $Path}
+    if($invState -eq 'Unreadable'){return New-FindingAppTarget 'NoInventory' 'Unreadable' 'The newest saved program inventory could not be read, so no app can be identified. Refresh the inventory in Installed Programs.' $Path}
+    if($invState -ne 'Read'){return New-FindingAppTarget 'NoInventory' 'Missing' 'No program inventory is saved yet, so no app can be identified. Run the inventory in Installed Programs first.' $Path}
+    if($programs.Count -eq 0){return New-FindingAppTarget 'NoInventory' 'Empty' 'The saved program inventory lists no programs, so no app can be identified. Refresh the inventory in Installed Programs.' $Path}
     $assoc=if($null -ne $Associations){@($Associations)}else{@(Get-ProgramAssociations $programs)}
     $a=Get-GrowthAttribution ([pscustomobject]@{Path=$Path}) $assoc $LinkCheck -IncludeProgramId
     if($a.Status -eq 'Attributed'){
         $records=@($programs|Where-Object{$_ -isnot [string] -and (Get-AttributionProgramId $_) -eq $a.ProgramId})
-        if($records.Count -ne 1){return New-FindingAppTarget 'Unknown' 'DuplicateId' 'The program inventory lists this app''s identity more than once, so no single app could be identified for this folder.' $Path}
+        if($records.Count -gt 1){   # -eq ignores case: these are exact duplicates or IDs that differ only in letter case
+            $exact=@($records|Where-Object{[string]::Equals((Get-AttributionProgramId $_),$a.ProgramId,[StringComparison]::Ordinal)}).Count -eq $records.Count
+            if($exact){return New-FindingAppTarget 'Unknown' 'DuplicateId' 'The saved program inventory lists this app''s ID more than once, so it cannot be opened from here. Refresh the inventory in Installed Programs.' $Path}
+            return New-FindingAppTarget 'Unknown' 'IdConflict' 'The saved program inventory lists IDs for this app that differ only in letter case, so it cannot be opened from here. Refresh the inventory in Installed Programs.' $Path
+        }
+        if($records.Count -ne 1){return New-FindingAppTarget 'Unknown' 'NoId' 'The saved program inventory gives this app no usable identity, so it cannot be opened from here. Refresh the inventory in Installed Programs.' $Path}
         # Identity is the inventory Id. A record without one ('name:' fallback) would be identified by its display name only, so it is not carried.
-        if([string]::IsNullOrWhiteSpace([string](Get-AttributionField $records[0] 'Id'))){return New-FindingAppTarget 'Unknown' 'NoId' 'The program inventory gives this app no identity, so it cannot be opened from here. Refresh the program inventory on the Programs page.' $Path}
+        if([string]::IsNullOrWhiteSpace([string](Get-AttributionField $records[0] 'Id'))){return New-FindingAppTarget 'Unknown' 'NoId' 'The saved program inventory gives this app no usable identity, so it cannot be opened from here. Refresh the inventory in Installed Programs.' $Path}
         $t=New-FindingAppTarget 'Ready' '' '' $Path;$t.ProgramId=$a.ProgramId;$t.App=$a.App;$t.Program=$records[0];$t.Evidence=$a.Evidence;$t.InventoryFolder=[string](Get-AttributionField $Inventory 'Folder')
         return $t
     }
@@ -161,7 +174,8 @@ function Get-FindingAppTarget {
         'Shared'{'This folder is inside an installation folder that may be shared, so no single app could be identified for it.'}
         'NameOnly'{'Only a folder name matches an app, which is not enough to identify it.'}
         'Linked'{'This folder, or one of its parents, is a link. Links are never followed, so no app is identified.'}
-        'Incomplete'{'The saved program inventory could not be mapped completely, so no single app could be identified for this folder.'}
+        'Incomplete'{'The saved program inventory could not be mapped completely, so no single app could be identified. Refresh the inventory in Installed Programs.'}
+        'IdConflict'{'The saved program inventory lists IDs for this folder''s app that differ only in letter case, so it cannot be opened from here. Refresh the inventory in Installed Programs.'}
         default{'No single app could be identified for this folder.'}
     }
     return New-FindingAppTarget 'Unknown' ([string]$a.Reason) $msg $Path

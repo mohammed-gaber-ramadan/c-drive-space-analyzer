@@ -49,7 +49,7 @@ try{
 
     # ==== 1. No inventory ==========================================================================================
     $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory (Read-LatestProgramInventory -ReportsDirectory $reports)
-    Assert ($t.State -eq 'NoInventory' -and $t.Reason -eq 'Missing' -and $t.ProgramId -eq '' -and $null -eq $t.Program -and $t.Message -like 'No program inventory is saved yet*Programs page*') 'No saved inventory: NoInventory (Missing), nothing carried, the message says to run the inventory'
+    Assert ($t.State -eq 'NoInventory' -and $t.Reason -eq 'Missing' -and $t.ProgramId -eq '' -and $null -eq $t.Program -and $t.Message -eq 'No program inventory is saved yet, so no app can be identified. Run the inventory in Installed Programs first.' -and $t.Action -eq 'RefreshInventory') 'No saved inventory: NoInventory (Missing), nothing carried, the message says to run the inventory, with the Installed Programs action'
     Assert ((Get-FindingAppTarget -Path '' -Inventory $null).State -eq 'NoSelection') 'No selected path: NoSelection'
     Assert ((Get-FindingAppTarget -Path "$L\Temp" -Inventory ([pscustomobject]@{State='Unreadable';Programs=@();Folder=''})).Reason -eq 'Unreadable') 'An unreadable inventory: NoInventory (Unreadable)'
     Write-Inv 'Maintenance-20261123-090000-000' $inv1
@@ -59,12 +59,12 @@ try{
 
     # ==== 2. Unique match carries the identity =======================================================================
     $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory $inv
-    Assert ($t.State -eq 'Ready' -and $t.ProgramId -eq 'od' -and $t.App -eq 'Microsoft OneDrive' -and $t.Program.Id -eq 'od' -and $t.Program.Name -eq 'Microsoft OneDrive' -and $t.InventoryFolder -eq 'Maintenance-20261123-090000-000' -and $t.Message -eq '') 'OneDrive logs: Ready, carries inventory id od and its record'
+    Assert ($t.State -eq 'Ready' -and $t.Action -eq '' -and $t.ProgramId -eq 'od' -and $t.App -eq 'Microsoft OneDrive' -and $t.Program.Id -eq 'od' -and $t.Program.Name -eq 'Microsoft OneDrive' -and $t.InventoryFolder -eq 'Maintenance-20261123-090000-000' -and $t.Message -eq '') 'OneDrive logs: Ready, carries inventory id od and its record'
     $t=Get-FindingAppTarget -Path "$L\Packages\Vendor.Thing_abc\LocalCache" -Inventory $inv
     Assert ($t.State -eq 'Ready' -and $t.ProgramId -eq 'st' -and $t.Program.PackageFamilyName -eq 'Vendor.Thing_abc') 'Store package cache: Ready, carries id st'
     # ==== 3. Shared / ambiguous, installation folder, name only, unmapped ============================================
     $t=Get-FindingAppTarget -Path "$R\Code\Cache" -Inventory $inv
-    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'Ambiguous' -and $t.ProgramId -eq '' -and $t.Message -eq 'Shared by several apps (Code, Visual Studio Code), so no single app could be identified for this folder.') "Two programs (VS Code Known + Code by name): Ambiguous, nothing carried ('$($t.Message)')"
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'Ambiguous' -and $t.ProgramId -eq '' -and $t.Message -eq 'Shared by several apps (Code, Visual Studio Code), so no single app could be identified for this folder.' -and $t.Action -eq '') "Two programs (VS Code Known + Code by name): Ambiguous, nothing carried ('$($t.Message)')"
     $t=Get-FindingAppTarget -Path "$P\Shared\cache" -Inventory $inv
     Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'Shared' -and $t.Message -like '*installation folder that may be shared*') 'Inside a registered installation folder: Shared'
     $t=Get-FindingAppTarget -Path "$L\Kappa\q" -Inventory $inv
@@ -85,13 +85,13 @@ try{
     # ==== 6. Duplicate identity in the inventory =====================================================================
     $dupInv=[pscustomobject]@{State='Read';Folder='x';Programs=@([pscustomobject]@{Id='od';Name='Microsoft OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'},[pscustomobject]@{Id='od';Name='OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'})}
     $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory $dupInv
-    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'DuplicateId' -and $t.ProgramId -eq '' -and $null -eq $t.Program -and $t.Message -eq 'The program inventory lists this app''s identity more than once, so no single app could be identified for this folder.') "Two inventory records with the same id: not carried (state $($t.State), reason $($t.Reason))"
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'DuplicateId' -and $t.ProgramId -eq '' -and $null -eq $t.Program -and $t.Message -eq 'The saved program inventory lists this app''s ID more than once, so it cannot be opened from here. Refresh the inventory in Installed Programs.' -and $t.Action -eq 'RefreshInventory') "Two inventory records with the same id (exact duplicate): inventory-conflict message with the refresh action: not carried (state $($t.State), reason $($t.Reason))"
     # Review findings: a record without an inventory Id is never carried (its only identity would be its display name); an empty inventory says so.
     $noIdInv=[pscustomobject]@{State='Read';Folder='x';Programs=@([pscustomobject]@{Name='Microsoft OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'})}
     $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory $noIdInv
-    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'NoId' -and $t.ProgramId -eq '' -and $null -eq $t.Program) "A record without an inventory Id: not carried (state $($t.State), reason $($t.Reason))"
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'NoId' -and $t.ProgramId -eq '' -and $null -eq $t.Program -and $t.Action -eq 'RefreshInventory') "A record without an inventory Id: not carried (state $($t.State), reason $($t.Reason))"
     $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory ([pscustomobject]@{State='Read';Folder='x';Programs=@()})
-    Assert ($t.State -eq 'NoInventory' -and $t.Reason -eq 'Empty' -and $t.Message -eq 'The saved program inventory lists no programs, so no app can be identified for this folder.') 'A saved inventory with no programs: NoInventory (Empty), worded as such'
+    Assert ($t.State -eq 'NoInventory' -and $t.Reason -eq 'Empty' -and $t.Message -eq 'The saved program inventory lists no programs, so no app can be identified. Refresh the inventory in Installed Programs.' -and $t.Action -eq 'RefreshInventory') 'A saved inventory with no programs: NoInventory (Empty), worded as such'
     # The Likely app result keeps its exact shape without -IncludeProgramId (the Today card is unchanged).
     $plain=Get-GrowthAttribution ([pscustomobject]@{Path="$L\Microsoft\OneDrive\logs"}) (Get-ProgramAssociations $inv.Programs)
     Assert ($plain.Status -eq 'Attributed' -and (@($plain.PSObject.Properties|ForEach-Object Name) -join ',') -eq 'Status,Reason,App,Kind,Evidence,Apps,Label') "Get-GrowthAttribution without -IncludeProgramId returns exactly Status,Reason,App,Kind,Evidence,Apps,Label"
@@ -116,6 +116,35 @@ try{
     Assert ($fresh.State -eq 'Unknown' -and $fresh.Reason -eq 'Ambiguous' -and (Test-FindingAppTargetCurrent $sel $fresh) -like 'Not opened*Shared by several apps*') 'A second program now claims the folder: stale, Ambiguous'
     Assert ((Test-FindingAppTargetCurrent $sel (Get-FindingAppTarget -Path "$L\Temp" -Inventory $inv)) -eq 'The selected finding changed. Select the row again.') 'A different path at click time is stale'
     Assert ((Test-FindingAppTargetCurrent (Get-FindingAppTarget -Path "$L\Temp" -Inventory $inv) $sel) -eq 'No single app is selected for this folder.') 'A target that was never Ready cannot be opened'
+
+    # ==== 7b. Round 2 (owner review): case-variant IDs, newest-only inventory ========================================
+    # Case-variant IDs, both claiming the OneDrive folder: od and OD (both "Microsoft OneDrive"). Expected: Today's shared rule reports an
+    # inventory conflict (was: NameOnly, "Only a folder with the same name ..."), Findings refuses with the conflict message and the action.
+    $caseInv=[pscustomobject]@{State='Read';Folder='x';Programs=@([pscustomobject]@{Id='od';Name='Microsoft OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'},[pscustomobject]@{Id='OD';Name='Microsoft OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'})}
+    $today=Get-GrowthAttribution ([pscustomobject]@{Path="$L\Microsoft\OneDrive\logs"}) (Get-ProgramAssociations $caseInv.Programs)
+    Assert ($today.Status -eq 'Unknown' -and $today.Reason -eq 'IdConflict' -and $today.Label -eq 'Likely app: not named' -and $today.Evidence -eq 'The saved program inventory lists program IDs for this folder that differ only in letter case, so no app is named. Refresh the program inventory in Installed Programs.') "Today (shared rule), IDs od/OD: inventory conflict, not the name-only explanation ('$($today.Reason)')"
+    $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory $caseInv
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'IdConflict' -and $null -eq $t.Program -and $t.Action -eq 'RefreshInventory' -and $t.Message -eq 'The saved program inventory lists IDs for this folder''s app that differ only in letter case, so it cannot be opened from here. Refresh the inventory in Installed Programs.') "Findings, IDs od/OD both claiming the folder: refused with the conflict message and the refresh action"
+    # Case-variant ID on a record that claims nothing here: od (OneDrive) and OD ("Other Tool", no folder). Only od claims the folder, but the
+    # identity is not unique ignoring case, so Findings still refuses.
+    $caseInv2=[pscustomobject]@{State='Read';Folder='x';Programs=@([pscustomobject]@{Id='od';Name='Microsoft OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'},[pscustomobject]@{Id='OD';Name='Other Tool';Publisher='';InstallLocation='';Kind='Desktop'})}
+    $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory $caseInv2
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'IdConflict' -and $t.Message -eq 'The saved program inventory lists IDs for this app that differ only in letter case, so it cannot be opened from here. Refresh the inventory in Installed Programs.' -and $t.Action -eq 'RefreshInventory') 'Findings, od (OneDrive) vs OD (another record): refused, letter-case conflict'
+    $today=Get-GrowthAttribution ([pscustomobject]@{Path="$L\Microsoft\OneDrive\logs"}) (Get-ProgramAssociations $caseInv2.Programs)
+    Assert ($today.Status -eq 'Attributed' -and $today.App -eq 'Microsoft OneDrive') 'Today keeps naming OneDrive when the other case-variant record claims nothing here (unchanged)'
+    # Newest-only (Findings) vs fallback (Today). Manifest, separate Reports2: 090000 valid (inventory 1), 100000 malformed, 110000-folder without a results file.
+    $reports2=Join-Path $fx 'Reports2';function Write-Inv2([string]$Name,[string]$Json){$d=Join-Path $reports2 $Name;[void][IO.Directory]::CreateDirectory($d);if($Json){[IO.File]::WriteAllText((Join-Path $d 'Maintenance-Results.json'),$Json,[Text.UTF8Encoding]::new($false))}}
+    Write-Inv2 'Maintenance-20261123-090000-000' (ConvertTo-Json -InputObject $inv1 -Depth 6);Write-Inv2 'Maintenance-20261123-100000-000' '{ not json';Write-Inv2 'Maintenance-20261123-110000-000' ''
+    $state2=Get-FolderState $reports2
+    $todayInv=Read-LatestProgramInventory -ReportsDirectory $reports2
+    Assert ($todayInv.State -eq 'Read' -and $todayInv.Folder -eq 'Maintenance-20261123-090000-000') 'Default (Today): the malformed newest inventory falls back to the older valid one (unchanged)'
+    $newest=Read-LatestProgramInventory -ReportsDirectory $reports2 -NewestOnly
+    Assert ($newest.State -eq 'Unreadable' -and @($newest.Programs).Count -eq 0) '-NewestOnly (Findings): the malformed newest inventory is Unreadable, no fallback (a newer folder without a results file is skipped)'
+    $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory $newest
+    Assert ($t.State -eq 'NoInventory' -and $t.Reason -eq 'Unreadable' -and $t.Action -eq 'RefreshInventory' -and $t.Message -eq 'The newest saved program inventory could not be read, so no app can be identified. Refresh the inventory in Installed Programs.') 'Findings with an unreadable newest inventory: disabled, refresh message and action'
+    $why=Test-FindingAppTargetCurrent (Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory $todayInv) $t
+    Assert ($why -eq 'Not opened: the app could not be confirmed again. The newest saved program inventory could not be read, so no app can be identified. Refresh the inventory in Installed Programs.') 'The click check refuses when the newest inventory became unreadable after selection'
+    Assert ((Get-FolderState $reports2) -eq $state2) 'Reading inventories changed nothing (Reports2 unchanged)'
 
     # ==== 8. Leading-ellipsis path for the "Opened from Findings" line (expected strings written by hand) ===========
     $e=[string][char]0x2026
