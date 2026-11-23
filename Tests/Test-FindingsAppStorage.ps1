@@ -1,0 +1,130 @@
+#requires -Version 5.1
+# Findings -> App storage match helper (Scan-to-action increment 2; Get-FindingAppTarget / Test-FindingAppTargetCurrent /
+# Format-PathLeadingEllipsis in Modules\GrowthAttribution.psm1). Every expected value (state, reason, program id, app, wording)
+# is written by hand from the manifest below, never computed with the code under test. App-data folders, the saved inventories and
+# one real junction live only inside the disposable -TestDirectory; the environment (LOCALAPPDATA, APPDATA, USERPROFILE) is pointed
+# there and restored in finally. The test proves the helper is read-only: every fixture file is identical before and after.
+param([string]$TestDirectory=(Join-Path $env:TEMP ('cdsa-findapp-'+[guid]::NewGuid().ToString('N'))))
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+if(-not [IO.Path]::IsPathRooted($TestDirectory)){throw 'Pass an absolute, disposable -TestDirectory.'}
+$root=Split-Path -Parent $PSScriptRoot
+Import-Module (Join-Path $root 'Modules\GrowthAttribution.psm1') -Force
+$script:passed=0
+function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw "FAILED: $Message"};$script:passed++;Write-Host "ok - $Message"}
+$TestDirectory=[IO.Path]::GetFullPath($TestDirectory).TrimEnd('\')
+if([IO.Directory]::Exists($TestDirectory)){throw "Test directory already exists: $TestDirectory (pass a new disposable folder)"}
+[void][IO.Directory]::CreateDirectory($TestDirectory)
+function Get-FolderState([string]$Dir){
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{return @([IO.Directory]::GetFiles($Dir,'*',[IO.SearchOption]::AllDirectories)|Sort-Object|ForEach-Object{$i=New-Object IO.FileInfo $_;"$($i.FullName)|$($i.Length)|$($i.LastWriteTimeUtc.Ticks)|"+[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($_)))}) -join "`n"}finally{$sha.Dispose()}
+}
+$savedEnv=@{LOCALAPPDATA=$env:LOCALAPPDATA;APPDATA=$env:APPDATA;USERPROFILE=$env:USERPROFILE}
+$fx=Join-Path $TestDirectory 'fixture';$L=Join-Path $fx 'Local';$R=Join-Path $fx 'Roaming';$U=Join-Path $fx 'User';$P=Join-Path $fx 'Programs';$reports=Join-Path $fx 'Reports'
+$junction=Join-Path $L 'LinkedOneDrive'
+try{
+    # Manifest (folders): L\Microsoft\OneDrive\logs (OneDrive Known profile) and its lookalike L\Microsoft\OneDrivebar,
+    # L\Packages\Vendor.Thing_abc\LocalCache (Store Thing package) and its lookalike L\Packages\Vendor.Thing_abcd, R\Code\Cache (VS Code
+    # Known + a program merely named Code), P\Shared\cache (Shared Tool installation folder), L\Kappa\q (Kappa: folder name only), L\Temp
+    # (nothing), and the junction L\LinkedOneDrive -> L\Microsoft\OneDrive.
+    foreach($d in "$L\Microsoft\OneDrive\logs","$L\Microsoft\OneDrivebar","$L\Packages\Vendor.Thing_abc\LocalCache","$L\Packages\Vendor.Thing_abcd","$R\Code\Cache","$U\.vscode","$P\Shared\cache","$L\Kappa\q","$L\Temp","$fx\real\Data",$reports){[void][IO.Directory]::CreateDirectory($d)}
+    [IO.File]::WriteAllText("$L\Microsoft\OneDrive\logs\sync.log",'log');[IO.File]::WriteAllText("$fx\real\Data\marker.txt",'junction target; never read or changed')
+    [void](New-Item -ItemType Junction -Path $junction -Target "$L\Microsoft\OneDrive")
+    $env:LOCALAPPDATA=$L;$env:APPDATA=$R;$env:USERPROFILE=$U
+    # Manifest (saved inventory 1, Reports\Maintenance-20261123-090000-000):
+    #   od    Microsoft OneDrive   -> Known   L\Microsoft\OneDrive
+    #   st    Store Thing          -> Package L\Packages\Vendor.Thing_abc
+    #   vsc   Visual Studio Code   -> Known   R\Code and U\.vscode
+    #   code  Code                 -> Name    R\Code (a program that merely has the folder's name)
+    #   sh    Shared Tool          -> Install P\Shared
+    #   kap   Kappa                -> Name    L\Kappa
+    $inv1=@{Programs=@(
+        @{Id='od';Name='Microsoft OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'},
+        @{Id='st';Name='Store Thing';Publisher='Vendor';InstallLocation='';Kind='Store';PackageFamilyName='Vendor.Thing_abc'},
+        @{Id='vsc';Name='Visual Studio Code';Publisher='Microsoft';InstallLocation='';Kind='Desktop'},
+        @{Id='code';Name='Code';Publisher='';InstallLocation='';Kind='Desktop'},
+        @{Id='sh';Name='Shared Tool';Publisher='Vendor';InstallLocation="$P\Shared";Kind='Desktop'},
+        @{Id='kap';Name='Kappa';Publisher='';InstallLocation='';Kind='Desktop'})}
+    function Write-Inv([string]$Name,$Doc){$d=Join-Path $reports $Name;[void][IO.Directory]::CreateDirectory($d);[IO.File]::WriteAllText((Join-Path $d 'Maintenance-Results.json'),(ConvertTo-Json -InputObject $Doc -Depth 6),[Text.UTF8Encoding]::new($false))}
+
+    # ==== 1. No inventory ==========================================================================================
+    $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory (Read-LatestProgramInventory -ReportsDirectory $reports)
+    Assert ($t.State -eq 'NoInventory' -and $t.Reason -eq 'Missing' -and $t.ProgramId -eq '' -and $null -eq $t.Program -and $t.Message -like 'No program inventory is saved yet*Programs page*') 'No saved inventory: NoInventory (Missing), nothing carried, the message says to run the inventory'
+    Assert ((Get-FindingAppTarget -Path '' -Inventory $null).State -eq 'NoSelection') 'No selected path: NoSelection'
+    Assert ((Get-FindingAppTarget -Path "$L\Temp" -Inventory ([pscustomobject]@{State='Unreadable';Programs=@();Folder=''})).Reason -eq 'Unreadable') 'An unreadable inventory: NoInventory (Unreadable)'
+    Write-Inv 'Maintenance-20261123-090000-000' $inv1
+    $before=Get-FolderState $fx
+    $inv=Read-LatestProgramInventory -ReportsDirectory $reports
+    Assert ($inv.State -eq 'Read' -and $inv.Folder -eq 'Maintenance-20261123-090000-000') 'Fixture: inventory 1 is the newest saved inventory'
+
+    # ==== 2. Unique match carries the identity =======================================================================
+    $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory $inv
+    Assert ($t.State -eq 'Ready' -and $t.ProgramId -eq 'od' -and $t.App -eq 'Microsoft OneDrive' -and $t.Program.Id -eq 'od' -and $t.Program.Name -eq 'Microsoft OneDrive' -and $t.InventoryFolder -eq 'Maintenance-20261123-090000-000' -and $t.Message -eq '') 'OneDrive logs: Ready, carries inventory id od and its record'
+    $t=Get-FindingAppTarget -Path "$L\Packages\Vendor.Thing_abc\LocalCache" -Inventory $inv
+    Assert ($t.State -eq 'Ready' -and $t.ProgramId -eq 'st' -and $t.Program.PackageFamilyName -eq 'Vendor.Thing_abc') 'Store package cache: Ready, carries id st'
+    # ==== 3. Shared / ambiguous, installation folder, name only, unmapped ============================================
+    $t=Get-FindingAppTarget -Path "$R\Code\Cache" -Inventory $inv
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'Ambiguous' -and $t.ProgramId -eq '' -and $t.Message -eq 'Shared by several apps (Code, Visual Studio Code), so no single app could be identified for this folder.') "Two programs (VS Code Known + Code by name): Ambiguous, nothing carried ('$($t.Message)')"
+    $t=Get-FindingAppTarget -Path "$P\Shared\cache" -Inventory $inv
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'Shared' -and $t.Message -like '*installation folder that may be shared*') 'Inside a registered installation folder: Shared'
+    $t=Get-FindingAppTarget -Path "$L\Kappa\q" -Inventory $inv
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'NameOnly' -and $t.Message -eq 'Only a folder name matches an app, which is not enough to identify it.') 'A folder-name-only match is rejected (NameOnly)'
+    $t=Get-FindingAppTarget -Path "$L\Temp" -Inventory $inv
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'Unmapped' -and $t.Message -eq 'No single app could be identified for this folder.') 'No association: the default explanation'
+    # ==== 4. Whole segments, case and slashes ==========================================================================
+    $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrivebar" -Inventory $inv
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'Unmapped') '...\OneDrivebar is not inside ...\OneDrive (whole segments only)'
+    $t=Get-FindingAppTarget -Path "$L\Packages\Vendor.Thing_abcd" -Inventory $inv
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'Unmapped') '...\Vendor.Thing_abcd is not inside ...\Vendor.Thing_abc'
+    $t=Get-FindingAppTarget -Path (($L.ToUpper()+'\microsoft\ONEDRIVE\Logs\') -replace '\\','/') -Inventory $inv
+    Assert ($t.State -eq 'Ready' -and $t.ProgramId -eq 'od') 'Case and forward slashes (and a trailing separator) are normalized: still od'
+    # ==== 5. Junction: never a match =================================================================================
+    Assert (([IO.File]::GetAttributes($junction) -band [IO.FileAttributes]::ReparsePoint) -ne 0) 'Fixture: the junction exists'
+    $t=Get-FindingAppTarget -Path "$junction\logs" -Inventory $inv
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'Linked' -and $t.ProgramId -eq '' -and $t.Message -like '*link*never followed*') 'A path under a junction (pointing at the OneDrive folder) is never a match'
+    # ==== 6. Duplicate identity in the inventory =====================================================================
+    $dupInv=[pscustomobject]@{State='Read';Folder='x';Programs=@([pscustomobject]@{Id='od';Name='Microsoft OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'},[pscustomobject]@{Id='od';Name='OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'})}
+    $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory $dupInv
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'DuplicateId' -and $t.ProgramId -eq '' -and $null -eq $t.Program -and $t.Message -eq 'The program inventory lists this app''s identity more than once, so no single app could be identified for this folder.') "Two inventory records with the same id: not carried (state $($t.State), reason $($t.Reason))"
+    # Review findings: a record without an inventory Id is never carried (its only identity would be its display name); an empty inventory says so.
+    $noIdInv=[pscustomobject]@{State='Read';Folder='x';Programs=@([pscustomobject]@{Name='Microsoft OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'})}
+    $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory $noIdInv
+    Assert ($t.State -eq 'Unknown' -and $t.Reason -eq 'NoId' -and $t.ProgramId -eq '' -and $null -eq $t.Program) "A record without an inventory Id: not carried (state $($t.State), reason $($t.Reason))"
+    $t=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory ([pscustomobject]@{State='Read';Folder='x';Programs=@()})
+    Assert ($t.State -eq 'NoInventory' -and $t.Reason -eq 'Empty' -and $t.Message -eq 'The saved program inventory lists no programs, so no app can be identified for this folder.') 'A saved inventory with no programs: NoInventory (Empty), worded as such'
+    # The Likely app result keeps its exact shape without -IncludeProgramId (the Today card is unchanged).
+    $plain=Get-GrowthAttribution ([pscustomobject]@{Path="$L\Microsoft\OneDrive\logs"}) (Get-ProgramAssociations $inv.Programs)
+    Assert ($plain.Status -eq 'Attributed' -and (@($plain.PSObject.Properties|ForEach-Object Name) -join ',') -eq 'Status,Reason,App,Kind,Evidence,Apps,Label') "Get-GrowthAttribution without -IncludeProgramId returns exactly Status,Reason,App,Kind,Evidence,Apps,Label"
+    Assert ((Get-FolderState $fx) -eq $before) 'Every fixture file (inventory, app data, junction target) unchanged: SHA-256, length, last-write time'
+
+    # ==== 7. Stale target: the inventory changes after selection =====================================================
+    $sel=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory (Read-LatestProgramInventory -ReportsDirectory $reports)
+    Assert ((Test-FindingAppTargetCurrent $sel (Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory (Read-LatestProgramInventory -ReportsDirectory $reports))) -eq '') 'Unchanged inventory: the target is still current'
+    # (a) a newer inventory without OneDrive
+    Write-Inv 'Maintenance-20261123-100000-000' @{Programs=@($inv1.Programs|Where-Object{$_.Id -ne 'od'})}
+    $fresh=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory (Read-LatestProgramInventory -ReportsDirectory $reports)
+    $why=Test-FindingAppTargetCurrent $sel $fresh
+    Assert ($fresh.State -eq 'Unknown' -and $why -eq 'Not opened: the app could not be confirmed again. No single app could be identified for this folder.') "Newer inventory without the app: stale, explained ('$why')"
+    # (b) a newer inventory where the same name has a different identity
+    Write-Inv 'Maintenance-20261123-110000-000' @{Programs=@(@{Id='od-new';Name='Microsoft OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'})}
+    $fresh=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory (Read-LatestProgramInventory -ReportsDirectory $reports)
+    $why=Test-FindingAppTargetCurrent $sel $fresh
+    Assert ($fresh.State -eq 'Ready' -and $fresh.ProgramId -eq 'od-new' -and $why -like 'Not opened: the saved program inventory changed since this row was selected*Microsoft OneDrive*click again*') "Same name, different inventory id: stale (identity is the id, not the name) ('$why')"
+    # (c) a newer inventory where a second program also claims the folder
+    Write-Inv 'Maintenance-20261123-120000-000' @{Programs=@(@{Id='od';Name='Microsoft OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'},@{Id='od2';Name='OneDrive';Publisher='Microsoft';InstallLocation='';Kind='Desktop'})}
+    $fresh=Get-FindingAppTarget -Path "$L\Microsoft\OneDrive\logs" -Inventory (Read-LatestProgramInventory -ReportsDirectory $reports)
+    Assert ($fresh.State -eq 'Unknown' -and $fresh.Reason -eq 'Ambiguous' -and (Test-FindingAppTargetCurrent $sel $fresh) -like 'Not opened*Shared by several apps*') 'A second program now claims the folder: stale, Ambiguous'
+    Assert ((Test-FindingAppTargetCurrent $sel (Get-FindingAppTarget -Path "$L\Temp" -Inventory $inv)) -eq 'The selected finding changed. Select the row again.') 'A different path at click time is stale'
+    Assert ((Test-FindingAppTargetCurrent (Get-FindingAppTarget -Path "$L\Temp" -Inventory $inv) $sel) -eq 'No single app is selected for this folder.') 'A target that was never Ready cannot be opened'
+
+    # ==== 8. Leading-ellipsis path for the "Opened from Findings" line (expected strings written by hand) ===========
+    $e=[string][char]0x2026
+    Assert ((Format-PathLeadingEllipsis 'C:\Short\Path' 60) -eq 'C:\Short\Path') 'A short path is shown whole'
+    Assert ((Format-PathLeadingEllipsis 'C:\Users\someone\AppData\Local\Microsoft\OneDrive\logs' 30) -eq ($e+'\Microsoft\OneDrive\logs')) 'A long path keeps whole trailing folders after a leading ellipsis'
+    Assert ((Format-PathLeadingEllipsis ('C:\'+('x'*80)) 20) -eq ($e+('x'*19))) 'A single over-long folder name is cut from the left to the limit'
+    Write-Host "PASS - $($script:passed) checks"
+}finally{
+    $env:LOCALAPPDATA=$savedEnv.LOCALAPPDATA;$env:APPDATA=$savedEnv.APPDATA;$env:USERPROFILE=$savedEnv.USERPROFILE
+    try{if([IO.Directory]::Exists($junction) -and ([IO.File]::GetAttributes($junction) -band [IO.FileAttributes]::ReparsePoint)){[IO.Directory]::Delete($junction,$false)}}catch{}   # the junction only, never its target
+    try{if([IO.Directory]::Exists($TestDirectory)){[IO.Directory]::Delete($TestDirectory,$true)}}catch{Write-Host "Cleanup note: $($_.Exception.Message)"}
+}

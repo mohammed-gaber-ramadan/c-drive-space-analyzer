@@ -38,6 +38,7 @@ jobs:
           & .\Tests\Test-FreeSpaceTrend.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-trend"
           & .\Tests\Test-TopGrowers.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-growers"
           & .\Tests\Test-GrowthAttribution.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-attrib"
+          & .\Tests\Test-FindingsAppStorage.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-findapp"
           & .\Tests\Test-AppData.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-appdata"
           & .\Tests\Test-MigrationRetention.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-migret"
       - name: Background Safe Cleanup UI regression (20,000 disposable files)
@@ -83,6 +84,12 @@ jobs:
           $env:CDSA_DATA_ROOT = "$env:RUNNER_TEMP\cdsa-growth-data"
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -TodayGrowthSelfTest -SelfTestTarget "$env:RUNNER_TEMP\cdsa-growth-ui"
           if ($LASTEXITCODE -ne 0) { Get-ChildItem "$env:RUNNER_TEMP\cdsa-growth-ui" -Recurse -Filter SelfTest-Result.txt | Get-Content; throw 'Today growth UI regression failed.' }
+      - name: Findings to App storage UI regression (disposable data folder, inventory and app-data folders; no measurement on click; screenshots in the fixture)
+        shell: powershell
+        run: |
+          $env:CDSA_DATA_ROOT = "$env:RUNNER_TEMP\cdsa-findapp-data"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\C-Drive-Space-Analyzer-UI.ps1 -FindingsAppStorageSelfTest -SelfTestTarget "$env:RUNNER_TEMP\cdsa-findapp-ui"
+          if ($LASTEXITCODE -ne 0) { Get-ChildItem "$env:RUNNER_TEMP\cdsa-findapp-ui" -Recurse -Filter SelfTest-Result.txt | Get-Content; throw 'Findings to App storage UI regression failed.' }
       - name: Settings page UI regression (isolated data folder; screenshots in the data folder)
         shell: powershell
         run: |

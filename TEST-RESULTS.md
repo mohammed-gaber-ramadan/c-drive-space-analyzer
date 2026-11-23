@@ -19,7 +19,7 @@ Windows 11 Pro, Windows PowerShell 5.1. Branch `claude/focused-faraday-288720`, 
 - **Fail before, pass after (Open folder bug):** with only the new `Set-ScanningState` line removed, `-TodayGrowthSelfTest` failed at "After the lock is released the missing folder's Open folder stays not available ... (IsEnabled True)"; with it restored, the same self-test passed.
 - **Not checked:** the packaged ZIP, `-CompanionSelfTest` (local-only), a real C: with real history, and non-English number grouping in the UI (the fixture test pins en-US; the UI follows the current culture, like the existing sizes).
 
-## Scan-to-action increment 1: tell top consumers and cleanup opportunities apart (implemented 2026-11-23; on `main` once this PR is merged; not in any release or preview yet)
+## Scan-to-action increment 1: tell top consumers and cleanup opportunities apart (implemented 2026-11-23; merged to `main` in PR #30; not in any release or preview yet)
 
 Windows 11 Pro 26300, Windows PowerShell 5.1. Branch `claude/scan-to-action-inc1-18e3b2` from `main` at `0de8d53`. Every UI run used an isolated `CDSA_DATA_ROOT`, and every fixture lived in a disposable folder under `%TEMP%\cdsa-tests`. Expected values come from each fixture's specification, written out by hand in the tests. No version change and no release.
 
