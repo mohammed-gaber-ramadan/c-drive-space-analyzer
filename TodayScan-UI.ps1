@@ -5,11 +5,16 @@
 #  View finding   - selects that exact row on the Findings page
 #  Review cleanup - pre-selects that one location on the Safe Cleanup page; nothing is measured or deleted until the
 #                   user starts the existing review, reads the confirmation and confirms (action-time checks unchanged)
+# Scan-to-action increment 1: a top row can show "Largest inside", the most specific large location this same scan
+# measured inside it (Get-ScanResultLargestInside), with the same Open folder / View finding navigation. Each row also
+# says how it relates to Safe Cleanup (eligible, part of an eligible location, contains some, or not eligible).
 Import-Module (Join-Path $PSScriptRoot 'Modules\ScanResults.psm1') -Force
 $script:todayScan=[pscustomobject]@{Summary=$null;Completed=$null;Options=$null;State='Idle';CoverageShown=''}
 # Test seams (replaced only by Tests\TodayScan-UI.SelfTest.ps1).
 $script:todayOpenLocation={param([string]$Path,[bool]$IsFile) if($IsFile){Start-Process explorer.exe -ArgumentList ('/select,"'+$Path+'"')}else{Start-Process explorer.exe -ArgumentList ('"'+$Path+'"')}}
 $script:todayNotify={param($Message,$Title) [void][Windows.MessageBox]::Show($Message,$Title)}
+# A "Largest inside" suggestion must be a real descendant: no junction, symbolic link or placeholder on its path.
+$script:todayInsideFilter={param([string]$Path) Test-NoReparseAncestor $Path}
 
 function Get-TodayScanOptions {
     # The one-click scan always uses the saved settings, never unsaved edits on the Full storage analysis page.
@@ -49,21 +54,35 @@ function Read-TodayScanSummaryFile([string]$Folder){
 }
 function Get-TodaySummaryValue($File,[string]$Name,$Default){if($File -and $File.PSObject.Properties[$Name]){return $File.$Name};return $Default}
 function Set-TodayCleanupStale {
-    # Called after a Safe Cleanup run (Update-SafeCleanupRows): the cleanup sizes on Today were measured before it.
-    if(-not $script:todayScan.Summary -or -not @($script:todayScan.Summary.CleanupOptions).Count){return}
+    # Called after a Safe Cleanup run (Update-SafeCleanupRows): every size on Today was measured before it. Wording only:
+    # nothing is measured again. Both lists say so (Top space consumers, its "Largest inside" and eligibility notes
+    # included); a new scan clears it (Update-TodayScanResults).
+    if(-not $script:todayScan.Summary){return}
+    if(@($script:todayScan.Summary.TopSpace).Count){
+        $at=(Get-Date).ToString('HH:mm')
+        (D 'TodayTopStaleTitle').Text="Out of date: a Safe Cleanup run finished at $at, after this scan."
+        (D 'TodayTopStaleNote').Text="These sizes, the 'Largest inside' folders and the eligibility notes are from before the cleanup. Scan again for current results."
+        (D 'TodayTopStale').Visibility='Visible'
+    }
+    if(-not @($script:todayScan.Summary.CleanupOptions).Count){return}
     (D 'TodayCleanupEstimate').Text="Measured before the cleanup at $((Get-Date).ToString('HH:mm'))";(D 'TodayCleanupEstimate').Foreground='#8A5A00'
     (D 'TodayCleanupNote').Text='A Safe Cleanup run finished after this scan, so these sizes are out of date. Scan again for current sizes; Review cleanup still re-measures before anything is deleted.'
 }
 function Update-TodayScanResults {
     # Rebuilds both lists from the findings that Load-ScanResults just loaded ($script:allRows, CleanupEligible set by
-    # the existing eligibility rule). Nothing here reads or measures the file system except the scan's summary file.
+    # the existing eligibility rule). Nothing here measures the file system; it reads only the scan's summary file and
+    # the link attributes of a suggested "Largest inside" path and its parents.
     $file=Read-TodayScanSummaryFile $script:scanFolder
     $issues=if($file -and $file.PSObject.Properties['AccessIssues']){[int64]$file.AccessIssues}else{[int64]0}
-    $summary=Get-ScanResultsSummary -Rows @($script:allRows) -AccessIssues $issues
+    # Largest inside (scan-to-action increment 1) uses only these rows. The link-ancestor check (read-only attributes of
+    # the path and its parents, Test-NoReparseAncestor) keeps a location reached through a junction or link out of it.
+    $summary=Get-ScanResultsSummary -Rows @($script:allRows) -AccessIssues $issues -PathFilter $script:todayInsideFilter
     $script:todayScan.Summary=$summary;$script:todayScan.Completed=Get-Date;$script:todayScan.Options=$file
     $top=@($summary.TopSpace);$options=@($summary.CleanupOptions)
     (D 'TodayTopSpace').ItemsSource=$top;(D 'TodayTopEmpty').Visibility=$(if($top.Count){'Collapsed'}else{'Visible'})
-    (D 'TodayTopNote').Text='Largest areas measured by this scan. A folder includes the folders inside it, so these sizes overlap and are never added together.'
+    (D 'TodayTopStale').Visibility='Collapsed'  # new results: not out of date
+    $partial=if($summary.Partial -or -not $file){' Some folders may not have been read, so a larger folder could be missing.'}else{''}
+    (D 'TodayTopNote').Text="Largest areas measured by this scan. A folder includes the folders inside it, so these sizes overlap and are never added together. 'Largest inside' is the biggest folder this scan measured inside a listed one, down to your scan depth; it is a place to look next, not a cleanup recommendation.$partial"
     (D 'TodayCleanupOptions').ItemsSource=$options
     (D 'TodayCleanupEstimate').Text=$summary.CleanupEstimateText
     (D 'TodayCleanupEstimate').Foreground=$(if($options.Count){'#18864B'}else{'#33445C'})
@@ -71,7 +90,7 @@ function Update-TodayScanResults {
     (D 'TodayCleanupNote').Text=$(if($options.Count){"Estimate: sizes measured during this scan, only for locations the Safe Cleanup policy recognizes (temporary files, caches, crash dumps and some app logs). A location inside another is counted once. In-use files are skipped, so the space actually freed is shown after cleanup. Nothing is deleted until you review and confirm.$more"}else{''})
     (D 'TodayCleanupNote').Visibility=$(if($options.Count){'Visible'}else{'Collapsed'})
     $minimum=[int](Get-TodaySummaryValue $file 'MinimumSizeMB' (Get-TodayScanOptions).MinimumSizeMB)
-    (D 'TodayCleanupEmpty').Text="No location the Safe Cleanup policy recognizes was found at or above your minimum folder size ($minimum MB) in this scan, so there is nothing to clean safely right now. The items under 'What uses the most space' need your own decision: open the folder or view the finding first."
+    (D 'TodayCleanupEmpty').Text="No location the Safe Cleanup policy recognizes was found at or above your minimum folder size ($minimum MB) in this scan, so there is nothing to clean safely right now. The items under 'Top space consumers' need your own decision: open the folder or view the finding first."
     (D 'TodayCleanupEmpty').Visibility=$(if($options.Count){'Collapsed'}else{'Visible'})
     # Completed scan: calm headline (full or limited coverage); the skipped-folder count stays in the details line.
     $coverage=if($file){$summary.CoverageHeadline}else{'Coverage unknown: this scan did not record which folders were readable.'}

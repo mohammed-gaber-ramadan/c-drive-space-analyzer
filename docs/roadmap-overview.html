@@ -91,6 +91,9 @@ a{color:var(--accent)}
 .when.now{background:var(--preview-soft);color:var(--preview)}
 .when.next{background:var(--accent-soft);color:var(--accent)}
 .when.later{background:var(--trig-soft);color:var(--trig)}
+.s-current{color:var(--accent)} .dot.s-current{background:var(--accent)}
+.s-closed{color:var(--muted)} .dot.s-closed{background:transparent;border:2px solid var(--muted)}
+.card.closed{background:transparent;opacity:.8}
 .card.demand{border-style:dashed}
 .card.trig{border-style:dashed;background:transparent}
 
@@ -213,7 +216,7 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
         <rect style="fill:var(--accent);stroke:var(--accent);" x="204" y="152" width="12" height="12" rx="3" fill-opacity=".25"/><text x="222" y="162">Planned</text>
         <rect style="stroke:var(--trig);" x="290" y="152" width="12" height="12" rx="3" fill="none" stroke-dasharray="3 2"/><text x="308" y="162">Demand or trigger led</text>
       </g>
-      <text style="fill:var(--muted);" x="0" y="196" font-family="IBM Plex Sans, sans-serif" font-size="12">Tester feedback decides which Next item goes first.</text>
+      <text style="fill:var(--muted);" x="0" y="196" font-family="IBM Plex Sans, sans-serif" font-size="12">Scan-to-action goes first, by owner decision (2026-11-23).</text>
     </svg>
   </figure>
 </header>
@@ -259,18 +262,29 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
 <section class="lane" aria-labelledby="l-now">
   <div class="lane-head">
     <span class="when now" id="l-now">Now</span>
-    <p>Learn from real use before building more.</p>
+    <p>Scan-to-action goes first, by owner decision (2026-11-23).</p>
   </div>
   <div class="cards">
-    <article class="card wide" data-s="planned">
+    <article class="card wide" data-s="current">
+      <div class="card-top"><div class="ico"><svg><use href="#i-route"/></svg></div>
+        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Current work · implemented 2026-11-23; on main once this PR is merged; not in any release or preview yet</span><h3>Scan-to-action, increment 1: tell top consumers and cleanup opportunities apart</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>After a scan, a broad folder such as C:\Users ranks high but gives little direction, and the two Today lists can read alike.</dd>
+        <dt>Benefit</dt><dd>Two visibly different lists (Top space consumers, Eligible for Safe Cleanup). A broad row shows the largest folder the same scan found inside it, with View finding and Open folder. Every row says whether it is eligible for Safe Cleanup.</dd>
+        <dt>Verify</dt><dd>Fixture tests with hand-written expected results (broad parent, ties, nothing above the threshold, a junction is never suggested, eligibility) and the Today self-test with screenshots.</dd>
+      </dl>
+      <p class="note">Read-only: it uses only what the scan already measured. No new deletion path, no new cleanup roots; Review cleanup is unchanged.</p>
+    </article>
+    <article class="card wide closed" data-s="closed">
       <div class="card-top"><div class="ico"><svg><use href="#i-people"/></svg></div>
-        <div class="card-title"><span class="status s-planned"><span class="dot s-planned"></span>Planned · preview published, no feedback recorded yet</span><h3>Private preview feedback</h3></div></div>
+        <div class="card-title"><span class="status s-closed"><span class="dot s-closed"></span>Closed — waived by owner decision on 2026-11-23</span><h3>Private preview feedback</h3></div></div>
       <dl class="pbv">
         <dt>Problem</dt><dd>We don't yet know how people other than the owner use the app.</dd>
         <dt>Benefit</dt><dd>The next increments fix friction real testers hit, not friction we guessed.</dd>
         <dt>Verify</dt><dd>A dated feedback log for each tester, with repeated friction marked.</dd>
       </dl>
       <p class="note">2–3 trusted testers, feedback recorded by hand, no telemetry. For each tester we note how quickly they get a useful finding, where they need help, whether they choose an appropriate action, and whether they come back.</p>
+      <p class="note">2026-11-23: we proceed without external tester feedback. None was recorded. The owner decides priorities from the owner's own use and evidence. The original plan above is kept as history.</p>
     </article>
   </div>
 </section>
@@ -279,18 +293,18 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
 <section class="lane" aria-labelledby="l-next">
   <div class="lane-head">
     <span class="when next" id="l-next">Next</span>
-    <p>Two tracks. Tester feedback decides which goes first.</p>
+    <p>Two tracks. Scan-to-action goes first, by owner decision (2026-11-23).</p>
   </div>
   <div class="cards">
     <article class="card" data-s="planned">
       <div class="card-top"><div class="ico"><svg><use href="#i-route"/></svg></div>
-        <div class="card-title"><span class="status s-planned"><span class="dot s-planned"></span>Planned · builds on v1.6.1</span><h3>Scan-to-action journey</h3></div></div>
+        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Goes first · increment 1 is current work</span><h3>Scan-to-action journey</h3></div></div>
       <dl class="pbv">
         <dt>Problem</dt><dd>After a scan, it's hard to tell big results from actionable ones, and people lose their place between pages.</dd>
         <dt>Benefit</dt><dd>A shorter path from "what uses space" to "what can I safely do", inside existing reviewed flows.</dd>
       </dl>
       <ol class="steps">
-        <li><span class="n">1</span><span><b>Tell top consumers and cleanup opportunities apart</b><small>Verify: screenshots of both lists, and ask testers which list they would act on.</small></span></li>
+        <li><span class="n">1</span><span><b>Tell top consumers and cleanup opportunities apart</b><small>Implemented 2026-11-23; on main once this PR is merged; not in any release or preview yet. Verified with fixture tests and self-test screenshots; the "ask testers" step was waived with the preview feedback.</small></span></li>
         <li><span class="n">2</span><span><b>Carry the chosen finding or app into the right review</b><small>Verify: a self-test checks that the item is selected on each destination page. Adds no deletion path.</small></span></li>
         <li><span class="n">3</span><span><b>Make scope, measurement time and partial coverage clear</b><small>Verify: fixtures with known coverage show complete, partial and old states.</small></span></li>
         <li><span class="n">4</span><span><b>Explain in-use files and who holds them</b><small>Detailed below. The app names the program; it never closes it.</small></span></li>
@@ -465,12 +479,12 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
     </ul>
   </section>
   <section class="panel" aria-labelledby="h-dec">
-    <span class="eyebrow">Open priority decisions</span>
-    <h2 id="h-dec">What the evidence will settle</h2>
+    <span class="eyebrow">Priority decisions</span>
+    <h2 id="h-dec">Who settles what</h2>
     <ol class="decisions">
-      <li><span class="n">#6</span><span>Which Next track goes first<small>Settled by whichever area testers repeatedly struggle with.</small></span></li>
-      <li><span class="n">#7</span><span>Treemap priority<small>Stays Later unless testers repeatedly struggle to find where space is.</small></span></li>
-      <li><span class="n">#8</span><span>Demand-led items<small>Selected-folder rescan, other drives and folders, and duplicate discovery start only when recorded feedback asks for them.</small></span></li>
+      <li><span class="n">#6</span><span>Which Next track goes first<small><b>Resolved 2026-11-23 by owner decision: Scan-to-action goes first.</b> The earlier plan (whichever area testers repeatedly struggle with) was replaced when the preview feedback was waived.</small></span></li>
+      <li><span class="n">#7</span><span>Treemap priority<small>Stays Later unless testers repeatedly struggle to find where space is. 2026-11-23: with the preview feedback waived, the owner decides from the owner's own use and evidence.</small></span></li>
+      <li><span class="n">#8</span><span>Demand-led items<small>Selected-folder rescan, other drives and folders, and duplicate discovery start only when recorded feedback asks for them. 2026-11-23: with the preview feedback waived, the owner decides from the owner's own use and evidence.</small></span></li>
       <li><span class="n">#9</span><span>Packaging and cleanup speed<small>Start when distribution becomes a barrier or real-run timing shows user impact.</small></span></li>
     </ol>
   </section>
@@ -495,7 +509,7 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
 </section>
 
 <footer>
-  <span>Snapshot of <span class="mono">ROADMAP.md</span>, updated 2026-11-21 (in-use files card and prompt mockup added).</span>
+  <span>Snapshot of <span class="mono">ROADMAP.md</span>, updated 2026-11-23 (preview feedback waived; Scan-to-action increment 1).</span>
   <span><span class="mono">ROADMAP.md</span> is authoritative. If they disagree, <span class="mono">ROADMAP.md</span> wins. Refresh this page when the roadmap's Now / Next / Later overview changes.</span>
 </footer>
 
@@ -507,7 +521,7 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
   var cards=[].slice.call(document.querySelectorAll('.card[data-s]'));
   function apply(f){
     chips.forEach(function(c){c.setAttribute('aria-pressed',String(c.dataset.f===f));});
-    cards.forEach(function(card){var s=card.dataset.s;card.hidden=!(f==='all'||s===f||s==='shipped');});
+    cards.forEach(function(card){var s=card.dataset.s;card.hidden=!(f==='all'||s===f||s==='shipped'||s==='current');});
     document.querySelectorAll('.lane').forEach(function(l){
       var vis=l.querySelectorAll('.card:not([hidden])').length;l.hidden=vis===0;});
     try{localStorage.setItem('cdsa-roadmap-filter',f);}catch(e){}
