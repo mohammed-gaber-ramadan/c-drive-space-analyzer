@@ -332,6 +332,11 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
      - The button carries the program's inventory id and record, never a name guessed from a folder. The click reads the inventory again and re-runs the match; if the app is no longer the same, it stays on Findings and says why.
      - Application storage opens with the app selected, an "Opened from Findings · <folder>" line and "Measure this app to see the sizes of its known storage locations." The previous app's results are cleared. Nothing is measured until the user clicks **Measure selected app**, which runs the existing cancellable, read-only measurement. **Choose program** clears the line.
      - No new deletion path; Safe Cleanup, the cleanup policy, uninstall and the Likely app rules are unchanged. The match helper is `Get-FindingAppTarget` in `Modules/GrowthAttribution.psm1`, covered by `Tests/Test-FindingsAppStorage.ps1` and `-FindingsAppStorageSelfTest` (with screenshots).
+     - *Owner review fixes (same PR, 2026-11-23):*
+       - From Findings, **Review supported cleanup** appears only after the selected app's measurement succeeds.
+       - A failed start or run shows a clear message and allows a retry.
+       - An unreadable newest inventory keeps the handoff disabled with **Open Installed Programs** (Findings only; Today keeps its fallback). So do exact-duplicate and letter-case-variant IDs.
+       - Today's *Likely app* now explains letter-case-variant IDs as an inventory conflict instead of "only a folder name matches".
      - *Not in this step:* opening App storage from Today's *Likely app* label stays its own later increment; carrying a finding into Safe Cleanup or Programs/Leftovers is not built.
 3. **Make scan scope, measurement time and partial coverage easy to understand.**
    - *Problem:* users may read a partial or old measurement as complete and current.

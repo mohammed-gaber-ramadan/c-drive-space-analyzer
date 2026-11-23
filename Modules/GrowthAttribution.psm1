@@ -15,6 +15,9 @@
 #     enough, and Install (a registered installation folder, which App storage itself marks "may be shared") is treated as shared.
 #  3. Attributed only when exactly ONE program has a strong claim and no OTHER program has any claim (strong or weak) on the location.
 #     Another program's claim means Ambiguous. Only weak claims: Install -> Shared, otherwise NameOnly. No claim -> Unmapped.
+#     Inventory conflict (Scan-to-action increment 2, owner review): when the claiming programs' inventory IDs include two that differ
+#     only in letter case, the result is IdConflict and it takes precedence over Ambiguous/Attributed/NameOnly (case-variant IDs make
+#     "which program" unprovable). Records without an inventory Id ('name:' fallback identities) are not part of this check.
 #  4. A location, or an association root, that is or sits under a link (junction, symlink, cloud placeholder) is not used: the
 #     location is Linked (not checked), a linked root drops out. Nothing is guessed from a folder name alone.
 Set-StrictMode -Version Latest
@@ -113,7 +116,7 @@ function Get-GrowthAttribution {
     if($claims.Count -eq 0){return New-AttributionResult 'Unknown' 'Unmapped' '' '' 'No app is associated with this folder in App storage.'}
     # Program IDs that differ only in letter case are an inventory conflict (Group-Object below would merge them, Select-Object -Unique would not).
     $ordinal=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal);$folded=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach($c in $claims){[void]$ordinal.Add($c.Id);[void]$folded.Add($c.Id)}
+    foreach($c in $claims){if($c.Id.StartsWith('name:',[StringComparison]::Ordinal)){continue};[void]$ordinal.Add($c.Id);[void]$folded.Add($c.Id)}   # a 'name:' identity is a display name, not an ID
     if($ordinal.Count -gt $folded.Count){$names=@($claims|ForEach-Object App|Select-Object -Unique|Sort-Object);return New-AttributionResult 'Unknown' 'IdConflict' '' '' 'The saved program inventory lists program IDs for this folder that differ only in letter case, so no app is named. Refresh the program inventory in Installed Programs.' $names}
     # Associations flagged incomplete (a program could not be mapped, or the list was cut off): uniqueness cannot be proven, so nothing is named.
     $incomplete=@($Associations|Where-Object{(Get-AttributionField $_ 'Basis') -eq 'Incomplete'}).Count -gt 0
@@ -158,6 +161,8 @@ function Get-FindingAppTarget {
     $a=Get-GrowthAttribution ([pscustomobject]@{Path=$Path}) $assoc $LinkCheck -IncludeProgramId
     if($a.Status -eq 'Attributed'){
         $records=@($programs|Where-Object{$_ -isnot [string] -and (Get-AttributionProgramId $_) -eq $a.ProgramId})
+        # Identity is the inventory Id. A record without one ('name:' fallback) would be identified by its display name only, so it is not carried.
+        if($records.Count -eq 0 -or @($records|Where-Object{[string]::IsNullOrWhiteSpace([string](Get-AttributionField $_ 'Id'))}).Count){return New-FindingAppTarget 'Unknown' 'NoId' 'The saved program inventory gives this app no usable identity, so it cannot be opened from here. Refresh the inventory in Installed Programs.' $Path}
         if($records.Count -gt 1){   # -eq ignores case: these are exact duplicates or IDs that differ only in letter case
             $exact=@($records|Where-Object{[string]::Equals((Get-AttributionProgramId $_),$a.ProgramId,[StringComparison]::Ordinal)}).Count -eq $records.Count
             if($exact){return New-FindingAppTarget 'Unknown' 'DuplicateId' 'The saved program inventory lists this app''s ID more than once, so it cannot be opened from here. Refresh the inventory in Installed Programs.' $Path}

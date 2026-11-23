@@ -271,7 +271,14 @@ $script:fas.Steps=@(
         Invoke-FasClick (C 'FindingsAppStorage')
         Assert-Fas ($mainTabs.SelectedIndex -eq 1) 'The newest inventory became unreadable before the click: stays on Findings'
         Assert-FasRefreshNote 'Not opened: the app could not be confirmed again. The newest saved program inventory could not be read, so no app can be identified. Refresh the inventory in Installed Programs.' 'Unreadable on click'
-        Write-FasInventory 'Maintenance-20261123-190000-000' $script:fasInv1   # a valid newest inventory for the rest of the test
+        # Review finding (round 2): after refreshing the inventory, coming back to Findings re-evaluates the still-selected row
+        # (no reselection), so the old refusal does not stick.
+        $script:fas.Phase='BackAfterRefresh'
+        Invoke-FasClick (C 'FindingsRefreshInventory')
+        Assert-Fas ($mainTabs.SelectedIndex -eq 5) 'Open Installed Programs from the refusal'
+        Write-FasInventory 'Maintenance-20261123-190000-000' $script:fasInv1   # the "refreshed" inventory, valid again
+        Invoke-FasClick (C 'NavFindings')
+        Assert-Fas ((C 'FindingsAppStorage').IsEnabled -and (C 'FindingsAppStorageNote').Text -eq 'Microsoft OneDrive, identified from the saved program inventory.' -and (C 'FindingsRefreshInventory').Visibility -eq 'Collapsed') 'Back on Findings without reselecting: the same row is re-evaluated and enabled'
     },
     {   # 7. Operation lock
         $script:fas.Phase='Lock'

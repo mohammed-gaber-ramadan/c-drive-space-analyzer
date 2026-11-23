@@ -204,10 +204,12 @@ function Start-CompanionJob([string]$Mode='QuickCheck'){
         Start-Activity 'Companion' $(if($Mode -eq 'AppStorage'){'Measuring application storage'}else{'Checking watched locations'}) 'Starting a read-only check...' $true
         (D 'CancelCompanion').IsEnabled=$true;(D 'CancelAppStorage').IsEnabled=$true
         (D 'CompanionStatus').Text='Starting a read-only check...';$footer.Text='Read-only check running...';$companionTimer.Start()
-    }catch{Set-ScanningState $false;Complete-Activity $_.Exception.Message 'Failed';Write-UiError $_.Exception.ToString();if($Mode -eq 'AppStorage'){Set-AppStorageFailed 'The measurement could not be started. Nothing was changed. Details were saved locally. Measure selected app to try again.'};if($CompanionSelfTest){$window.Tag='FAIL';$window.Close()}else{& $script:companionNotify $_.Exception.Message 'Unable to start check'}}
+    }catch{$companionTimer.Stop();if($script:companionProcess){try{if(-not $script:companionProcess.HasExited){Stop-Process -Id $script:companionProcess.Id -Force}}catch{};$script:companionProcess=$null}   # read-only worker: stopping it is allowed
+        Set-ScanningState $false;Complete-Activity $_.Exception.Message 'Failed';Write-UiError $_.Exception.ToString();if($Mode -eq 'AppStorage'){Set-AppStorageFailed 'The measurement could not be started. Nothing was changed. Details were saved locally. Measure selected app to try again.'};if($CompanionSelfTest){$window.Tag='FAIL';$window.Close()}else{& $script:companionNotify $_.Exception.Message 'Unable to start check'}}
 }
 $companionTimer=New-Object Windows.Threading.DispatcherTimer;$companionTimer.Interval=[TimeSpan]::FromMilliseconds(700)
 $companionTimer.Add_Tick({
+    $appShown=$false   # set once this tick has shown the selected app's measured rows: a later failure must not wipe them
     try{
         if(-not $script:companionProcess){return};$process=$script:companionProcess;$process.Refresh()
         if(-not $process.HasExited){$text='Checking metadata...';$file=Join-Path $script:companionFolder 'Status.json';if(Test-Path -LiteralPath $file){try{$status=Get-Content -Raw $file|ConvertFrom-Json;$text=$status.Message;Update-Activity $text ([int]$status.Percent) $status.Updated}catch{}};$text+=' | Elapsed '+((Get-Date)-$script:companionStarted).ToString('hh\:mm\:ss');(D 'CompanionStatus').Text=$text;$footer.Text=$text;return}
@@ -217,7 +219,7 @@ $companionTimer.Add_Tick({
         elseif($script:companionMode -eq 'AppStorage'){
             (D 'AppStorageGrid').ItemsSource=@($result.Rows)
             (D 'AppStorageSummary').Text=if($result.LocationsFound){"$($result.TotalSize) in known locations. Coverage: $(if($result.Complete){'complete within known locations'}else{'partial - limits/access errors'})."}else{'No known location was found. This does not mean the application uses no storage.'}
-            (D 'AppStorageNotes').Text=$result.Notes;$script:storageMeasuredOk=$script:storageProgram;Update-AppStorageCleanupButton
+            (D 'AppStorageNotes').Text=$result.Notes;$script:storageMeasuredOk=$script:storageProgram;Update-AppStorageCleanupButton;$appShown=$true
         }
         $script:reportFolder=$script:companionFolder;Refresh-Reports;$script:companionProcess=$null;Set-ScanningState $false
         (D 'CancelCompanion').IsEnabled=$false;(D 'CancelAppStorage').IsEnabled=$false;(D 'AppStorageRefresh').IsEnabled=($null -ne $script:storageProgram)
@@ -226,7 +228,7 @@ $companionTimer.Add_Tick({
             if($script:companionPhase -eq 0){if(-not @($result.Rows).Count -or $result.TotalBytes -le 0){throw 'App storage fixture did not produce measured rows.'};Save-CompanionTestPreview 'ApplicationStorage';$script:companionPhase=1;Show-Page 7 'Today';Start-CompanionJob 'QuickCheck'}
             else{if(-not (Test-Path (Join-Path $script:companionHistory 'Quiet-State.json'))){throw 'Today baseline was not persisted.'};if((Read-QuietSettings $script:companionHistory).Enabled){throw 'A self-test must not enable monitoring.'};Save-CompanionTestPreview 'Today';Show-Page 8 'Quiet monitoring';Save-CompanionTestPreview 'Monitoring';$window.Tag='PASS';$window.Close()}
         }
-    }catch{$companionTimer.Stop();$script:companionProcess=$null;Set-ScanningState $false;Complete-Activity $_.Exception.Message 'Failed';Write-UiError ($_.Exception.ToString()+$_.ScriptStackTrace);$footer.Text='Check failed - see local diagnostics';if($script:companionMode -eq 'AppStorage'){Set-AppStorageFailed 'The measurement did not complete, so no sizes are shown. Nothing was changed. Details were saved locally. Measure selected app to try again.'};if($CompanionSelfTest){$window.Tag='FAIL';$window.Close()}else{& $script:companionNotify $_.Exception.Message 'Check failed'}}
+    }catch{$companionTimer.Stop();if($script:companionProcess -and $script:companionProcess.HasExited){$script:companionProcess=$null};Set-ScanningState $false;Complete-Activity $_.Exception.Message 'Failed';Write-UiError ($_.Exception.ToString()+$_.ScriptStackTrace);$footer.Text='Check failed - see local diagnostics';if($script:companionMode -eq 'AppStorage' -and -not $appShown){Set-AppStorageFailed 'The measurement did not complete, so no sizes are shown. Nothing was changed. Details were saved locally. Measure selected app to try again.'};if($CompanionSelfTest){$window.Tag='FAIL';$window.Close()}else{& $script:companionNotify $_.Exception.Message 'Check failed'}}
 })
 foreach($name in @('CancelCompanion','CancelAppStorage')){(D $name).Add_Click({
     if($script:companionProcess){$companionTimer.Stop();if(-not $script:companionProcess.HasExited){Stop-Process -Id $script:companionProcess.Id -Force};$script:companionProcess=$null;Set-ScanningState $false;(D 'CancelCompanion').IsEnabled=$false;(D 'CancelAppStorage').IsEnabled=$false;(D 'CompanionStatus').Text='Read-only check cancelled.';if($script:companionMode -eq 'AppStorage'){(D 'AppStorageSummary').Text='Measurement cancelled. Nothing was removed. Measure selected app to try again.';$script:storageMeasuredOk=$null;Update-AppStorageCleanupButton};$footer.Text='Check cancelled';Complete-Activity 'Read-only check cancelled. Nothing was removed.' 'Cancelled'}
@@ -295,6 +297,8 @@ function Open-AppStorageFromFindings($Target){
     Show-Page 9 'Application storage'
 }
 $findingsGrid.Add_SelectionChanged({Update-FindingsAppStorageButton (Test-AnyOperationActive)})
+# Coming back to Findings re-evaluates the selected row (review finding: after refreshing the inventory in Installed Programs the old refusal stayed).
+(C 'NavFindings').Add_Click({Update-FindingsAppStorageButton (Test-AnyOperationActive)})
 (C 'FindingsRefreshInventory').Add_Click({if(-not (Test-AnyOperationActive)){(C 'NavPrograms').RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))}})   # opens Installed Programs; refreshing stays the user's choice there
 (C 'FindingsAppStorage').Add_Click({
     if(Test-AnyOperationActive){return}
