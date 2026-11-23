@@ -18,13 +18,13 @@ The plan for turning C Drive Space Analyzer into a professional public Windows a
 **Shipped baseline.**
 - **Stable: v1.6.1** (2026-11-19). One-click **Scan C: drive** on Today, ranked storage findings, eligible cleanup options, and actions to open a folder, view a finding or review cleanup.
 - **Private preview: `v1.7.0-preview.1`** (2026-11-21). It adds the **C: free-space trend**, **Top growing locations** and **Likely app** labels with **Open folder** on Today. The app label is an inference from existing location evidence, not proof of ownership. The treemap and app-level actions beyond Open folder are still planned.
-- **Merged, unreleased:** no feature work at present. `main` is the preview's commit. *(Status 2026-11-23: Scan-to-action increment 1 is implemented on its own branch. Once its PR is merged it is on `main`, not in any release or preview, until a release ships it.)*
+- **Merged, unreleased:** no feature work at present. `main` is the preview's commit. *(Status 2026-11-23: Scan-to-action increment 1 is implemented 2026-11-23; on `main` once this PR is merged; not in any release or preview yet.)*
 
 The detailed sections below hold each item's customer problem, visible benefit and verification. This list and those sections must agree.
 
 | When | Item | Status | Detail |
 |---|---|---|---|
-| **Now** | Scan-to-action journey, increment 1: tell top space consumers and cleanup opportunities apart | Current work (owner decision, 2026-11-23): implemented 2026-11-23; on `main`, not in any release or preview yet | *Scan-to-action journey*, increment 1 |
+| **Now** | Scan-to-action journey, increment 1: tell top space consumers and cleanup opportunities apart | Current work (owner decision, 2026-11-23): implemented 2026-11-23; on `main` once this PR is merged; not in any release or preview yet | *Scan-to-action journey*, increment 1 |
 | ~~Now~~ | Private preview feedback: 2–3 trusted testers, feedback recorded by hand | **Closed — waived by owner decision on 2026-11-23.** No external tester feedback was recorded; we proceed without it | *Private preview feedback* |
 | **Next** | Scan-to-action journey, increments 2–4 | Planned; goes first among the *Next* items (owner decision, 2026-11-23) | *Scan-to-action journey* |
 | **Next** | Finish "See what changed": clearer comparisons, compatible-measurement checks with stale/missing/partial labels, app-level next actions | Planned: increments 4–5 and the treemap are not built. The private preview already has the free-space trend, top growers and Likely app labels with Open folder | *1.7: See what changed*, increments 4–5 |
@@ -315,9 +315,10 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
    - *Problem:* the two Today lists can read alike.
    - *Benefit:* it is obvious which results are only large and which have an eligible cleanup.
    - *Verify:* UI self-test screenshots of both lists; ask testers which list they would act on.
-   - *Status (2026-11-23): implemented 2026-11-23; on `main`, not in any release or preview yet* (once its PR is merged). What was built, using only the findings the scan already produced (no new scan, traversal or measurement):
+   - *Status (2026-11-23): implemented 2026-11-23; on `main` once this PR is merged; not in any release or preview yet.* What was built, using only the findings the scan already produced (no new scan, traversal or measurement):
      - The two Today lists are renamed and visibly distinct: **Top space consumers** ("Where the space is. Large does not mean safe to delete: inspect first.", blue accent) and **Eligible for Safe Cleanup** ("What the Safe Cleanup policy recognizes. Review, then confirm", green accent, an *Eligible for Safe Cleanup* badge on every row).
-     - **Largest inside, found by this scan:** a broad row such as `C:\Users` shows the most specific large folder the same scan measured inside it, with its size and share of the row, and the existing **View finding** and **Open folder** actions on that folder's own finding. The rule steps into the largest folder inside while it still holds at least 25% of the listed row (equal sizes: alphabetical path order). A folder reached through a junction or symbolic link is never suggested.
+     - **Largest inside, found by this scan:** a broad row such as `C:\Users` shows the most specific large folder the same scan measured inside it, with its size and share of the row, and the existing **View finding** and **Open folder** actions on that folder's own finding. The rule steps into the largest folder inside while it still holds at least 25% of the listed row (equal sizes: alphabetical path order). A folder reached through a junction or symbolic link is never suggested, nor is a row larger than any enclosing row.
+     - After a Safe Cleanup run, both lists say they are out of date until the next scan (wording only, nothing re-measured).
      - Every top row says how it relates to Safe Cleanup: eligible (and where it is listed), part of an eligible location, not eligible but containing eligible locations (with their "up to" size), or not eligible.
      - No new deletion path and no new cleanup roots; Review cleanup is unchanged. The model is `Get-ScanResultLargestInside` and `Get-ScanResultEligibility` in `Modules/ScanResults.psm1`, covered by `Tests/Test-ScanResultsView.ps1` and `-TodayScanSelfTest` (with screenshots).
      - The "ask testers" check was not done: the preview feedback phase was waived (2026-11-23). The owner judges the lists from the owner's own use.

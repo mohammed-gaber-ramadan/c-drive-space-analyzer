@@ -54,8 +54,17 @@ function Read-TodayScanSummaryFile([string]$Folder){
 }
 function Get-TodaySummaryValue($File,[string]$Name,$Default){if($File -and $File.PSObject.Properties[$Name]){return $File.$Name};return $Default}
 function Set-TodayCleanupStale {
-    # Called after a Safe Cleanup run (Update-SafeCleanupRows): the cleanup sizes on Today were measured before it.
-    if(-not $script:todayScan.Summary -or -not @($script:todayScan.Summary.CleanupOptions).Count){return}
+    # Called after a Safe Cleanup run (Update-SafeCleanupRows): every size on Today was measured before it. Wording only:
+    # nothing is measured again. Both lists say so (Top space consumers, its "Largest inside" and eligibility notes
+    # included); a new scan clears it (Update-TodayScanResults).
+    if(-not $script:todayScan.Summary){return}
+    if(@($script:todayScan.Summary.TopSpace).Count){
+        $at=(Get-Date).ToString('HH:mm')
+        (D 'TodayTopStaleTitle').Text="Out of date: a Safe Cleanup run finished at $at, after this scan."
+        (D 'TodayTopStaleNote').Text="These sizes, the 'Largest inside' folders and the eligibility notes are from before the cleanup. Scan again for current results."
+        (D 'TodayTopStale').Visibility='Visible'
+    }
+    if(-not @($script:todayScan.Summary.CleanupOptions).Count){return}
     (D 'TodayCleanupEstimate').Text="Measured before the cleanup at $((Get-Date).ToString('HH:mm'))";(D 'TodayCleanupEstimate').Foreground='#8A5A00'
     (D 'TodayCleanupNote').Text='A Safe Cleanup run finished after this scan, so these sizes are out of date. Scan again for current sizes; Review cleanup still re-measures before anything is deleted.'
 }
@@ -71,6 +80,7 @@ function Update-TodayScanResults {
     $script:todayScan.Summary=$summary;$script:todayScan.Completed=Get-Date;$script:todayScan.Options=$file
     $top=@($summary.TopSpace);$options=@($summary.CleanupOptions)
     (D 'TodayTopSpace').ItemsSource=$top;(D 'TodayTopEmpty').Visibility=$(if($top.Count){'Collapsed'}else{'Visible'})
+    (D 'TodayTopStale').Visibility='Collapsed'  # new results: not out of date
     $partial=if($summary.Partial -or -not $file){' Some folders may not have been read, so a larger folder could be missing.'}else{''}
     (D 'TodayTopNote').Text="Largest areas measured by this scan. A folder includes the folders inside it, so these sizes overlap and are never added together. 'Largest inside' is the biggest folder this scan measured inside a listed one, down to your scan depth; it is a place to look next, not a cleanup recommendation.$partial"
     (D 'TodayCleanupOptions').ItemsSource=$options

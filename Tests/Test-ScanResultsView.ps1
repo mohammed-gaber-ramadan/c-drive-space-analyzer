@@ -140,6 +140,19 @@ Assert ($null -eq @($s.TopSpace|Where-Object{$_.Path -eq 'C:\R'})[0].Inside) 'A 
 Assert ($null -eq @($s.TopSpace|Where-Object{$_.Path -eq 'C:\R2'})[0].Inside) 'A look-alike sibling (C:\R2 vs C:\R\...) is not inside'
 $s=Get-ScanResultsSummary -Rows @((Row 'C:\S' (100*$MB)),(Row 'C:\S\n' 'n/a'),(Row 'C:\S\m' (-1)))
 Assert ($null -eq $s.TopSpace[0].Inside) 'Rows without a readable size are never suggested'
+# Review finding (follow-up): a row larger than ANY enclosing row between it and the listed row is never suggested.
+# Users 110 MB (25% = 27.5): Foobar 30 qualifies; Foobar\Big 100 is larger than Foobar (another measurement), so the
+# drill stops at Foobar (27% of Users) and never offers Big (91%).
+$s=Get-ScanResultsSummary -Rows @((Row 'C:\Users' (110*$MB)),(Row 'C:\Users\Foobar' (30*$MB)),(Row 'C:\Users\Foobar\Big' (100*$MB))) -TopCount 3
+$u=@($s.TopSpace|Where-Object{$_.Path -eq 'C:\Users'})[0]
+Assert ($u.Inside -and $u.Inside.Path -eq 'C:\Users\Foobar' -and $u.Inside.SharePercent -eq 27) "A row larger than an enclosing row (Foobar\Big 100 inside Foobar 30) is never suggested; Users leads to Foobar (actual '$(if($u.Inside){$u.Inside.Path})')"
+# Users 400 (25% = 100): Weird 500 is larger than Users (never suggested), but Weird\Real 200 fits under both, so it is.
+$s=Get-ScanResultsSummary -Rows @((Row 'C:\Users' (400*$MB)),(Row 'C:\Users\Weird' (500*$MB)),(Row 'C:\Users\Weird\Real' (200*$MB)),(Row 'C:\Users\Ann' (150*$MB))) -TopCount 4
+$u=@($s.TopSpace|Where-Object{$_.Path -eq 'C:\Users'})[0]
+Assert ($u.Inside.Path -eq 'C:\Users\Weird\Real') "A fitting row inside an oversized row is still found (Real 200 before Ann 150; actual '$($u.Inside.Path)')"
+# An unmeasured row in between is transparent: Users 100 -> X (n/a) -> X\Y 60 leads to X\Y.
+$s=Get-ScanResultsSummary -Rows @((Row 'C:\Users' (100*$MB)),(Row 'C:\Users\X' 'n/a'),(Row 'C:\Users\X\Y' (60*$MB))) -TopCount 1
+Assert ($s.TopSpace[0].Inside.Path -eq 'C:\Users\X\Y') 'A row below an unmeasured row is still found'
 
 # An eligible location stays eligible, is identified in the eligible list, and is named as eligible where it is suggested.
 $rows=@((Row 'C:\Users\Bo\AppData\Local' (100*$MB) 'No' 'Local AppData'),(Row 'C:\Users\Bo\AppData\Local\Temp' (70*$MB) 'Yes' 'User temporary files'),(Row 'C:\Users\Bo\AppData\Local\Temp\x' (50*$MB)),(Row 'C:\Users\Bo\AppData\Local\CrashDumps' (5*$MB) 'Yes' 'Crash dumps'))
@@ -155,6 +168,40 @@ Assert ($s.TopSpace[0].Inside.EligibilityState -eq 'Eligible' -and $s.TopSpace[0
 # The suggestion never changes the lists themselves (same as before increment 1).
 $s1=Get-ScanResultsSummary -Rows $rows -TopCount 2;$s2=Get-ScanResultsSummary -Rows $rows -TopCount 2 -InsideShare 2
 Assert ((@($s1.TopSpace|ForEach-Object Path) -join '|') -eq (@($s2.TopSpace|ForEach-Object Path) -join '|') -and $null -eq $s2.TopSpace[0].Inside) 'Suggestions do not change ranking (an impossible threshold only removes them)'
+
+# 7b. Timing guard (review finding: the first version slowed down on large scans). Two fixtures of 5,000 synthetic rows,
+#     all sizes consistent. The summary with "Largest inside" must stay within a generous bound of the same summary
+#     without a top list (no suggestions). Both timings are printed for each fixture.
+function Assert-InsideTiming([object[]]$Rows,[string]$Label){
+    Assert ($Rows.Count -eq 5000) "$Label fixture has 5,000 rows"
+    $baseline=Measure-Command{$null=Get-ScanResultsSummary -Rows $Rows -TopCount 0}
+    $with=Measure-Command{$script:timed=Get-ScanResultsSummary -Rows $Rows}
+    Write-Host ("timing ($Label): 5,000 rows, no top list {0:N2} s; with top list and Largest inside {1:N2} s" -f $baseline.TotalSeconds,$with.TotalSeconds)
+    Assert ($with.TotalSeconds -le [math]::Max(3*$baseline.TotalSeconds,$baseline.TotalSeconds+2)) ("$Label`: Largest inside adds at most a bounded cost ({0:N2} s vs {1:N2} s)" -f $with.TotalSeconds,$baseline.TotalSeconds)
+    return $script:timed
+}
+# Broad: 50 folders, each with 9 subfolders of 10; subfolder C9 holds about 72% of each folder, and each of C9's 10
+# subfolders about a tenth of C9 (about 7% of the folder, below 25%), so every listed folder leads to its own C9.
+$big=[Collections.Generic.List[object]]::new()
+for($i=1;$i -le 50;$i++){
+    [int64]$rootSum=0
+    for($j=1;$j -le 9;$j++){
+        [int64]$childSum=0
+        for($k=1;$k -le 10;$k++){$b=[int64](($i*100+$j*10+$k)*1024*$(if($j -eq 9){20}else{1}));$childSum+=$b;$big.Add((Row "C:\T\R$i\C$j\G$k" $b))}
+        $childSum+=1024;$rootSum+=$childSum;$big.Add((Row "C:\T\R$i\C$j" $childSum))
+    }
+    $big.Add((Row "C:\T\R$i" ($rootSum+1024)))
+}
+$s=Assert-InsideTiming $big.ToArray() 'Broad'
+Assert ($s.TopSpace[0].Path -eq 'C:\T\R50' -and $s.TopSpace[0].Inside.Path -eq 'C:\T\R50\C9') "Broad: R50 ranks first and leads to R50\C9 (actual '$(if($s.TopSpace[0].Inside){$s.TopSpace[0].Inside.Path})')"
+Assert (@($s.TopSpace|Where-Object{$_.Inside -and $_.Inside.Path -eq ($_.Path+'\C9')}).Count -eq 5) 'Broad: every listed folder leads to its own C9'
+# Deep: 50 chains of 100 nested folders (D<i>\L1\...\L99), each folder 99% of the one above. The deepest holds
+# 0.99^99 (about 37%) of its chain's top, so every listed folder leads to the end of its own chain (L99).
+$deep=[Collections.Generic.List[object]]::new()
+for($i=1;$i -le 50;$i++){$p="C:\D$i";[double]$b=$i*1000.0*$MB;$deep.Add((Row $p ([int64]$b)));for($d=1;$d -le 99;$d++){$p="$p\L$d";$b=[math]::Floor($b*0.99);$deep.Add((Row $p ([int64]$b)))}}
+$s=Assert-InsideTiming $deep.ToArray() 'Deep'
+$suffix=-join (1..99|ForEach-Object{"\L$_"})
+Assert ($s.TopSpace[0].Path -eq 'C:\D50' -and @($s.TopSpace|Where-Object{$_.Inside -and $_.Inside.Path -eq ((@($_.Path.Split('\'))[0..1] -join '\')+$suffix)}).Count -eq 5) 'Deep: every listed folder leads to the end of its own chain'
 
 # 8. A junction inside the broad folder is never suggested (real link in a disposable folder; the filter is the same
 #    Test-NoReparseAncestor the UI passes). The rows model a report that (wrongly) lists a path under the link.

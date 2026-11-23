@@ -238,6 +238,11 @@ $todayTestTimer.Add_Tick({
             Assert-Today ((D 'TodayCleanupEstimate').Text -like 'Up to*') 'A declined review does not mark Today out of date'
             Update-SafeCleanupRows ([pscustomobject]@{Locations=@()})  # the hook a finished Safe Cleanup run calls
             Assert-Today ((D 'TodayCleanupEstimate').Text -like 'Measured before the cleanup at *' -and (D 'TodayCleanupNote').Text -like '*out of date*Scan again*') 'After a cleanup run, Today marks its cleanup sizes as out of date'
+            # Review finding (follow-up): Top space consumers (sizes, Largest inside, eligibility notes) are marked too.
+            Assert-Today ((D 'TodayTopStale').Visibility -eq 'Visible' -and (D 'TodayTopStaleTitle').Text -like 'Out of date: a Safe Cleanup run finished at *, after this scan.' -and (D 'TodayTopStaleNote').Text -like "*sizes, the 'Largest inside' folders and the eligibility notes*Scan again*") 'After a cleanup run, Top space consumers is marked out of date too'
+            Assert-Today (@($script:todayScan.Summary.TopSpace|Where-Object{$_.Inside}).Count -ge 1 -and (D 'TodayTopSpace').Visibility -eq 'Visible') 'The earlier results stay visible under the out-of-date notice (wording only, nothing re-measured)'
+            Assert-FixtureUnchanged 'after marking Today out of date'
+            Show-Page 7 'Today';(D 'TodayTopStale').BringIntoView();Save-TodayShot 'Today-OutOfDate'
             # Cancel while earlier results are shown: the running and cancelled states both relabel the earlier coverage.
             Start-TodayTestScan $script:tst.Main 'Confirm'
             Assert-Today ((D 'TodayScanCoverage').Text -like 'Showing the earlier scan from *. No unreadable folders were recorded*') 'While a new scan runs, the earlier coverage line names the earlier scan'
@@ -253,6 +258,7 @@ $todayTestTimer.Add_Tick({
             if(-not (Test-ScanFinished)){return}
             $script:enginePath=$script:tst.OriginalEngine
             Assert-Today ($script:activity.State -eq 'Failed' -and (D 'TodayScanStatus').Text -like 'The scan did not finish*Nothing was changed.*earlier scan at*') 'A failed scan says so and labels the results as from the earlier scan'
+            Assert-Today ((D 'TodayTopStale').Visibility -eq 'Visible') 'A failed scan keeps the out-of-date notice on the earlier results'
             Assert-Today ((D 'TodayResultsPanel').Visibility -eq 'Visible' -and @($script:todayScan.Summary.CleanupOptions).Count -eq 4) 'Earlier results stay available after a failed scan'
             Assert-Today ((D 'TodayScanStatus').Foreground.ToString() -eq '#FFB42318') 'A failed scan has its own (red) styling'
             Assert-Today ((D 'TodayScanCoverage').Text -like 'Showing the earlier scan from *. No unreadable folders were recorded*' -and (D 'TodayScanCoverage').Text -notlike '*Scan complete*') 'After a failed scan the coverage line names the earlier scan, never "Scan complete"'
@@ -267,6 +273,7 @@ $todayTestTimer.Add_Tick({
             if(-not (Test-ScanFinished)){return}
             Assert-Today ($script:activity.State -eq 'Complete' -and $mainTabs.SelectedIndex -eq 0) 'The scan without cleanup candidates completed on Full storage analysis'
             Assert-Today ((D 'TodayScanStatus').Text -like 'Scan finished at*') 'Today was updated by the scan started from Full storage analysis'
+            Assert-Today ((D 'TodayTopStale').Visibility -eq 'Collapsed') 'A new completed scan clears the out-of-date notice on Top space consumers'
             Assert-TopList (Get-ExpectedTop 'Main\Data' 3 $MB) 'No-cleanup scan: What uses the most space'
             Assert-Today (@($script:todayScan.Summary.CleanupOptions).Count -eq 0 -and $script:todayScan.Summary.CleanupEstimateBytes -eq 0) 'No cleanup option and no estimate when nothing is eligible'
             Assert-Today ((D 'TodayCleanupEstimate').Text -eq 'Nothing to clean safely' -and (D 'TodayCleanupEmpty').Visibility -eq 'Visible' -and (D 'TodayCleanupEmpty').Text -like '*minimum folder size (1 MB)*') 'The empty state explains why there is nothing to clean'

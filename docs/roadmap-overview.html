@@ -267,7 +267,7 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
   <div class="cards">
     <article class="card wide" data-s="current">
       <div class="card-top"><div class="ico"><svg><use href="#i-route"/></svg></div>
-        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Current work · implemented 2026-11-23 · on main, not in any release or preview yet</span><h3>Scan-to-action, increment 1: tell top consumers and cleanup opportunities apart</h3></div></div>
+        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Current work · implemented 2026-11-23; on main once this PR is merged; not in any release or preview yet</span><h3>Scan-to-action, increment 1: tell top consumers and cleanup opportunities apart</h3></div></div>
       <dl class="pbv">
         <dt>Problem</dt><dd>After a scan, a broad folder such as C:\Users ranks high but gives little direction, and the two Today lists can read alike.</dd>
         <dt>Benefit</dt><dd>Two visibly different lists (Top space consumers, Eligible for Safe Cleanup). A broad row shows the largest folder the same scan found inside it, with View finding and Open folder. Every row says whether it is eligible for Safe Cleanup.</dd>
@@ -304,7 +304,7 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
         <dt>Benefit</dt><dd>A shorter path from "what uses space" to "what can I safely do", inside existing reviewed flows.</dd>
       </dl>
       <ol class="steps">
-        <li><span class="n">1</span><span><b>Tell top consumers and cleanup opportunities apart</b><small>Implemented 2026-11-23; on main, not in any release or preview yet. Verified with fixture tests and self-test screenshots; the "ask testers" step was waived with the preview feedback.</small></span></li>
+        <li><span class="n">1</span><span><b>Tell top consumers and cleanup opportunities apart</b><small>Implemented 2026-11-23; on main once this PR is merged; not in any release or preview yet. Verified with fixture tests and self-test screenshots; the "ask testers" step was waived with the preview feedback.</small></span></li>
         <li><span class="n">2</span><span><b>Carry the chosen finding or app into the right review</b><small>Verify: a self-test checks that the item is selected on each destination page. Adds no deletion path.</small></span></li>
         <li><span class="n">3</span><span><b>Make scope, measurement time and partial coverage clear</b><small>Verify: fixtures with known coverage show complete, partial and old states.</small></span></li>
         <li><span class="n">4</span><span><b>Explain in-use files and who holds them</b><small>Detailed below. The app names the program; it never closes it.</small></span></li>

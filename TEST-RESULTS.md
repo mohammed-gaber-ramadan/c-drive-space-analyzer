@@ -1,6 +1,6 @@
 # Validation - 1.7.0
 
-## Scan-to-action increment 1: tell top consumers and cleanup opportunities apart (November 23, 2026; on `main` after merge, unreleased)
+## Scan-to-action increment 1: tell top consumers and cleanup opportunities apart (implemented 2026-11-23; on `main` once this PR is merged; not in any release or preview yet)
 
 Windows 11 Pro 26300, Windows PowerShell 5.1. Branch `claude/scan-to-action-inc1-18e3b2` from `main` at `0de8d53`. Every UI run used an isolated `CDSA_DATA_ROOT`, and every fixture lived in a disposable folder under `%TEMP%\cdsa-tests`. Expected values come from each fixture's specification, written out by hand in the tests. No version change and no release.
 
@@ -12,6 +12,19 @@ Windows 11 Pro 26300, Windows PowerShell 5.1. Branch `claude/scan-to-action-inc1
   - Test-ReleaseConsistency: 12 checks for 1.7.0
   - Test-BuildRelease: 146 checks (normal checkout and git worktree, 51 archive entries)
 - **UI self-test `-TodayScanSelfTest`: 234 checks** (was 176). New: "Largest inside" for every listed fixture folder matches the specification (Main, Data and Videos lead to `Data\Videos\Raw`; Raw has none; Local leads to `Local\Temp`, which is eligible and is the same location as in the eligible list); the broad folder's "Contains 4 locations eligible for Safe Cleanup" line; Open folder and View finding on each suggestion select exactly that scan row; the top list offers no Review cleanup; a row for the fixture's real junction added to the loaded findings is never suggested; the fixture is unchanged after every action. New screenshots: `Today-LargestInside.png` and `Findings-From-LargestInside.png`, next to the existing ones.
+- **Fixes after the separate tester's review (follow-up commit):**
+  - *Speed.* The first version re-filtered every row on each drill step. "Largest inside" now walks a tree of the scan's rows, built once per summary (text and hashtable work only; each child list is sorted on first visit). Median of 3 for `Get-ScanResultsSummary` on 5,000 synthetic rows, this PC:
+
+    | Version | Broad fixture | Deep fixture (50 chains of 100 nested folders) |
+    |---|---|---|
+    | `0de8d53` (before increment 1) | 1.33 s | 1.41 s |
+    | `62fdcdd` (first version) | 1.72 s | 6.66 s |
+    | this fix | 1.69 s | 2.02 s |
+
+    `Test-ScanResultsView` now times both fixtures against the same summary without a top list and prints both timings. The bound is at most 3 times the baseline, or the baseline plus 2 s if larger; `62fdcdd` fails it on the deep fixture (6.66 s against a bound of 4.83 s). The new code gave identical results to `62fdcdd` on 120 random consistent row sets, with and without the link filter (a scratch comparison, not part of the suite).
+  - *Rows larger than an enclosing row.* A row is suggested only if it is not larger than any enclosing row between it and the listed row. New fixture: `C:\Users` 110 MB, `Users\Foobar` 30 MB, `Users\Foobar\Big` 100 MB. The suggestion is `Foobar` (27%); `62fdcdd` suggested `Big` (91%). Also covered: a fitting row inside an oversized row is still found, and a row below an unmeasured row is still found.
+  - *Out of date after Safe Cleanup.* After a Safe Cleanup run, Top space consumers shows "Out of date: a Safe Cleanup run finished at HH:mm, after this scan." This covers the sizes, the "Largest inside" folders and the eligibility notes. It is wording only: nothing is measured again. A failed scan keeps the notice; a new completed scan clears it. New screenshot: `Today-OutOfDate.png`.
+  - After the fixes: **Test-ScanResultsView 67 checks**, **`-TodayScanSelfTest` 239 checks** (the counts above are from the first version).
 - **Also re-run because `Views/Today.xaml` changed:** `-TodayTrendSelfTest` (65 checks), `-TodayGrowthSelfTest` (209) and `-ProgressSelfTest` (22), all passed.
 - **Package:** the ZIP built from the final commit, its SHA-256 and the `-TodayScanSelfTest` run from a fresh extraction are recorded in the PR description, because this file is in the package.
 - **Not checked:** 150% display scaling, a clean Windows VM, a real C: scan (the self-tests use fixtures), and the owner's own judgement of the two lists (the planned "ask testers" check was waived with the preview feedback on 2026-11-23).
