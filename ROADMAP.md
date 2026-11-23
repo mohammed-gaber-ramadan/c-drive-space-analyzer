@@ -11,23 +11,24 @@ The plan for turning C Drive Space Analyzer into a professional public Windows a
 
 ## Now / Next / Later (owner direction, 2026-11-21)
 
-*Visual summary: [`docs/roadmap-overview.html`](docs/roadmap-overview.html), a snapshot updated 2026-11-21 (in-use files increment added); download it and open it in a browser, because GitHub shows HTML as source in a private repo. This document is authoritative.*
+*Visual summary: [`docs/roadmap-overview.html`](docs/roadmap-overview.html), a snapshot updated 2026-11-23 (preview feedback waived; Scan-to-action increment 1); download it and open it in a browser, because GitHub shows HTML as source in a private repo. This document is authoritative.*
 
 **Status words used in this roadmap.** *Stable release:* tagged and published as a normal GitHub release. *Private preview:* a tagged GitHub prerelease for a few trusted testers only, not a stable release. *Merged, unreleased:* on `main` but in no release or preview. *Planned:* not built yet.
 
 **Shipped baseline.**
 - **Stable: v1.6.1** (2026-11-19). One-click **Scan C: drive** on Today, ranked storage findings, eligible cleanup options, and actions to open a folder, view a finding or review cleanup.
 - **Private preview: `v1.7.0-preview.1`** (2026-11-21). It adds the **C: free-space trend**, **Top growing locations** and **Likely app** labels with **Open folder** on Today. The app label is an inference from existing location evidence, not proof of ownership. The treemap and app-level actions beyond Open folder are still planned.
-- **Merged, unreleased:** no feature work at present. `main` is the preview's commit.
+- **Merged, unreleased:** no feature work at present. `main` is the preview's commit. *(Status 2026-11-23: Scan-to-action increment 1 is implemented on its own branch. Once its PR is merged it is on `main`, not in any release or preview, until a release ships it.)*
 
 The detailed sections below hold each item's customer problem, visible benefit and verification. This list and those sections must agree.
 
 | When | Item | Status | Detail |
 |---|---|---|---|
-| **Now** | Private preview feedback: 2–3 trusted testers, feedback recorded by hand | Planned: preview published, no feedback recorded yet | *Private preview feedback* |
-| **Next** | Scan-to-action journey | Planned | *Scan-to-action journey* |
+| **Now** | Scan-to-action journey, increment 1: tell top space consumers and cleanup opportunities apart | Current work (owner decision, 2026-11-23): implemented 2026-11-23; on `main`, not in any release or preview yet | *Scan-to-action journey*, increment 1 |
+| ~~Now~~ | Private preview feedback: 2–3 trusted testers, feedback recorded by hand | **Closed — waived by owner decision on 2026-11-23.** No external tester feedback was recorded; we proceed without it | *Private preview feedback* |
+| **Next** | Scan-to-action journey, increments 2–4 | Planned; goes first among the *Next* items (owner decision, 2026-11-23) | *Scan-to-action journey* |
 | **Next** | Finish "See what changed": clearer comparisons, compatible-measurement checks with stale/missing/partial labels, app-level next actions | Planned: increments 4–5 and the treemap are not built. The private preview already has the free-space trend, top growers and Likely app labels with Open folder | *1.7: See what changed*, increments 4–5 |
-| **Later** | Read-only treemap with breadcrumbs | Planned; priority may move up with tester feedback | *1.7: See what changed*, increment 2 |
+| **Later** | Read-only treemap with breadcrumbs | Planned; priority may move up with tester feedback *(2026-11-23: with the preview feedback waived, the owner decides from the owner's own use and evidence)* | *1.7: See what changed*, increment 2 |
 | **Later** | Read-only large-file explorer: Open containing folder first, then size, type and age filters | Planned | *Broader investigation*, increments 1–2 |
 | **Later** | Selected-folder rescan | Candidate | *Broader investigation*, increment 3 |
 | **Later** | Custom-folder and secondary-drive scanning | Demand-led | *Broader investigation*, increment 4 |
@@ -38,7 +39,7 @@ The detailed sections below hold each item's customer problem, visible benefit a
 | **Later** | Further cleanup speed | When measured user impact warrants it | *Further cleanup speed* |
 | **Later** | Public beta, then 2.0 | Planned | *Public beta*, *2.0* |
 
-Which *Next* item goes first, and when the treemap moves up, are open: see *Open decisions for the owner*. Ideas without a brief are under *Not scheduled*.
+Which *Next* item goes first, and when the treemap moves up, are open: see *Open decisions for the owner*. *(2026-11-23: which* Next *item goes first is resolved: Scan-to-action goes first, by owner decision. The treemap timing stays an owner decision, made from the owner's own use and evidence.)* Ideas without a brief are under *Not scheduled*.
 
 ## Where we are (verified 2026-11-21; GitHub and signing facts below verified 2026-11-15)
 
@@ -290,6 +291,8 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
 
 ## Private preview feedback (now)
 
+**Status (2026-11-23): Closed — waived by owner decision on 2026-11-23.** We proceed without external tester feedback: none was recorded, and the plan no longer waits for it. Priorities that this phase was meant to settle are decided by the owner from the owner's own use and evidence (see *Open decisions for the owner*). The `v1.7.0-preview.1` prerelease stays published as it is. The original text below is kept as history.
+
 **Customer problem.** We do not yet know how people other than the owner use the app: whether they find something useful quickly, where they get stuck, and whether they come back.
 **Visible benefit.** The next increments fix friction that real testers hit, not friction we guessed.
 **Form.** Give the existing private preview (`v1.7.0-preview.1`) to 2–3 trusted testers. Record feedback by hand, with no telemetry and nothing sent automatically. For each tester, note:
@@ -302,6 +305,8 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
 
 ## Scan-to-action journey (next; builds on v1.6.1)
 
+*Status (2026-11-23): this journey goes first among the* Next *items, by owner decision (open decision 6). Increment 1 is the current work.*
+
 **Customer problem.** After a scan, people still have to work out which results are just big and which they can act on. They also lose their place when they move from a finding to the page that can act on it, and they cannot easily tell what was measured, when, and how completely.
 **Visible benefit.** A shorter, clearer path from "what uses space" to "what can I safely do", inside the existing reviewed flows.
 
@@ -310,6 +315,12 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
    - *Problem:* the two Today lists can read alike.
    - *Benefit:* it is obvious which results are only large and which have an eligible cleanup.
    - *Verify:* UI self-test screenshots of both lists; ask testers which list they would act on.
+   - *Status (2026-11-23): implemented 2026-11-23; on `main`, not in any release or preview yet* (once its PR is merged). What was built, using only the findings the scan already produced (no new scan, traversal or measurement):
+     - The two Today lists are renamed and visibly distinct: **Top space consumers** ("Where the space is. Large does not mean safe to delete: inspect first.", blue accent) and **Eligible for Safe Cleanup** ("What the Safe Cleanup policy recognizes. Review, then confirm", green accent, an *Eligible for Safe Cleanup* badge on every row).
+     - **Largest inside, found by this scan:** a broad row such as `C:\Users` shows the most specific large folder the same scan measured inside it, with its size and share of the row, and the existing **View finding** and **Open folder** actions on that folder's own finding. The rule steps into the largest folder inside while it still holds at least 25% of the listed row (equal sizes: alphabetical path order). A folder reached through a junction or symbolic link is never suggested.
+     - Every top row says how it relates to Safe Cleanup: eligible (and where it is listed), part of an eligible location, not eligible but containing eligible locations (with their "up to" size), or not eligible.
+     - No new deletion path and no new cleanup roots; Review cleanup is unchanged. The model is `Get-ScanResultLargestInside` and `Get-ScanResultEligibility` in `Modules/ScanResults.psm1`, covered by `Tests/Test-ScanResultsView.ps1` and `-TodayScanSelfTest` (with screenshots).
+     - The "ask testers" check was not done: the preview feedback phase was waived (2026-11-23). The owner judges the lists from the owner's own use.
 2. **Carry the chosen finding or app into the right review.** From Today or Findings, open Application Storage or the relevant existing review (Safe Cleanup, Programs/Leftovers) with that item already selected.
    - *Problem:* users must find the same item again on another page.
    - *Benefit:* one click lands on the item, in a flow that already has its own confirmation and safety checks.
@@ -348,7 +359,7 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
 
 **Increments:**
 1. **Today free-space trend (first).** A free-space trend and the top growers from saved checks and snapshots, each with time and coverage labels. It starts on Today, next to the scan results. *Status:* the free-space trend (PR #20, `8c3cd4a`) and top growing watched locations (up to three, from the last two complete watched-folder checks, PR #21, `ee8d495`) are merged on `main` and included in the 1.7.0 private preview 1.
-2. **Treemap with breadcrumbs.** Built from the scan tree. Click to drill down, breadcrumbs to go back, sized by logical bytes, partial areas marked, no double counting. Arrow keys and Enter work, and each tile has an accessible name and a text alternative (a list view). *Status:* not started; not in the private preview. *(2026-11-21: kept as a planned read-only navigation improvement and listed under* Later*. Its priority can move up if testers struggle to find where space is.)*
+2. **Treemap with breadcrumbs.** Built from the scan tree. Click to drill down, breadcrumbs to go back, sized by logical bytes, partial areas marked, no double counting. Arrow keys and Enter work, and each tile has an accessible name and a text alternative (a list view). *Status:* not started; not in the private preview. *(2026-11-21: kept as a planned read-only navigation improvement and listed under* Later*. Its priority can move up if testers struggle to find where space is.)* *(2026-11-23: with the preview feedback waived, the owner decides from the owner's own use and evidence.)*
    - *Problem:* lists alone make it hard to see where space sits in the folder tree.
    - *Benefit:* drill down visually and step back with breadcrumbs.
    - *Verify:* treemap totals equal scan totals in a fixture test; a keyboard walk-through; screenshots of normal and partial areas.
@@ -546,7 +557,7 @@ What other tools ship, briefly, and how it shapes this roadmap. These summaries 
 3. **Which account opens PRs.** The CLI account `m-gaber-devvalley` has write access only. Either use it for PRs and the owner account for settings, or sign the CLI in as the owner. *It must not be used to simulate a second reviewer.*
 4. **Beta tester group:** who and how many, and how feedback is collected. *(2026-11-21: decided for the private preview only: 2–3 trusted testers, feedback recorded by hand. The public-beta group is still open.)*
 5. **Product name and branding** before public beta (not tied to "C:").
-6. **Which *Next* item goes first** (added 2026-11-21): the scan-to-action journey or finishing "See what changed". Resolved by the private preview feedback: whichever area testers repeatedly struggle with goes first.
-7. **Treemap priority** (added 2026-11-21): stays *Later* unless testers repeatedly struggle to find where space is.
-8. **Demand-led items** (added 2026-11-21): selected-folder rescan, custom-folder and secondary-drive scanning, and read-only duplicate discovery start only when tester or user feedback asks for them. The owner decides each one from the recorded feedback.
-9. **When to start the packaging investigation and further cleanup speed work** (added 2026-11-21): packaging when launch, upgrade or wider distribution becomes a barrier, and cleanup speed when measured user impact warrants it. The evidence is tester feedback and real-run timing, and the owner decides.
+6. **Which *Next* item goes first** (added 2026-11-21): the scan-to-action journey or finishing "See what changed". Resolved by the private preview feedback: whichever area testers repeatedly struggle with goes first. *(**Resolved 2026-11-23 by owner decision: Scan-to-action goes first.** The preview feedback was waived, so the decision came from the owner's own use and evidence rather than tester feedback. Increment 1 is the current work.)*
+7. **Treemap priority** (added 2026-11-21): stays *Later* unless testers repeatedly struggle to find where space is. *(2026-11-23: with the preview feedback waived, the owner decides from the owner's own use and evidence.)*
+8. **Demand-led items** (added 2026-11-21): selected-folder rescan, custom-folder and secondary-drive scanning, and read-only duplicate discovery start only when tester or user feedback asks for them. The owner decides each one from the recorded feedback. *(2026-11-23: with the preview feedback waived, the owner decides from the owner's own use and evidence, and from user feedback if any arrives later.)*
+9. **When to start the packaging investigation and further cleanup speed work** (added 2026-11-21): packaging when launch, upgrade or wider distribution becomes a barrier, and cleanup speed when measured user impact warrants it. The evidence is tester feedback and real-run timing, and the owner decides. *(2026-11-23: with the preview feedback waived, the evidence is the owner's own use and real-run timing.)*
