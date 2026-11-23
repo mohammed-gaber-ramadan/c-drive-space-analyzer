@@ -82,6 +82,7 @@
    </StackPanel>
    <TextBlock Name="TodayGrowthAttrNote" Foreground="#627188" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,6,0,0"/>
    <TextBlock Name="TodayGrowthMore" Foreground="#627188" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,6,0,0"/>
+   <TextBlock Name="TodayGrowthSmall" Foreground="#33445C" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,6,0,0"/>
    <TextBlock Name="TodayGrowthSkipped" Foreground="#8A5A00" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,6,0,0"/>
    <TextBlock Name="TodayGrowthNote" Foreground="#8795A8" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
   </StackPanel></Border>

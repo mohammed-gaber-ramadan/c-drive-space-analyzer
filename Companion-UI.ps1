@@ -72,7 +72,7 @@ function Update-TodayGrowth {
     catch{
         $script:todayGrowth=$null;try{Write-UiError ('Top growing locations: '+$_.Exception.ToString())}catch{}
         (D 'TodayGrowthHeadline').Text='Growing locations could not be shown';(D 'TodayGrowthPeriod').Text='Nothing was changed. Details were saved locally.';(D 'TodayGrowthNote').Text=''
-        foreach($n in 'TodayGrowthDetail','TodayGrowthMore','TodayGrowthSkipped','TodayGrowthAttrNote'){Set-TodayTrendLine $n ''};(D 'TodayGrowthRows').Visibility='Collapsed';$script:todayGrowthAttr=@()
+        foreach($n in 'TodayGrowthDetail','TodayGrowthMore','TodayGrowthSmall','TodayGrowthSkipped','TodayGrowthAttrNote'){Set-TodayTrendLine $n ''};(D 'TodayGrowthRows').Visibility='Collapsed';$script:todayGrowthAttr=@()
     }
 }
 function Get-TodayGrowthAssociations {
@@ -127,7 +127,7 @@ function Show-TodayGrowth {
     $g=Get-TopGrowingLocationsFromHistory -HistoryDirectory $script:todayGrowthHistory
     $script:todayGrowth=$g
     (D 'TodayGrowthHeadline').Text=$g.Headline;(D 'TodayGrowthHeadline').Foreground=$(if($g.GrowerCount -gt 0){'#B42318'}else{'#172033'})
-    Set-TodayTrendLine 'TodayGrowthPeriod' $g.PeriodText;Set-TodayTrendLine 'TodayGrowthDetail' $g.Detail;Set-TodayTrendLine 'TodayGrowthMore' $g.MoreText;Set-TodayTrendLine 'TodayGrowthSkipped' $g.SkippedText
+    Set-TodayTrendLine 'TodayGrowthPeriod' $g.PeriodText;Set-TodayTrendLine 'TodayGrowthDetail' $g.Detail;Set-TodayTrendLine 'TodayGrowthMore' $g.MoreText;Set-TodayTrendLine 'TodayGrowthSmall' $g.SmallChangesText;Set-TodayTrendLine 'TodayGrowthSkipped' $g.SkippedText
     (D 'TodayGrowthNote').Text=$g.Note
     $rows=@($g.Rows);(D 'TodayGrowthRows').Visibility=$(if($rows.Count){'Visible'}else{'Collapsed'})
     foreach($i in 1..3){

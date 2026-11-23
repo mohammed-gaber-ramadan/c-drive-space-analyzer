@@ -13,8 +13,9 @@ if(-not $SelfTestTarget -or -not [IO.Path]::IsPathRooted($SelfTestTarget)){throw
 $script:grt=[pscustomobject]@{Phase='Start';Checks=0;Base=(Join-Path ([IO.Path]::GetFullPath($SelfTestTarget)) ('TodayGrowth-'+[guid]::NewGuid().ToString('N').Substring(0,12)));Log=[Collections.Generic.List[string]]::new()}
 $script:grt|Add-Member Shots (Join-Path $script:grt.Base 'Screenshots');[void][IO.Directory]::CreateDirectory($script:grt.Shots)
 $GBg=[int64]1073741824
+$grtHalf='{0:N1} MB' -f 0.5   # the 0.5 MB growth threshold (owner decision 2026-11-23), written in the current culture like the card's other sizes
 # Whole minutes, so every time in the manifest displays exactly. Previous check 50 h before now, Current 2 h before now (48 h apart = "2 days";
-# the newer check is under 24 h old, so the period line has no age sentence). The Stale state sets its own hours (PrevH/CurH).
+# the newer check is under 24 h old, so the period line has no age sentence). The MixedStale and SmallOnly states set their own hours (PrevH/CurH).
 $script:grtNow=[datetime]::SpecifyKind([datetime]::UtcNow.Date.AddHours([datetime]::UtcNow.Hour).AddMinutes([datetime]::UtcNow.Minute),[DateTimeKind]::Utc)
 $script:grtPrevH=50;$script:grtCurH=2
 
@@ -31,12 +32,20 @@ $script:grtStates=[ordered]@{
         Expect=[pscustomobject]@{State='Partial';Headline='1 location grew';Detail='';More='';Skipped=3
             Rows=@(@{Name='Downloads';Path='C:\Users\tester\Downloads';Inc=2.25;A=10;B=12.25})}}   # skipped: Browser cache (partial in the current check, would be +39 GB), Mail (only in the previous), Build (only in the current)
     # Old and tiny (owner test 2026-11-23): checks 98 h and 74 h before now (24 h apart = "1 day"; the newer one is 74 h = 3.08 days old -> "3 days ago").
-    # OneDrive logs grew by 1,363 bytes (54,453,957 -> 54,455,320): both sizes round to 51.9 MB, so the amount and both sizes are exact.
-    Stale=[pscustomobject]@{Folder=$true;Checks=2;PrevH=98;CurH=74;Watches=@((New-GrW 'Downloads' 'C:\Users\tester\Downloads' 10 12),(New-GrW 'OneDrive diagnostic logs' 'C:\Users\tester\AppData\Local\Microsoft\OneDrive\logs' ([int64]54453957) ([int64]54455320)))
-        Expect=[pscustomobject]@{State='Normal';Headline='2 locations grew';Detail='';More='';Skipped=0
+    # Owner decision 2026-11-23: an increase under 0.5 MB (524,288 bytes) is not growth. Mixed: Downloads grew by 2 GB (a red row);
+    # OneDrive logs +1,363 bytes (54,453,957 -> 54,455,320) is a small change: no row, not counted, listed exactly on the neutral line.
+    MixedStale=[pscustomobject]@{Folder=$true;Checks=2;PrevH=98;CurH=74;Watches=@((New-GrW 'Downloads' 'C:\Users\tester\Downloads' 10 12),(New-GrW 'OneDrive diagnostic logs' 'C:\Users\tester\AppData\Local\Microsoft\OneDrive\logs' ([int64]54453957) ([int64]54455320)))
+        Expect=[pscustomobject]@{State='Normal';Headline='1 location grew';Detail='';More='';Skipped=0
+            Small=('Small changes under {1}, not counted as growth: OneDrive diagnostic logs (+{0:N0} bytes).' -f 1363,$grtHalf)
             Period='Compared the check of PREVT with the check of CURT (1 day apart), 2 locations measured completely in both. The newer check is from 3 days ago. Run Check watched locations for a current comparison.'
-            Rows=@(@{Name='Downloads';Path='C:\Users\tester\Downloads';Inc=2;A=10;B=12},
-                   @{Name='OneDrive diagnostic logs';Path='C:\Users\tester\AppData\Local\Microsoft\OneDrive\logs';Inc=1363;A=54453957;B=54455320;Amount=('+{0:N0} bytes' -f 1363);Detail=('{0:N1} MB ({1:N0} bytes) at PREVT, {2:N1} MB ({3:N0} bytes) at CURT' -f 51.9,54453957,51.9,54455320)})}}
+            Rows=@(@{Name='Downloads';Path='C:\Users\tester\Downloads';Inc=2;A=10;B=12})}}
+    # Only small changes (the owner's case, 3 days old): OneDrive logs +1,363 bytes and Temp +524,287 bytes (1,048,576 -> 1,572,863: one byte
+    # under 0.5 MB); Downloads unchanged. Nothing is called growth: neutral headline, no rows, no red; both changes listed exactly, largest first.
+    SmallOnly=[pscustomobject]@{Folder=$true;Checks=2;PrevH=98;CurH=74;Watches=@((New-GrW 'Downloads' 'C:\Users\tester\Downloads' 10 10),(New-GrW 'OneDrive diagnostic logs' 'C:\Users\tester\AppData\Local\Microsoft\OneDrive\logs' ([int64]54453957) ([int64]54455320)),(New-GrW 'Temp' 'C:\Users\tester\AppData\Local\Temp' ([int64]1048576) ([int64]1572863)))
+        Expect=[pscustomobject]@{State='NoGrowth';Headline=('No location grew by {0} or more' -f $grtHalf);Detail=('None of the 3 comparable locations is larger by {0} or more than at the earlier check.' -f $grtHalf);More='';Skipped=0
+            Small=('Small changes under {2}, not counted as growth: Temp (+{0:N0} bytes); OneDrive diagnostic logs (+{1:N0} bytes).' -f 524287,1363,$grtHalf)
+            Period='Compared the check of PREVT with the check of CURT (1 day apart), 3 locations measured completely in both. The newer check is from 3 days ago. Run Check watched locations for a current comparison.'
+            Rows=@()}}
     # Likely app states. {L}/{R}/{P}/{J} become real disposable folders inside the state folder: Local app data, Roaming, Programs, and a junction to a real folder.
     AttribA=[pscustomobject]@{Folder=$true;Checks=2;Attr=$true;Watches=@((New-GrW 'OneDrive diagnostic logs' '{L}\Microsoft\OneDrive\logs' 1 7),(New-GrW 'VS Code cache' '{R}\Code\Cache' 2 6),(New-GrW 'Shared tool cache' '{P}\Shared\cache' 1 4))
         Expect=[pscustomobject]@{State='Normal';Headline='3 locations grew';Detail='';More='';Skipped=0
@@ -154,6 +163,11 @@ function Test-GrowthState([string]$Name,$Spec){
         elseif($e.State -eq 'NoGrowth'){Assert-Growth ((D 'TodayGrowthPeriod').Text -like "Compared the check of $prevT with the check of $curT (2 days apart), 2 locations measured completely in both.") "Period line: '$((D 'TodayGrowthPeriod').Text)'"}
         else{Assert-Growth ((D 'TodayGrowthPeriod').Visibility -eq 'Collapsed') 'No period line when there is no pair of checks'}
         $more=D 'TodayGrowthMore';if($e.More){Assert-Growth ($more.Visibility -eq 'Visible' -and $more.Text -eq $e.More) "More line: '$($more.Text)'"}else{Assert-Growth ($more.Visibility -eq 'Collapsed') 'No more line'}
+        # Small changes under 0.5 MB (owner decision 2026-11-23): their own neutral line, never red; growth wording (red headline) only for real growers.
+        $sm=D 'TodayGrowthSmall';$wantSmall=if($e.PSObject.Properties['Small']){$e.Small}else{''}
+        if($wantSmall){Assert-Growth ($sm.Visibility -eq 'Visible' -and $sm.Text -eq $wantSmall -and $sm.Text -notmatch 'grew' -and $sm.Foreground.ToString() -eq '#FF33445C') "Small-change line, neutral colour: '$($sm.Text)'"}else{Assert-Growth ($sm.Visibility -eq 'Collapsed') 'No small-change line'}
+        $hc=(D 'TodayGrowthHeadline').Foreground.ToString();$wantHc=if($rows.Count){'#FFB42318'}else{'#FF172033'}
+        Assert-Growth ($hc -eq $wantHc) "Headline colour is $(if($rows.Count){'red (growth)'}else{'neutral'}) (actual $hc)"
         $sk=D 'TodayGrowthSkipped'
         if($e.Skipped){Assert-Growth ($sk.Visibility -eq 'Visible' -and $sk.Text -like "$($e.Skipped) locations were not compared (*).") "Skipped count shown: '$($sk.Text)'"}else{Assert-Growth ($sk.Visibility -eq 'Collapsed') 'No skipped line'}
         Assert-Growth ((D 'TodayGrowthNote').Text -like '*not proof*' -and (D 'TodayGrowthNote').Text -notlike '*application*') 'The measured-growth note says growth is not proof and names no application'

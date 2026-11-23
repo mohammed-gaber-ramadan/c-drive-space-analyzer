@@ -11,6 +11,7 @@ $root=Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $root 'Modules\TopGrowers.psm1') -Force
 $script:passed=0
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw "FAILED: $Message"};$script:passed++;Write-Host "ok - $Message"}
+$HalfMB='{0:N1} MB' -f 0.5   # the 0.5 MB threshold's label in the current culture (spec: owner decision 2026-11-23)
 $GB=[int64]1073741824;$MB=[int64]1048576;$UTC=[TimeZoneInfo]::Utc
 $Now=[datetime]::SpecifyKind([datetime]'2026-11-20T12:00:00',[DateTimeKind]::Utc)
 $TestDirectory=[IO.Path]::GetFullPath($TestDirectory);[void][IO.Directory]::CreateDirectory($TestDirectory)
@@ -73,16 +74,23 @@ Assert ($r.SkippedText -eq '' -and $r.Note -like '*not proof*' -and $r.Note -not
 $plus2=[TimeZoneInfo]::CreateCustomTimeZone('test+2',[TimeSpan]::FromHours(2),'test','test')
 $r2=Invoke-ReadOnly $d 'Normal in UTC+2' $plus2
 Assert ($r2.Rows[0].PreviousTimeText -eq '2026-11-18 12:00' -and $r2.Rows[0].CurrentTimeText -eq '2026-11-19 12:00') 'Times are shown in the requested zone (UTC+2: 12:00)'
-# One grower: singular wording, nothing "not shown".
-$d1=New-HistoryFolder 'one-grower';Write-Pair $d1 (Chk $PrevAt @((W 'Docs' 'C:\Users\tester\Docs' (5*$GB)),(W 'Pics' 'C:\Users\tester\Pics' (5*$GB)))) (Chk $CurAt @((W 'Docs' 'C:\Users\tester\Docs' (5*$GB+500)),(W 'Pics' 'C:\Users\tester\Pics' (4*$GB))))
-$r=Invoke-ReadOnly $d1 'One tiny grower'
-Assert ($r.State -eq 'Normal' -and $r.Headline -eq '1 location grew' -and $r.MoreText -eq '' -and $r.Rows[0].IncreaseText -eq 'Grew by 500 bytes' -and $r.Rows[0].AmountText -eq '+500 bytes') "One grower (+500 bytes, under 1 MB) is shown exactly, never as 0: '$($r.Rows[0].IncreaseText)'"
+# One grower: singular wording, nothing "not shown". Docs 5 GB -> 6 GB (+1 GB), Pics shrank.
+$d1=New-HistoryFolder 'one-grower';Write-Pair $d1 (Chk $PrevAt @((W 'Docs' 'C:\Users\tester\Docs' (5*$GB)),(W 'Pics' 'C:\Users\tester\Pics' (5*$GB)))) (Chk $CurAt @((W 'Docs' 'C:\Users\tester\Docs' (6*$GB)),(W 'Pics' 'C:\Users\tester\Pics' (4*$GB))))
+$r=Invoke-ReadOnly $d1 'One grower'
+Assert ($r.State -eq 'Normal' -and $r.Headline -eq '1 location grew' -and $r.MoreText -eq '' -and $r.SmallChangesText -eq '' -and $r.SmallChangeCount -eq 0 -and $r.Rows[0].IncreaseText -eq ('Grew by {0:N2} GB' -f 1)) "One grower: singular headline, no small-change line: '$($r.Headline)'"
+# One small change (owner decision 2026-11-23: an increase under 0.5 MB = 524,288 bytes is not growth). Docs +500 bytes, Pics shrank:
+# nothing is called growth, the headline is neutral, and the +500 bytes is still shown, exactly, on its own line.
+$d1=New-HistoryFolder 'one-small';Write-Pair $d1 (Chk $PrevAt @((W 'Docs' 'C:\Users\tester\Docs' (5*$GB)),(W 'Pics' 'C:\Users\tester\Pics' (5*$GB)))) (Chk $CurAt @((W 'Docs' 'C:\Users\tester\Docs' (5*$GB+500)),(W 'Pics' 'C:\Users\tester\Pics' (4*$GB))))
+$r=Invoke-ReadOnly $d1 'One small change'
+Assert ($r.State -eq 'NoGrowth' -and $r.GrowerCount -eq 0 -and @($r.Rows).Count -eq 0 -and $r.SmallChangeCount -eq 1) "+500 bytes is not growth: NoGrowth, no rows, 1 small change (actual $($r.State), $($r.GrowerCount), $($r.SmallChangeCount))"
+Assert ($r.Headline -eq ('No location grew by {0} or more' -f $HalfMB) -and $r.Detail -eq ('None of the 2 comparable locations is larger by {0} or more than at the earlier check.' -f $HalfMB)) "Neutral headline and detail: '$($r.Headline)' / '$($r.Detail)'"
+Assert ($r.SmallChangesText -eq ('Small changes under {0}, not counted as growth: Docs (+500 bytes).' -f $HalfMB) -and $r.SmallChanges[0].IncreaseBytes -eq 500 -and $r.SmallChanges[0].Path -eq 'C:\Users\tester\Docs') "The small change is still shown, exactly: '$($r.SmallChangesText)'"
 
 # ==== 2. No growth found: comparable readings, nothing grew =======================================================
 $d=New-HistoryFolder 'no-growth'
 Write-Pair $d (Chk $PrevAt @((W 'P' 'C:\Users\tester\P' (5*$GB)),(W 'Q' 'C:\Users\tester\Q' (2*$GB)))) (Chk $CurAt @((W 'P' 'C:\Users\tester\P' (3*$GB)),(W 'Q' 'C:\Users\tester\Q' (2*$GB))))
 $r=Invoke-ReadOnly $d 'No growth'
-Assert ($r.State -eq 'NoGrowth' -and $r.Headline -eq 'No growth found' -and @($r.Rows).Count -eq 0 -and $r.ComparedCount -eq 2 -and $r.GrowerCount -eq 0) "NoGrowth: 2 comparable, none grew (state $($r.State))"
+Assert ($r.State -eq 'NoGrowth' -and $r.Headline -eq 'No growth found' -and @($r.Rows).Count -eq 0 -and $r.ComparedCount -eq 2 -and $r.GrowerCount -eq 0 -and $r.SmallChangeCount -eq 0 -and $r.SmallChangesText -eq '') "NoGrowth: 2 comparable, none grew, no small changes (state $($r.State))"
 Assert ($r.Detail -eq 'None of the 2 comparable locations is larger than at the earlier check.' -and $r.Reason -eq '') "Detail: '$($r.Detail)'"
 Assert ($r.PeriodText -eq "Compared the check of $PrevText with the check of $CurText (1 day apart), 2 locations measured completely in both.$StaleTail1") "No growth: the period line also gives the age of the newer check: '$($r.PeriodText)'"
 Assert ($r.Headline -ne 'No comparable checks yet') 'No growth found is not the same message as no comparable checks'
@@ -116,6 +124,14 @@ $d=New-HistoryFolder 'partial-no-growth'
 Write-Pair $d (Chk $PrevAt @((W 'P' 'C:\Users\tester\P' (5*$GB)),(W 'Y' 'C:\Users\tester\Y' (1*$GB)))) (Chk $CurAt @((W 'P' 'C:\Users\tester\P' (5*$GB)),(W 'Y' 'C:\Users\tester\Y' (30*$GB) $false)))
 $r=Invoke-ReadOnly $d 'Partial, none grew'
 Assert ($r.State -eq 'Partial' -and $r.Headline -eq 'No growth found' -and $r.Detail -eq 'None of the 1 comparable location is larger than at the earlier check.' -and $r.SkippedText -eq '1 location was not compared (1 not measured completely in both checks).') "Partial with no growth says so and counts the skipped location: '$($r.SkippedText)'"
+
+# Partial with only a small change: the neutral headline, the small-change line and the skipped line all appear.
+# P 5 GB -> 5 GB + 1,363 bytes (small), Y not measured completely in the current check (would be +29 GB).
+$d=New-HistoryFolder 'partial-small'
+Write-Pair $d (Chk $PrevAt @((W 'P' 'C:\Users\tester\P' (5*$GB)),(W 'Y' 'C:\Users\tester\Y' (1*$GB)))) (Chk $CurAt @((W 'P' 'C:\Users\tester\P' (5*$GB+1363)),(W 'Y' 'C:\Users\tester\Y' (30*$GB) $false)))
+$r=Invoke-ReadOnly $d 'Partial, only a small change'
+Assert ($r.State -eq 'Partial' -and $r.GrowerCount -eq 0 -and @($r.Rows).Count -eq 0 -and $r.Headline -eq ('No location grew by {0} or more' -f $HalfMB) -and $r.SkippedText -eq '1 location was not compared (1 not measured completely in both checks).') "Partial + small only: neutral headline, skipped line kept: '$($r.Headline)'"
+Assert ($r.SmallChangesText -eq ('Small changes under {0}, not counted as growth: P (+{1:N0} bytes).' -f $HalfMB,1363)) "Partial small-change line: '$($r.SmallChangesText)'"
 
 # ==== 4. No comparable checks yet =================================================================================
 $r=Get-TopGrowingLocationsFromHistory -HistoryDirectory (Join-Path $TestDirectory 'does-not-exist') -NowUtc $Now -TimeZone $UTC
@@ -200,12 +216,15 @@ try{
     $before=Get-FolderState $od
     $r=Get-TopGrowingLocationsFromHistory -HistoryDirectory $od -NowUtc ([datetime]::SpecifyKind([datetime]'2026-11-23T10:00:00',[DateTimeKind]::Utc)) -TimeZone $UTC
     Assert ($before -eq (Get-FolderState $od)) 'Old/tiny - History unchanged (SHA-256, length, last-write time)'
-    Assert ($r.State -eq 'Normal' -and @($r.Rows).Count -eq 1 -and $r.Rows[0].IncreaseBytes -eq 1363 -and $r.Rows[0].PreviousBytes -eq 54453957 -and $r.Rows[0].CurrentBytes -eq 54455320) 'Old/tiny - same row, same bytes as the manifest (+1,363)'
+    # Owner decision 2026-11-23: +1,363 bytes is under 0.5 MB (524,288 bytes), so it is not growth: no row, no "grew", neutral headline,
+    # and the change is still shown exactly on the small-change line.
+    Assert ($r.State -eq 'NoGrowth' -and @($r.Rows).Count -eq 0 -and $r.GrowerCount -eq 0 -and $r.SmallChangeCount -eq 1) "Old/tiny - not growth: NoGrowth, no rows (actual $($r.State), $(@($r.Rows).Count) rows)"
+    $x=$r.SmallChanges[0];Assert ($x.Name -eq 'OneDrive logs' -and $x.Path -eq $od1 -and $x.IncreaseBytes -eq 1363 -and $x.PreviousBytes -eq 54453957 -and $x.CurrentBytes -eq 54455320) 'Old/tiny - same bytes as the manifest (+1,363)'
+    Assert ($r.Headline -eq 'No location grew by 0.5 MB or more' -and $r.Detail -eq 'None of the 1 comparable location is larger by 0.5 MB or more than at the earlier check.') "Old/tiny - neutral headline and detail: '$($r.Headline)' / '$($r.Detail)'"
     Assert ($r.IsStale -eq $true -and $r.CurrentAgeText -eq '3 days') "Old pair: the newer check is 3 days old (actual '$($r.CurrentAgeText)')"
     Assert ($r.PeriodText -eq 'Compared the check of 2026-11-20 16:39 with the check of 2026-11-20 16:39 (1 minute apart), 1 location measured completely in both. The newer check is from 3 days ago. Run Check watched locations for a current comparison.') "Old pair period text: '$($r.PeriodText)'"
-    Assert ($r.Rows[0].AmountText -eq '+1,363 bytes') "Tiny change amount is exact: '$($r.Rows[0].AmountText)'"
-    Assert ($r.Rows[0].IncreaseText -eq 'Grew by 1,363 bytes') "Tiny change increase text: '$($r.Rows[0].IncreaseText)'"
-    Assert ($r.Rows[0].DetailText -eq '51.9 MB (54,453,957 bytes) at 2026-11-20 16:39, 51.9 MB (54,455,320 bytes) at 2026-11-20 16:39') "Same rounded size: the detail shows both exact byte counts: '$($r.Rows[0].DetailText)'"
+    Assert ($x.AmountText -eq '+1,363 bytes') "Tiny change amount is exact: '$($x.AmountText)'"
+    Assert ($r.SmallChangesText -eq 'Small changes under 0.5 MB, not counted as growth: OneDrive logs (+1,363 bytes).' -and $r.SmallChangesText -notmatch 'grew|Grew') "Small-change line, exact bytes, never 'grew': '$($r.SmallChangesText)'"
     # (b) The same pair under 24 hours later (now 2026-11-21 12:00Z: 19 h 20 min after the newer check): period line unchanged.
     $r=Get-TopGrowingLocationsFromHistory -HistoryDirectory $od -NowUtc ([datetime]::SpecifyKind([datetime]'2026-11-21T12:00:00',[DateTimeKind]::Utc)) -TimeZone $UTC
     Assert ($r.IsStale -eq $false -and $r.PeriodText -eq 'Compared the check of 2026-11-20 16:39 with the check of 2026-11-20 16:39 (1 minute apart), 1 location measured completely in both.') "Under 24 hours: no age sentence: '$($r.PeriodText)'"
@@ -214,25 +233,43 @@ try{
     Assert ($r.IsStale -and $r.PeriodText -like '* The newer check is from 1 day ago. Run Check watched locations for a current comparison.') 'Exactly 24 hours: the age sentence is shown (1 day)'
     $r=Get-TopGrowingLocationsFromHistory -HistoryDirectory $od -NowUtc ([datetime]::SpecifyKind([datetime]'2026-11-21T16:39:41',[DateTimeKind]::Utc)) -TimeZone $UTC
     Assert (-not $r.IsStale -and $r.PeriodText -notlike '*ago*') '1 second under 24 hours: no age sentence'
-    # (c)-(f) Amount wording. Previous 2026-11-18 10:00 -> Current 2026-11-19 10:00; now 2026-11-19 12:00 (2 h: not old).
-    #   One byte    5,368,709,120 -> 5,368,709,121   +1 byte        both "5.00 GB"   -> exact amount, exact sizes
-    #   Two MB      5,368,709,120 -> 5,370,806,272   +2,097,152     both "5.00 GB"   -> exact amount although >= 1 MB, exact sizes
-    #   Mixed           1,048,000 ->     1,048,600   +600 bytes     "1,023 KB" vs "1.0 MB" (differ) -> exact amount, detail unchanged
-    #   MB change      10,485,760 ->    13,107,200   +2,621,440     "10.0 MB" vs "12.5 MB" (differ) -> "+2.5 MB", detail unchanged
+    # (c)-(f) Amount wording and the 0.5 MB line. Previous 2026-11-18 10:00 -> Current 2026-11-19 10:00; now 2026-11-19 12:00 (2 h: not old).
+    # Growth = an increase of 524,288 bytes (0.5 MB) or more; 1..524,287 bytes is a small change (owner decision 2026-11-23).
+    #   MB change      10,485,760 ->    13,107,200   +2,621,440    grower 1  "10.0 MB" vs "12.5 MB" (differ) -> "+2.5 MB", detail unchanged
+    #   Two MB      5,368,709,120 -> 5,370,806,272   +2,097,152    grower 2  both "5.00 GB" -> exact amount although >= 1 MB, exact sizes
+    #   Half MB         1,048,576 ->     1,572,864     +524,288    grower 3  exactly 0.5 MB: growth; under 1 MB -> exact amount; "1.0 MB" vs "1.5 MB"
+    #   Under half      1,048,576 ->     1,572,863     +524,287    small 1   one byte under 0.5 MB: not growth
+    #   Mixed           1,048,000 ->     1,048,600         +600    small 2   ties with Tiny2; path ...\MIXED before ...\TINY2
+    #   Tiny2           2,000,000 ->     2,000,600         +600    small 3
+    #   One byte    5,368,709,120 -> 5,368,709,121           +1    small 4   not listed: "and 1 more"
+    # 7 comparable, 3 grew, 4 small changes -> Normal, "3 locations grew".
+    $names='MB change','Two MB','Half MB','Under half','Mixed','Tiny2','One byte'
+    $pb=@{'MB change'=10485760;'Two MB'=5368709120;'Half MB'=1048576;'Under half'=1048576;'Mixed'=1048000;'Tiny2'=2000000;'One byte'=5368709120}
+    $cb=@{'MB change'=13107200;'Two MB'=5370806272;'Half MB'=1572864;'Under half'=1572863;'Mixed'=1048600;'Tiny2'=2000600;'One byte'=5368709121}
     $ad=New-HistoryFolder 'amounts'
-    Write-Pair $ad (Chk $PrevAt @((W 'One byte' 'C:\Users\tester\OneByte' 5368709120),(W 'Two MB' 'C:\Users\tester\TwoMB' 5368709120),(W 'Mixed' 'C:\Users\tester\Mixed' 1048000),(W 'MB change' 'C:\Users\tester\MBChange' 10485760))) (Chk $CurAt @((W 'One byte' 'C:\Users\tester\OneByte' 5368709121),(W 'Two MB' 'C:\Users\tester\TwoMB' 5370806272),(W 'Mixed' 'C:\Users\tester\Mixed' 1048600),(W 'MB change' 'C:\Users\tester\MBChange' 13107200)))
+    Write-Pair $ad (Chk $PrevAt @($names|ForEach-Object{W $_ ('C:\Users\tester\'+($_ -replace ' ','')) ([int64]$pb[$_])})) (Chk $CurAt @($names|ForEach-Object{W $_ ('C:\Users\tester\'+($_ -replace ' ','')) ([int64]$cb[$_])}))
     $before=Get-FolderState $ad
     $r=Get-TopGrowingLocationsFromHistory -HistoryDirectory $ad -NowUtc ([datetime]::SpecifyKind([datetime]'2026-11-19T12:00:00',[DateTimeKind]::Utc)) -TimeZone $UTC
     Assert ($before -eq (Get-FolderState $ad)) 'Amounts - History unchanged (SHA-256, length, last-write time)'
-    Assert ($r.GrowerCount -eq 4 -and (@($r.Rows|ForEach-Object{$_.Name}) -join ',') -eq 'MB change,Two MB,Mixed' -and (@($r.Rows|ForEach-Object{$_.IncreaseBytes}) -join ',') -eq '2621440,2097152,600') "Order and increases from the manifest; the 4th (One byte) is not shown (actual $(@($r.Rows|ForEach-Object{"$($_.Name)=$($_.IncreaseBytes)"}) -join ', '))"
-    Assert ($r.IsStale -eq $false -and $r.CurrentAgeText -eq '2 hours' -and $r.PeriodText -eq "Compared the check of $PrevText with the check of $CurText (1 day apart), 4 locations measured completely in both.") "2 hours old: no age sentence: '$($r.PeriodText)'"
+    Assert ($r.State -eq 'Normal' -and $r.GrowerCount -eq 3 -and $r.SmallChangeCount -eq 4 -and $r.Headline -eq '3 locations grew' -and $r.MoreText -eq '') "Mixed: 3 grew (0.5 MB or more), 4 small changes not counted (actual $($r.GrowerCount), $($r.SmallChangeCount), '$($r.Headline)')"
+    Assert ((@($r.Rows|ForEach-Object{$_.Name}) -join ',') -eq 'MB change,Two MB,Half MB' -and (@($r.Rows|ForEach-Object{$_.IncreaseBytes}) -join ',') -eq '2621440,2097152,524288') "Rows: only growers, order and increases from the manifest (actual $(@($r.Rows|ForEach-Object{"$($_.Name)=$($_.IncreaseBytes)"}) -join ', '))"
+    Assert ($r.IsStale -eq $false -and $r.CurrentAgeText -eq '2 hours' -and $r.PeriodText -eq "Compared the check of $PrevText with the check of $CurText (1 day apart), 7 locations measured completely in both.") "2 hours old: no age sentence: '$($r.PeriodText)'"
     $x=$r.Rows[0];Assert ($x.AmountText -eq '+2.5 MB' -and $x.IncreaseText -eq 'Grew by 2.5 MB' -and $x.DetailText -eq "10.0 MB at $PrevText, 12.5 MB at $CurText") "MB change unchanged wording: '$($x.AmountText)', '$($x.DetailText)'"
     $x=$r.Rows[1];Assert ($x.AmountText -eq '+2,097,152 bytes' -and $x.IncreaseText -eq 'Grew by 2,097,152 bytes' -and $x.DetailText -eq "5.00 GB (5,368,709,120 bytes) at $PrevText, 5.00 GB (5,370,806,272 bytes) at $CurText") "2 MB inside the same rounded GB: exact: '$($x.AmountText)', '$($x.DetailText)'"
-    $x=$r.Rows[2];Assert ($x.AmountText -eq '+600 bytes' -and $x.IncreaseText -eq 'Grew by 600 bytes' -and $x.DetailText -eq "1,023 KB at $PrevText, 1.0 MB at $CurText") "Under 1 MB with sizes that differ: exact amount, detail unchanged: '$($x.AmountText)', '$($x.DetailText)'"
-    # (e) One byte alone (so it is shown).
+    $x=$r.Rows[2];Assert ($x.AmountText -eq '+524,288 bytes' -and $x.IncreaseText -eq 'Grew by 524,288 bytes' -and $x.DetailText -eq "1.0 MB at $PrevText, 1.5 MB at $CurText") "Exactly 524,288 bytes is growth, shown exactly (under 1 MB); the sizes differ so the detail is rounded: '$($x.AmountText)', '$($x.DetailText)'"
+    Assert ((@($r.SmallChanges|ForEach-Object{"$($_.Name)=$($_.IncreaseBytes)"}) -join ',') -eq 'Under half=524287,Mixed=600,Tiny2=600') "Small changes: largest first, tie by path, at most 3 (actual $(@($r.SmallChanges|ForEach-Object{"$($_.Name)=$($_.IncreaseBytes)"}) -join ','))"
+    Assert ($r.SmallChangesText -eq 'Small changes under 0.5 MB, not counted as growth: Under half (+524,287 bytes); Mixed (+600 bytes); Tiny2 (+600 bytes) and 1 more.') "Small-change line: '$($r.SmallChangesText)'"
+    # (e) One byte alone: a small change only.
     $bd=New-HistoryFolder 'one-byte';Write-Pair $bd (Chk $PrevAt @((W 'One byte' 'C:\Users\tester\OneByte' 5368709120))) (Chk $CurAt @((W 'One byte' 'C:\Users\tester\OneByte' 5368709121)))
     $r=Get-TopGrowingLocationsFromHistory -HistoryDirectory $bd -NowUtc ([datetime]::SpecifyKind([datetime]'2026-11-19T12:00:00',[DateTimeKind]::Utc)) -TimeZone $UTC
-    $x=$r.Rows[0];Assert ($x.IncreaseBytes -eq 1 -and $x.AmountText -eq '+1 byte' -and $x.IncreaseText -eq 'Grew by 1 byte' -and $x.DetailText -eq "5.00 GB (5,368,709,120 bytes) at $PrevText, 5.00 GB (5,368,709,121 bytes) at $CurText") "One byte: singular: '$($x.AmountText)', '$($x.DetailText)'"
+    Assert ($r.State -eq 'NoGrowth' -and @($r.Rows).Count -eq 0 -and $r.Headline -eq 'No location grew by 0.5 MB or more' -and $r.SmallChangesText -eq 'Small changes under 0.5 MB, not counted as growth: One byte (+1 byte).') "One byte: singular, not growth: '$($r.SmallChangesText)'"
+    # (f) The boundary on its own: 524,287 bytes is not growth; 524,288 bytes is.
+    $hd=New-HistoryFolder 'boundary-below';Write-Pair $hd (Chk $PrevAt @((W 'Edge' 'C:\Users\tester\Edge' 0))) (Chk $CurAt @((W 'Edge' 'C:\Users\tester\Edge' 524287)))
+    $r=Get-TopGrowingLocationsFromHistory -HistoryDirectory $hd -NowUtc ([datetime]::SpecifyKind([datetime]'2026-11-19T12:00:00',[DateTimeKind]::Utc)) -TimeZone $UTC
+    Assert ($r.State -eq 'NoGrowth' -and $r.GrowerCount -eq 0 -and @($r.Rows).Count -eq 0 -and $r.Headline -eq 'No location grew by 0.5 MB or more' -and $r.SmallChangesText -eq 'Small changes under 0.5 MB, not counted as growth: Edge (+524,287 bytes).') "524,287 bytes: not growth: '$($r.Headline)' / '$($r.SmallChangesText)'"
+    $hd=New-HistoryFolder 'boundary-at';Write-Pair $hd (Chk $PrevAt @((W 'Edge' 'C:\Users\tester\Edge' 0))) (Chk $CurAt @((W 'Edge' 'C:\Users\tester\Edge' 524288)))
+    $r=Get-TopGrowingLocationsFromHistory -HistoryDirectory $hd -NowUtc ([datetime]::SpecifyKind([datetime]'2026-11-19T12:00:00',[DateTimeKind]::Utc)) -TimeZone $UTC
+    Assert ($r.State -eq 'Normal' -and $r.GrowerCount -eq 1 -and $r.Headline -eq '1 location grew' -and $r.SmallChangesText -eq '' -and $r.Rows[0].AmountText -eq '+524,288 bytes' -and $r.Rows[0].IncreaseText -eq 'Grew by 524,288 bytes' -and $r.Rows[0].DetailText -eq "0 KB at $PrevText, 512 KB at $CurText") "524,288 bytes: growth, exact amount: '$($r.Rows[0].AmountText)' / '$($r.Rows[0].DetailText)'"
 }finally{[Threading.Thread]::CurrentThread.CurrentCulture=$savedCulture}
 
 # ==== 7. Pure function: no files =====================================================================================

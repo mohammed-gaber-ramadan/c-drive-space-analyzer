@@ -1,5 +1,14 @@
 # Validation - 1.7.0
 
+## Unreleased: Top growing locations, small changes under 0.5 MB worded neutrally (November 23, 2026)
+
+Windows 11 Pro, Windows PowerShell 5.1. Branch `claude/today-small-changes-neutral` from `main` at `c6b8f02` (PR #32). Source: owner decision 2026-11-23 (no linked issue). Every data path used an isolated `CDSA_DATA_ROOT` or a disposable fixture under `%TEMP%\cdsa-tests`.
+
+- **What changed (display and counting of Today's growth card only; no measurement change, nothing written):** growth now means an increase of **524,288 bytes (0.5 MB, 1024-based) or more**, one constant (`$script:GrowthMinBytes`) in `Modules/TopGrowers.psm1`. An increase of 1 to 524,287 bytes is a small change: no row, not counted in "N locations grew", no red; it is listed in exact bytes on a new neutral line ("Small changes under 0.5 MB, not counted as growth: …", up to three, then "and N more"). With only small changes the headline is "No location grew by 0.5 MB or more". Ranking, completeness and skipped rules, the age sentence, Likely app and Open folder are unchanged for real growers. `Format-TrendSize` is unchanged.
+- **Fixture tests, all passed:** the parse check, **Test-TopGrowers (105**, was 92: 524,287 and 524,288 bytes alone and side by side, the owner's 1,363-byte case 3 days old, a mixed pair with three growers and four small changes including a tie and "and 1 more", only-small, partial with only a small change, 1 byte, +500 bytes; one symbolic-link case skipped without administrator rights, as before), Test-GrowthAttribution (54), Test-FreeSpaceTrend (61), Test-ReleaseConsistency (12).
+- **UI self-test, passed:** **`-TodayGrowthSelfTest` (272**, was 245): the former Stale state is now **MixedStale** (Downloads +2 GB as a red row; OneDrive logs +1,363 bytes on the neutral line, not counted) and a new **SmallOnly** state (the owner's 1,363-byte case and +524,287 bytes, 3 days old: neutral headline and colour, no rows, both changes listed exactly). Every state now also checks the headline colour (red only with growers) and the small-change line. Screenshots: `Today-Growth-MixedStale.png`, `Today-Growth-SmallOnly.png`.
+- **Not checked here:** a real C: with real history, and non-English number grouping in the UI (the fixture test pins en-US; the UI follows the current culture, like the existing sizes).
+
 ## Unreleased: Top growing locations, honest about old and tiny comparisons (November 23, 2026)
 
 Windows 11 Pro, Windows PowerShell 5.1. Branch `claude/focused-faraday-288720`, rebased onto `main` at `c074b3c` (PR #30). Every data path used an isolated `CDSA_DATA_ROOT` or a disposable fixture under `%TEMP%\cdsa-tests`. Refs #31 (Open folder re-enabled after an operation).
