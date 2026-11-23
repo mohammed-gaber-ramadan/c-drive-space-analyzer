@@ -107,6 +107,7 @@ function Set-ScanningState([bool]$active) {
  (C 'CancelScan').IsEnabled=$active
  if(-not $active){$hasSafe=($script:safeRows.Count -gt 0);(C 'CleanSelected').IsEnabled=$hasSafe;(C 'CleanAll').IsEnabled=$hasSafe;(C 'SelectAllCleanup').IsEnabled=$hasSafe;(C 'ClearCleanupSelection').IsEnabled=$hasSafe}
  if(Get-Command Update-SafeCleanupRetryButton -ErrorAction SilentlyContinue){Update-SafeCleanupRetryButton $active}
+ if(-not $active -and (Get-Command Update-TodayGrowthOpenButtons -ErrorAction SilentlyContinue)){Update-TodayGrowthOpenButtons} # reapply: a missing folder or a link stays not available
 }
 function Load-ScanResults {
  $csv=Join-Path $script:scanFolder 'C-Drive-Space-Report.csv';if(-not(Test-Path $csv)){throw 'The scan process ended without creating a report.'}

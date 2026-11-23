@@ -14,7 +14,9 @@
 #      unreadable folder, no link skipped), with a whole-number byte size >= 0.
 # Anything else is "not comparable" and is counted with its reason, never repaired or guessed.
 # Growth = Current bytes - Previous bytes, greater than 0. At most 3 are shown, largest first; equal increases are ordered by
-# path (ordinal, upper-case). Sizes are logical file sizes; this module names no application (Modules\GrowthAttribution.psm1
+# path (ordinal, upper-case). Display: an increase under 1 MB, or one whose two sizes round to the same text, is shown in exact bytes
+# (and then, if the sizes round alike, so are both sizes); when the newer check is 24 hours or more old, the period line says how old.
+# Sizes are logical file sizes; this module names no application (Modules\GrowthAttribution.psm1
 # adds a separate, labelled inference on top of these rows and never changes them).
 # Read-only: files are opened for reading only; nothing is written, moved, renamed, deleted or "repaired". Links are not followed.
 Set-StrictMode -Version Latest
@@ -31,6 +33,16 @@ function Get-GrowthPathKey($Path){
     if($p -match '(^|\\)\.\.?(\\|$)'){return $null}
     $p=$p.TrimEnd('\');if($p.Length -lt 4){return $null}
     return $p.ToUpperInvariant()
+}
+
+function Format-GrowthBytes([int64]$Bytes){return ('{0:N0} byte{1}' -f $Bytes,$(if($Bytes -eq 1){''}else{'s'}))}   # exact, grouped like Format-TrendSize (current culture)
+function Get-GrowthAmountTexts($G){
+    # The increase is shown exactly when it is under 1 MB or when both sizes round to the same text; then, if the sizes round
+    # alike, the detail also gives both exact byte counts so the two sizes visibly differ. Otherwise the rounded wording is kept.
+    $a=Format-TrendSize $G.PreviousBytes;$b=Format-TrendSize $G.CurrentBytes;$same=($a -eq $b)
+    $amount=if($G.Increase -lt 1MB -or $same){Format-GrowthBytes $G.Increase}else{Format-TrendSize $G.Increase}
+    if($same){$a="$a ($(Format-GrowthBytes $G.PreviousBytes))";$b="$b ($(Format-GrowthBytes $G.CurrentBytes))"}
+    return [pscustomobject]@{Amount=$amount;Previous=$a;Current=$b}
 }
 
 function ConvertFrom-GrowthCheck($Check,[datetime]$NowUtc){
@@ -102,11 +114,13 @@ function Get-TopGrowingLocations {
     $growers.Sort($cmp)
     $shown=@($growers|Select-Object -First $Max)
     $prevText=if($prev -and $prev.Valid){Format-TrendTime $prev.TimeUtc $TimeZone}else{''};$curText=if($cur -and $cur.Valid){Format-TrendTime $cur.TimeUtc $TimeZone}else{''}
-    $rank=0;$rows=@(foreach($g in $shown){$rank++;[pscustomobject]@{Rank=$rank;Name=$g.Name;Path=$g.Path;IncreaseBytes=$g.Increase;PreviousBytes=$g.PreviousBytes;CurrentBytes=$g.CurrentBytes
+    $rank=0;$rows=@(foreach($g in $shown){$rank++;$row=[pscustomobject]@{Rank=$rank;Name=$g.Name;Path=$g.Path;IncreaseBytes=$g.Increase;PreviousBytes=$g.PreviousBytes;CurrentBytes=$g.CurrentBytes
         PreviousTimeUtc=$prev.TimeUtc;CurrentTimeUtc=$cur.TimeUtc;PreviousTimeText=$prevText;CurrentTimeText=$curText
-        IncreaseText="Grew by $(Format-TrendSize $g.Increase)";DetailText="$(Format-TrendSize $g.PreviousBytes) at $prevText, $(Format-TrendSize $g.CurrentBytes) at $curText"}})
+        AmountText='';IncreaseText='';DetailText=''};$t=Get-GrowthAmountTexts $g;$row.AmountText="+$($t.Amount)";$row.IncreaseText="Grew by $($t.Amount)";$row.DetailText="$($t.Previous) at $prevText, $($t.Current) at $curText";$row})
     $state=if($why){'NoComparable'}elseif($skipped -gt 0){'Partial'}elseif($growers.Count -eq 0){'NoGrowth'}else{'Normal'}
-    $headline='';$detail='';$periodText='';$skipText='';$moreText=''
+    $headline='';$detail='';$periodText='';$skipText='';$moreText='';$ageText='';$stale=$false
+    # Age of the newer check: the comparison can be days old although the card is opened now.
+    if($cur -and $cur.Valid){$ageText=Format-TrendDuration ($NowUtc-$cur.TimeUtc);$stale=(-not $why -and ($NowUtc-$cur.TimeUtc).TotalHours -ge 24)}
     if($skipped -gt 0){$skipText="$skipped location$(if($skipped -ne 1){'s were'}else{' was'}) not compared ($(@($reasons.Keys|ForEach-Object{"$($reasons[$_]) $_"}) -join '; '))."}
     if($state -eq 'NoComparable'){
         $headline='No comparable checks yet'
@@ -120,12 +134,13 @@ function Get-TopGrowingLocations {
     }else{
         $headline=if($growers.Count -eq 0){'No growth found'}else{"$($growers.Count) location$(if($growers.Count -ne 1){'s'}) grew$(if($growers.Count -gt $Max){"; the largest $Max shown"})"}
         $periodText="Compared the check of $prevText with the check of $curText ($(Format-TrendDuration ($cur.TimeUtc-$prev.TimeUtc)) apart), $($compared.Count) location$(if($compared.Count -ne 1){'s'}) measured completely in both."
+        if($stale){$periodText+=" The newer check is from $ageText ago. Run Check watched locations for a current comparison."}
         $detail=if($growers.Count -eq 0){"None of the $($compared.Count) comparable location$(if($compared.Count -ne 1){'s'}) is larger than at the earlier check."}else{''}
         if($growers.Count -gt $Max){$moreText="$($growers.Count-$Max) more growing location$(if(($growers.Count-$Max) -ne 1){'s'}) not shown."}
     }
     return [pscustomobject]@{State=$state;Reason=$why;FileState=$FileState;Rows=$rows;GrowerCount=$growers.Count;ComparedCount=$compared.Count;SkippedCount=$skipped;SkippedReasons=$reasons
         PreviousTimeUtc=$(if($prev -and $prev.Valid){$prev.TimeUtc}else{$null});CurrentTimeUtc=$(if($cur -and $cur.Valid){$cur.TimeUtc}else{$null})
-        Headline=$headline;Detail=$detail;PeriodText=$periodText;MoreText=$moreText;SkippedText=$skipText
+        CurrentAgeText=$ageText;IsStale=$stale;Headline=$headline;Detail=$detail;PeriodText=$periodText;MoreText=$moreText;SkippedText=$skipText
         Note='From the last two saved watched-folder checks (logical file sizes, local times); a larger size is not proof that something is wrong.'}
 }
 
