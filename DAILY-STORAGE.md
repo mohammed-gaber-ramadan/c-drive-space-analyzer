@@ -53,7 +53,14 @@ Under the measured numbers of each row, a separate grey box says either **Likely
 
 ## Application storage details
 
-Refresh Installed Programs, select an app and choose Storage details. Measurements cover its registered installation, exact app-name or publisher/app-name profile directories, recognizable OneDrive/Google Drive/Code/Cursor/Codex profiles, and registered Store package-family profiles. Broad installation roots and synchronized user-document roots are not guessed as app data. Inferred/shared associations are labeled.
+Refresh Installed Programs, select an app and choose Storage details. Or, on **Findings**, select a folder and choose **View app storage**: it is available only when the newest saved program inventory ties that folder to exactly one app, by the same rules as Today's *Likely app* (otherwise a short reason is shown beside the button, such as "No single app could be identified for this folder."). The app is checked again when you click; if it changed, you stay on Findings with an explanation. Application storage then opens with that app selected and an "Opened from Findings" line, and any earlier app's results are cleared. Nothing is measured until you choose **Measure selected app**. **Choose program** clears the line. The association is inferred from the inventory, not proof of ownership.
+
+From Findings, **Review supported cleanup** appears only after the selected app's measurement has succeeded. It is hidden again after a failure, a cancellation or a change of app, and it still only opens the existing Safe Cleanup review. If a measurement cannot start or does not complete, the page says so, keeps the app selected, shows no sizes and lets you try again. View app storage also stays disabled, with **Open Installed Programs** beside the reason, when:
+- the newest saved inventory cannot be read (Findings does not fall back to an older one; Today still does);
+- the inventory lists the app's ID more than once;
+- the inventory lists IDs that differ only in letter case.
+
+Refresh the inventory there. Today's *Likely app* label names no app for IDs that differ only in letter case, and says why. Measurements cover its registered installation, exact app-name or publisher/app-name profile directories, recognizable OneDrive/Google Drive/Code/Cursor/Codex profiles, and registered Store package-family profiles. Broad installation roots and synchronized user-document roots are not guessed as app data. Inferred/shared associations are labeled.
 
 Parent/child roots are counted once. Each file belongs to one category: recognizable Logs, recognizable Caches, or the location's Installation/Application data category. Rows show their measured root path. Logical file lengths can differ from physical allocation due to compression, sparse files, hard links or cloud storage. Do not sum different applications' totals as exclusive usage: they may share locations. Sizes do not establish recoverable space.
 

@@ -267,7 +267,17 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
   <div class="cards">
     <article class="card wide" data-s="current">
       <div class="card-top"><div class="ico"><svg><use href="#i-route"/></svg></div>
-        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Current work · implemented 2026-11-23; on main once this PR is merged; not in any release or preview yet</span><h3>Scan-to-action, increment 1: tell top consumers and cleanup opportunities apart</h3></div></div>
+        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Current work · implemented 2026-11-23; on main once this PR is merged; not in any release or preview yet</span><h3>Scan-to-action, increment 2: Findings → App storage</h3></div></div>
+      <dl class="pbv">
+        <dt>Problem</dt><dd>From a large folder in Findings, users had to find the same app again on Installed Programs to see its storage.</dd>
+        <dt>Benefit</dt><dd>One click on View app storage opens Application storage with the app selected, when the saved program inventory ties the folder to exactly one app. Nothing is measured until the user clicks Measure selected app.</dd>
+        <dt>Verify</dt><dd>Fixture tests with hand-written expected results (unique, shared, name-only, lookalike folder names, case and slashes, a junction, no inventory, a changed inventory) and a UI self-test with screenshots that checks no measurement starts on click.</dd>
+      </dl>
+      <p class="note">Read-only: no new deletion path. Opening App storage from Today's Likely app label stays its own later increment.</p>
+    </article>
+    <article class="card wide" data-s="current">
+      <div class="card-top"><div class="ico"><svg><use href="#i-route"/></svg></div>
+        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Merged to main (PR #30) · not in any release or preview yet</span><h3>Scan-to-action, increment 1: tell top consumers and cleanup opportunities apart</h3></div></div>
       <dl class="pbv">
         <dt>Problem</dt><dd>After a scan, a broad folder such as C:\Users ranks high but gives little direction, and the two Today lists can read alike.</dd>
         <dt>Benefit</dt><dd>Two visibly different lists (Top space consumers, Eligible for Safe Cleanup). A broad row shows the largest folder the same scan found inside it, with View finding and Open folder. Every row says whether it is eligible for Safe Cleanup.</dd>
@@ -298,14 +308,14 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
   <div class="cards">
     <article class="card" data-s="planned">
       <div class="card-top"><div class="ico"><svg><use href="#i-route"/></svg></div>
-        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Goes first · increment 1 is current work</span><h3>Scan-to-action journey</h3></div></div>
+        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Goes first · increment 2 (Findings → App storage) is current work</span><h3>Scan-to-action journey</h3></div></div>
       <dl class="pbv">
         <dt>Problem</dt><dd>After a scan, it's hard to tell big results from actionable ones, and people lose their place between pages.</dd>
         <dt>Benefit</dt><dd>A shorter path from "what uses space" to "what can I safely do", inside existing reviewed flows.</dd>
       </dl>
       <ol class="steps">
-        <li><span class="n">1</span><span><b>Tell top consumers and cleanup opportunities apart</b><small>Implemented 2026-11-23; on main once this PR is merged; not in any release or preview yet. Verified with fixture tests and self-test screenshots; the "ask testers" step was waived with the preview feedback.</small></span></li>
-        <li><span class="n">2</span><span><b>Carry the chosen finding or app into the right review</b><small>Verify: a self-test checks that the item is selected on each destination page. Adds no deletion path.</small></span></li>
+        <li><span class="n">1</span><span><b>Tell top consumers and cleanup opportunities apart</b><small>Merged to main (PR #30); not in any release or preview yet. Verified with fixture tests and self-test screenshots; the "ask testers" step was waived with the preview feedback.</small></span></li>
+        <li><span class="n">2</span><span><b>Carry the chosen finding or app into the right review</b><small>Findings → App storage implemented 2026-11-23; on main once its PR is merged. Today's Likely app → App storage is its own later increment. Verify: a self-test checks that the item is selected on each destination page. Adds no deletion path.</small></span></li>
         <li><span class="n">3</span><span><b>Make scope, measurement time and partial coverage clear</b><small>Verify: fixtures with known coverage show complete, partial and old states.</small></span></li>
         <li><span class="n">4</span><span><b>Explain in-use files and who holds them</b><small>Detailed below. The app names the program; it never closes it.</small></span></li>
       </ol>
@@ -509,7 +519,7 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
 </section>
 
 <footer>
-  <span>Snapshot of <span class="mono">ROADMAP.md</span>, updated 2026-11-23 (preview feedback waived; Scan-to-action increment 1).</span>
+  <span>Snapshot of <span class="mono">ROADMAP.md</span>, updated 2026-11-23 (preview feedback waived; Scan-to-action increments 1 and 2).</span>
   <span><span class="mono">ROADMAP.md</span> is authoritative. If they disagree, <span class="mono">ROADMAP.md</span> wins. Refresh this page when the roadmap's Now / Next / Later overview changes.</span>
 </footer>
 

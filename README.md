@@ -6,7 +6,7 @@ A Windows 11 storage dashboard that investigates what is using space on `C:`. Ve
 
 Double-click **Run C Drive Space Analyzer.cmd** to open the modern dashboard. Windows may show a SmartScreen notice because this is a local script, not a signed commercial executable; choose **More info → Run anyway** only if you trust the copy you received.
 
-The dashboard opens maximized on **Today**. Its navigation includes Full storage analysis, searchable Findings, Safe Cleanup, Installed Programs, Temp Files and Leftovers, Quiet monitoring, Reports & History, and About. Read-only checks run in a separate background process, display elapsed activity, disable competing actions, and can be cancelled.
+The dashboard opens maximized on **Today**. Its navigation includes Full storage analysis, searchable Findings (with **View app storage** for a folder that belongs to exactly one app in the saved program inventory), Safe Cleanup, Installed Programs, Temp Files and Leftovers, Quiet monitoring, Reports & History, and About. Read-only checks run in a separate background process, display elapsed activity, disable competing actions, and can be cancelled.
 
 During an operation, a pinned activity panel below the header stays visible independently of page scrolling. It shows current work, elapsed time, estimated stage progress and a Cancel button for read-only scans. Unknown-duration work animates until a stage estimate is available. Long gaps in worker updates are identified; only verified successful completion shows 100%. **Start new scan** always opens Full storage analysis and scrolls to its controls. Cleanup/uninstall cannot be forcibly cancelled from this panel. Completed, cancelled and failed feedback remains visible until dismissed or replaced by the next operation.
 

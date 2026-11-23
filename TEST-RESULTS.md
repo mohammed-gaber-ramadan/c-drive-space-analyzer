@@ -19,7 +19,48 @@ Windows 11 Pro, Windows PowerShell 5.1. Branch `claude/focused-faraday-288720`, 
 - **Fail before, pass after (Open folder bug):** with only the new `Set-ScanningState` line removed, `-TodayGrowthSelfTest` failed at "After the lock is released the missing folder's Open folder stays not available ... (IsEnabled True)"; with it restored, the same self-test passed.
 - **Not checked:** the packaged ZIP, `-CompanionSelfTest` (local-only), a real C: with real history, and non-English number grouping in the UI (the fixture test pins en-US; the UI follows the current culture, like the existing sizes).
 
-## Scan-to-action increment 1: tell top consumers and cleanup opportunities apart (implemented 2026-11-23; on `main` once this PR is merged; not in any release or preview yet)
+## Scan-to-action increment 2: Findings → App storage (implemented 2026-11-23; on `main` once its PR is merged; not in any release or preview yet)
+
+Windows 11 Pro 26300, Windows PowerShell 5.1. Branch `claude/s2a-inc2-findings-app-storage` from `main` at `5b2e855`. Every UI run used an isolated `CDSA_DATA_ROOT`, and every fixture lived in a disposable folder under `%TEMP%\cdsa-s2a`. Expected values come from each fixture's hand-written manifest, never from the code under test.
+
+- **What changed:** Findings has a **View app storage** button beside the search box, enabled only for a finding whose path matches exactly one program in the newest saved program inventory (Today's *Likely app* rules, `Get-FindingAppTarget` in `Modules/GrowthAttribution.psm1`). It carries the program's inventory id and record, re-checks them on click, and opens Application storage with the app selected and nothing measured.
+- **Passed on code commit `a5884b9`:**
+  - parse check of every `.ps1` and `.psm1`
+  - **Test-FindingsAppStorage: 29 checks (new).** Unique match (id carried), shared/ambiguous (two programs), installation folder, name-only (rejected), unmapped, `...\OneDrive` vs `...\OneDrivebar` and `...\Vendor.Thing_abc` vs `...\Vendor.Thing_abcd`, case and forward slashes, a real junction (never a match), no inventory, unreadable and empty inventory, duplicate id, record without an id, three stale cases (app removed, same name with a new id, a second program claims the folder), the leading-ellipsis path, `Get-GrowthAttribution`'s default output shape unchanged, every fixture file unchanged
+  - Test-GrowthAttribution 54, Test-ScanResultsView 67, Test-TopGrowers 105, Test-StorageCompanion 38, Test-CompanionWorker 10, Test-FreeSpaceTrend 61, Test-AppData 55, Test-ReleaseConsistency 12 (1.7.0)
+- **UI self-test `-FindingsAppStorageSelfTest`: 46 checks (new).** No selection → disabled; unmatched and shared rows → disabled with the explanation; a unique row → enabled; the click opens App storage with that app, the "Opened from Findings" line and no worker process, no report folder and no rows; app A's measured rows are cleared when handing off app B; Measure selected app measures the fixture (250,000 and 420,000 bytes, from the manifest); Choose program clears the line; two stale targets stay on Findings with an explanation; the operation lock disables the button; every fixture file keeps its SHA-256, length and last-write time across both handoffs and both measurements. Screenshots: `Findings-AppStorage-Enabled.png`, `Findings-AppStorage-Disabled.png`, `AppStorage-FromFindings.png`, `AppStorage-Measured.png`.
+- **Also re-run:** `-TodayScanSelfTest` (239), `-TodayGrowthSelfTest` (272), `-TodayTrendSelfTest` (65), `-CompanionSelfTest` (pass) and `-ProgressSelfTest` (22), all passed.
+- **Package:** the ZIP built from the final commit, its SHA-256 and the `-FindingsAppStorageSelfTest` run from a fresh extraction are recorded in the PR description, because this file is in the package.
+- **Not checked:** a real program inventory on a real C: (the tests use fixtures), 150% display scaling, a clean Windows VM.
+- **Owner review fixes (round 2, code commit `2697620`):**
+  - **What changed:**
+    - From Findings, Review supported cleanup appears only after the selected app's measurement succeeds.
+    - A failed start or run shows a failure message and allows a retry.
+    - Findings reads only the newest inventory (`-NewestOnly`): an unreadable one, exact-duplicate IDs and letter-case-variant IDs keep the handoff disabled, with **Open Installed Programs**.
+    - Today's Likely app reports letter-case-variant IDs as `IdConflict` instead of "only a folder name matches".
+  - **Fail-before / pass-after for the shared case-variant fix.** Two records `od` and `OD`, both "Microsoft OneDrive", with the OneDrive logs folder:
+    - `Get-GrowthAttribution` at `dcb25f5` returned `Unknown | NameOnly | Only a folder with the same name as Microsoft OneDrive was found...`.
+    - At `2697620` it returns `Unknown | IdConflict | The saved program inventory lists program IDs for this folder that differ only in letter case...`.
+  - **Test-FindingsAppStorage: 43 checks.** New:
+    - case-variant IDs, on Today and on Findings, both when both records claim the folder and when only one does;
+    - IdConflict precedence over Ambiguous and over a loose-name claim;
+    - exact duplicates and Id-less records;
+    - newest-only vs Today's fallback (malformed newest inventory, a newer folder without a results file);
+    - the click-time check.
+    - One KNOWN DEVIATION: two Id-less records whose names differ only in letter case are refused with the pre-existing NameOnly wording; the expected result was NoId. This is safe (not carried), and the inventory builder always sets an Id.
+  - **`-FindingsAppStorageSelfTest`: 83 checks.** New:
+    - cleanup hidden before measuring, shown after success, hidden after a change of app, a failure while running (worker stopped), a cancellation and a start failure (report folder cannot be created);
+    - each failure keeps the app and source line with empty results, and a retry succeeds;
+    - the case-conflict, exact-duplicate and unreadable-newest states with Open Installed Programs;
+    - Today still uses the older valid inventory;
+    - coming back to Findings re-evaluates the selected row.
+    - New screenshots: `AppStorage-MeasureFailed.png`, `Findings-AppStorage-Conflict.png`, `AppStorage-CleanupAfterMeasure.png`.
+  - **Also passed:**
+    - parse check; Test-GrowthAttribution 54, Test-ScanResultsView 67, Test-TopGrowers 105, Test-StorageCompanion 38, Test-CompanionWorker 10, Test-FreeSpaceTrend 61, Test-AppData 55, Test-ReleaseConsistency 12;
+    - self-tests `-TodayScanSelfTest` 239, `-TodayGrowthSelfTest` 272, `-CompanionSelfTest` (pass), `-ProgressSelfTest` 22.
+  - **Inventory builder:** on this PC, `Get-InstalledPrograms` returned 407 records with 0 exact and 0 case-insensitive ID collisions and 0 blank IDs, so no bug report was written.
+
+## Scan-to-action increment 1: tell top consumers and cleanup opportunities apart (implemented 2026-11-23; merged to `main` in PR #30; not in any release or preview yet)
 
 Windows 11 Pro 26300, Windows PowerShell 5.1. Branch `claude/scan-to-action-inc1-18e3b2` from `main` at `0de8d53`. Every UI run used an isolated `CDSA_DATA_ROOT`, and every fixture lived in a disposable folder under `%TEMP%\cdsa-tests`. Expected values come from each fixture's specification, written out by hand in the tests. No version change and no release.
 
