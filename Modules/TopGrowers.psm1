@@ -13,8 +13,11 @@
 #   3. in BOTH checks it exists (Exists = true) and was measured completely (Complete = true: no entry/time budget hit, no
 #      unreadable folder, no link skipped), with a whole-number byte size >= 0.
 # Anything else is "not comparable" and is counted with its reason, never repaired or guessed.
-# Growth = Current bytes - Previous bytes, greater than 0. At most 3 are shown, largest first; equal increases are ordered by
-# path (ordinal, upper-case). Display: an increase under 1 MB, or one whose two sizes round to the same text, is shown in exact bytes
+# Increase = Current bytes - Previous bytes. Growth is an increase of at least 0.5 MB ($script:GrowthMinBytes = 524,288 bytes,
+# binary units like Format-TrendSize; owner decision 2026-11-23). At most 3 growers are shown, largest first; equal increases are
+# ordered by path (ordinal, upper-case). An increase from 1 to 524,287 bytes is a "small change": it is not called growth, not
+# counted in the headline and not drawn in red, but it is still listed, in exact bytes, on its own neutral line (same order, at most 3).
+# Display: an increase under 1 MB, or one whose two sizes round to the same text, is shown in exact bytes
 # (and then, if the sizes round alike, so are both sizes); when the newer check is 24 hours or more old, the period line says how old.
 # Sizes are logical file sizes; this module names no application (Modules\GrowthAttribution.psm1
 # adds a separate, labelled inference on top of these rows and never changes them).
@@ -23,6 +26,7 @@ Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'FreeSpaceTrend.psm1')   # Format-TrendSize, ConvertTo-TrendBytes, ConvertTo-TrendTimeUtc, Format-TrendDuration
 
 $script:GrowthShowMax=3
+$script:GrowthMinBytes=[int64]524288   # 0.5 MB (1024-based): the smallest increase that is called growth (owner decision 2026-11-23)
 $script:GrowthMaxWatches=500    # bounded: watches read per check
 
 function Get-GrowthProperty($Object,[string]$Name){if($null -ne $Object -and $Object -isnot [string] -and $Object.PSObject.Properties[$Name]){return $Object.$Name};return $null}
@@ -80,7 +84,8 @@ function Read-WatchedCheckPair {
 
 function Get-TopGrowingLocations {
     # Pure: the two saved checks (raw objects from Read-WatchedCheckPair, or tests) -> what Today shows.
-    # States: NoComparable (fewer than two comparable readings of any location), NoGrowth (comparable readings, none grew),
+    # States: NoComparable (fewer than two comparable readings of any location), NoGrowth (comparable readings, none grew by
+    # 0.5 MB or more; small changes may still be listed),
     # Normal (1..3 growing locations; every watched location was comparable), Partial (comparable readings exist but some
     # locations were skipped; Growers may be empty, and the headline then says so).
     param($Current,$Previous,[string]$FileState='Read',[datetime]$NowUtc=[datetime]::UtcNow,[TimeZoneInfo]$TimeZone=[TimeZoneInfo]::Local,[int]$Max=$script:GrowthShowMax)
@@ -109,16 +114,19 @@ function Get-TopGrowingLocations {
         if($compared.Count -eq 0){$why='NoOverlap'}
     }
     $skipped=$skipCount.N
-    $growers=[Collections.Generic.List[object]]::new();foreach($x in $compared){if($x.Increase -gt 0){$growers.Add($x)}}
+    $growers=[Collections.Generic.List[object]]::new();$small=[Collections.Generic.List[object]]::new()
+    foreach($x in $compared){if($x.Increase -ge $script:GrowthMinBytes){$growers.Add($x)}elseif($x.Increase -gt 0){$small.Add($x)}}
     $cmp=[Comparison[object]]{param($a,$b) if($a.Increase -ne $b.Increase){return $(if($a.Increase -gt $b.Increase){-1}else{1})};return [string]::CompareOrdinal($a.Key,$b.Key)}
-    $growers.Sort($cmp)
+    $growers.Sort($cmp);$small.Sort($cmp)
+    $smallRows=@(foreach($s in @($small|Select-Object -First $Max)){[pscustomobject]@{Name=$s.Name;Path=$s.Path;IncreaseBytes=$s.Increase;PreviousBytes=$s.PreviousBytes;CurrentBytes=$s.CurrentBytes;AmountText="+$(Format-GrowthBytes $s.Increase)"}})
     $shown=@($growers|Select-Object -First $Max)
     $prevText=if($prev -and $prev.Valid){Format-TrendTime $prev.TimeUtc $TimeZone}else{''};$curText=if($cur -and $cur.Valid){Format-TrendTime $cur.TimeUtc $TimeZone}else{''}
     $rank=0;$rows=@(foreach($g in $shown){$rank++;$row=[pscustomobject]@{Rank=$rank;Name=$g.Name;Path=$g.Path;IncreaseBytes=$g.Increase;PreviousBytes=$g.PreviousBytes;CurrentBytes=$g.CurrentBytes
         PreviousTimeUtc=$prev.TimeUtc;CurrentTimeUtc=$cur.TimeUtc;PreviousTimeText=$prevText;CurrentTimeText=$curText
         AmountText='';IncreaseText='';DetailText=''};$t=Get-GrowthAmountTexts $g;$row.AmountText="+$($t.Amount)";$row.IncreaseText="Grew by $($t.Amount)";$row.DetailText="$($t.Previous) at $prevText, $($t.Current) at $curText";$row})
     $state=if($why){'NoComparable'}elseif($skipped -gt 0){'Partial'}elseif($growers.Count -eq 0){'NoGrowth'}else{'Normal'}
-    $headline='';$detail='';$periodText='';$skipText='';$moreText='';$ageText='';$stale=$false
+    $headline='';$detail='';$periodText='';$skipText='';$moreText='';$smallText='';$ageText='';$stale=$false
+    $minText='{0:N1} MB' -f ($script:GrowthMinBytes/1MB)   # the threshold's label, from the one constant, in the current culture like the other sizes
     # Age of the newer check: the comparison can be days old although the card is opened now.
     if($cur -and $cur.Valid){$ageText=Format-TrendDuration ($NowUtc-$cur.TimeUtc);$stale=(-not $why -and ($NowUtc-$cur.TimeUtc).TotalHours -ge 24)}
     if($skipped -gt 0){$skipText="$skipped location$(if($skipped -ne 1){'s were'}else{' was'}) not compared ($(@($reasons.Keys|ForEach-Object{"$($reasons[$_]) $_"}) -join '; '))."}
@@ -132,13 +140,14 @@ function Get-TopGrowingLocations {
             'NoOverlap'{"No location was measured completely in both of the last two checks (from $prevText and $curText). Run Check watched locations again; growth needs two complete checks of the same location."}
         }
     }else{
-        $headline=if($growers.Count -eq 0){'No growth found'}else{"$($growers.Count) location$(if($growers.Count -ne 1){'s'}) grew$(if($growers.Count -gt $Max){"; the largest $Max shown"})"}
+        $headline=if($growers.Count -eq 0 -and $small.Count -gt 0){"No location grew by $minText or more"}elseif($growers.Count -eq 0){'No growth found'}else{"$($growers.Count) location$(if($growers.Count -ne 1){'s'}) grew$(if($growers.Count -gt $Max){"; the largest $Max shown"})"}
         $periodText="Compared the check of $prevText with the check of $curText ($(Format-TrendDuration ($cur.TimeUtc-$prev.TimeUtc)) apart), $($compared.Count) location$(if($compared.Count -ne 1){'s'}) measured completely in both."
         if($stale){$periodText+=" The newer check is from $ageText ago. Run Check watched locations for a current comparison."}
-        $detail=if($growers.Count -eq 0){"None of the $($compared.Count) comparable location$(if($compared.Count -ne 1){'s'}) is larger than at the earlier check."}else{''}
+        $detail=if($growers.Count -eq 0 -and $small.Count -gt 0){"None of the $($compared.Count) comparable location$(if($compared.Count -ne 1){'s'}) is larger by $minText or more than at the earlier check."}elseif($growers.Count -eq 0){"None of the $($compared.Count) comparable location$(if($compared.Count -ne 1){'s'}) is larger than at the earlier check."}else{''}
+        if($small.Count -gt 0){$smallText="Small changes under $minText, not counted as growth: $(@($smallRows|ForEach-Object{"$($_.Name) ($($_.AmountText))"}) -join '; ')$(if($small.Count -gt $Max){" and $($small.Count-$Max) more"})."}
         if($growers.Count -gt $Max){$moreText="$($growers.Count-$Max) more growing location$(if(($growers.Count-$Max) -ne 1){'s'}) not shown."}
     }
-    return [pscustomobject]@{State=$state;Reason=$why;FileState=$FileState;Rows=$rows;GrowerCount=$growers.Count;ComparedCount=$compared.Count;SkippedCount=$skipped;SkippedReasons=$reasons
+    return [pscustomobject]@{State=$state;Reason=$why;FileState=$FileState;Rows=$rows;GrowerCount=$growers.Count;SmallChanges=$smallRows;SmallChangeCount=$small.Count;SmallChangesText=$smallText;GrowthMinBytes=$script:GrowthMinBytes;ComparedCount=$compared.Count;SkippedCount=$skipped;SkippedReasons=$reasons
         PreviousTimeUtc=$(if($prev -and $prev.Valid){$prev.TimeUtc}else{$null});CurrentTimeUtc=$(if($cur -and $cur.Valid){$cur.TimeUtc}else{$null})
         CurrentAgeText=$ageText;IsStale=$stale;Headline=$headline;Detail=$detail;PeriodText=$periodText;MoreText=$moreText;SkippedText=$skipText
         Note='From the last two saved watched-folder checks (logical file sizes, local times); a larger size is not proof that something is wrong.'}
