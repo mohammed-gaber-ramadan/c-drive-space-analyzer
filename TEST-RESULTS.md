@@ -1,5 +1,21 @@
 # Validation - 1.7.0
 
+## Scan-to-action increment 1: tell top consumers and cleanup opportunities apart (November 23, 2026; on `main` after merge, unreleased)
+
+Windows 11 Pro 26300, Windows PowerShell 5.1. Branch `claude/scan-to-action-inc1-18e3b2` from `main` at `0de8d53`. Every UI run used an isolated `CDSA_DATA_ROOT`, and every fixture lived in a disposable folder under `%TEMP%\cdsa-tests`. Expected values come from each fixture's specification, written out by hand in the tests. No version change and no release.
+
+- **What changed:** Today's two lists are renamed and visibly distinct (*Top space consumers* and *Eligible for Safe Cleanup*). A broad row shows *Largest inside, found by this scan* (`Get-ScanResultLargestInside`, `Modules/ScanResults.psm1`) with View finding and Open folder on that folder's own finding. Every row states its Safe Cleanup relation (`Get-ScanResultEligibility`). Only rows of the completed scan are used; the one file-system read is the read-only link-ancestor check (`Test-NoReparseAncestor`) on suggested paths. `Modules/SafeCleanup.psm1`, `Modules/CleanupPolicy.psm1` and `SafeCleanup-Worker.ps1` are unchanged.
+- **Passed on the working tree of this change:**
+  - the parse check of every `.ps1` and `.psm1`, plus an XML parse of `Views/Today.xaml`
+  - **Test-ScanResultsView: 57 checks** (was 29). New: a broad parent leads to the right specific descendant, a listed row inside another gets its own suggestion, ties (sibling order, case, equal-size child), exactly 25% vs just below, a "descendant" larger than its parent, unreadable sizes, eligibility relations (eligible and listed, eligible beyond the shown options, part of an eligible location, contains eligible locations, not eligible), ranking unchanged by the suggestions, and a real junction in a disposable folder that is never suggested (with a control run that shows the filter is what blocks it)
+  - Test-SafeCleanup: 94 checks, 1 skipped (the file-symlink case, which needs symlink rights), 0 known deviations
+  - Test-ReleaseConsistency: 12 checks for 1.7.0
+  - Test-BuildRelease: 146 checks (normal checkout and git worktree, 51 archive entries)
+- **UI self-test `-TodayScanSelfTest`: 234 checks** (was 176). New: "Largest inside" for every listed fixture folder matches the specification (Main, Data and Videos lead to `Data\Videos\Raw`; Raw has none; Local leads to `Local\Temp`, which is eligible and is the same location as in the eligible list); the broad folder's "Contains 4 locations eligible for Safe Cleanup" line; Open folder and View finding on each suggestion select exactly that scan row; the top list offers no Review cleanup; a row for the fixture's real junction added to the loaded findings is never suggested; the fixture is unchanged after every action. New screenshots: `Today-LargestInside.png` and `Findings-From-LargestInside.png`, next to the existing ones.
+- **Also re-run because `Views/Today.xaml` changed:** `-TodayTrendSelfTest` (65 checks), `-TodayGrowthSelfTest` (209) and `-ProgressSelfTest` (22), all passed.
+- **Package:** the ZIP built from the final commit, its SHA-256 and the `-TodayScanSelfTest` run from a fresh extraction are recorded in the PR description, because this file is in the package.
+- **Not checked:** 150% display scaling, a clean Windows VM, a real C: scan (the self-tests use fixtures), and the owner's own judgement of the two lists (the planned "ask testers" check was waived with the preview feedback on 2026-11-23).
+
 ## 1.7.0 private preview 1 (November 21, 2026)
 
 Windows 11 Pro 26200, Windows PowerShell 5.1. Branch `claude/preview-1-7-67f531`, cut from `main` at `24dfb58` (PR #22). The version is `1.7.0` with a `Channel` marker of `private preview 1` in `Version.json`; the package is built with `-Label preview1-private`. Every data path used an isolated `CDSA_DATA_ROOT` or a disposable fixture under the worktree's gitignored `artifacts\` folder. The commit, ZIP name, SHA-256 and file list are in the PR description, because a file cannot contain the hash of the commit that includes it.

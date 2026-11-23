@@ -82,6 +82,17 @@ function Assert-TopList([object[]]$Expected,[string]$Label){
     }
     Assert-Today (@((D 'TodayTopSpace').ItemsSource).Count -eq $Expected.Count) "$Label is bound to the visible list"
 }
+function Assert-TodayInside([object[]]$Top,[string]$Label){
+    # "Largest inside" for each listed fixture folder, written out from the specification (see the Main phase comment).
+    $expected=@{'Main'='Main\Data\Videos\Raw';'Main\Data'='Main\Data\Videos\Raw';'Main\Data\Videos'='Main\Data\Videos\Raw';'Main\Data\Videos\Raw'='';'Main\Local'='Main\Local\Temp'}
+    foreach($item in @($Top)){
+        $rel=$item.Path.Substring($script:tst.Base.Length).TrimStart('\')
+        Assert-Today ($expected.ContainsKey($rel)) "$Label`: listed folder $rel is one the specification expects"
+        $want=$expected[$rel]
+        if($want){Assert-Today ($item.Inside -and $item.Inside.Path -ieq (Join-Path $script:tst.Base $want) -and $item.Inside.Bytes -eq (Get-ExpectedTotals 'Main')[(Join-Path $script:tst.Base $want)] -and $item.Inside.Name -and -not $item.Inside.Name.Contains('\') -and $item.Inside.Text -like "$($item.Inside.Name), *% of $($item.Name))") "$Label`: largest inside $rel is $want (actual '$(if($item.Inside){$item.Inside.Path})')"}
+        else{Assert-Today ($null -eq $item.Inside) "$Label`: $rel has no folder inside that reaches 25% of it"}
+    }
+}
 function Start-TodayTestScan([string]$Target,[string]$NextPhase){
     $script:SelfTestTarget=$Target  # Start-Analysis scans only this folder in self-tests (-TargetPaths)
     Show-Page 7 'Today';Invoke-TodayTestButton (D 'TodayScanDrive')
@@ -157,7 +168,19 @@ $todayTestTimer.Add_Tick({
             Assert-Today ((D 'TodayCleanupEstimate').Text -eq ('Up to {0:N1} MB in 4 locations' -f 12.75)) "The estimate is labelled as an upper estimate ('$((D 'TodayCleanupEstimate').Text)')"
             Assert-Today ((D 'TodayCleanupNote').Text -like 'Estimate:*Nothing is deleted until you review and confirm.*') 'The estimate explains what it is and that nothing is deleted yet'
             Assert-Today (@($options|Where-Object{$_.Path -like '*SomeApp*' -or $_.Path -like '*\Temp\sub'}).Count -eq 0) 'A folder merely named Cache, and a folder inside an approved root, are not offered'
+            # Scan-to-action increment 1: "Largest inside" (expected from the specification: drill into the largest folder
+            # inside while it holds at least 25% of the listed folder). Main 43 MB (25% = 10.75): Data 29.75 -> Videos 21
+            # -> Raw 12 -> Raw. Data 29.75 and Videos 21 also lead to Raw. Raw has nothing inside. Local 9 (25% = 2.25):
+            # Temp 6, then Temp\sub 2 is below 2.25, so Temp (an approved root, eligible).
+            Assert-TodayInside $top 'Main'
+            $main=@($top|Where-Object{$_.Path -ieq $script:tst.Main})[0]
+            Assert-Today ($main.EligibilityState -eq 'Contains' -and $main.EligibilityText -eq ('Not eligible itself. Contains 4 locations eligible for Safe Cleanup (up to {0:N1} MB).' -f 12.75)) "The broad folder says how much eligible cleanup it contains ('$($main.EligibilityText)')"
+            $local=@($top|Where-Object{$_.Path -ieq (Join-Path $script:tst.Main 'Local')})[0]
+            Assert-Today ($local.Inside.EligibilityState -eq 'Eligible' -and $local.Inside.EligibilityText -eq 'Eligible for Safe Cleanup: listed under Eligible for Safe Cleanup.' -and @($options|Where-Object{$_.Path -ieq $local.Inside.Path}).Count -eq 1) 'An eligible "largest inside" says so and is the same location as in the eligible list'
+            Assert-Today (@($options|Where-Object{$_.EligibilityText -ne 'Eligible for Safe Cleanup'}).Count -eq 0) 'Every row of the eligible list is marked eligible'
+            Assert-Today (@($top|Where-Object{$_.Path -ieq (Join-Path $script:tst.Main 'Data')})[0].EligibilityState -eq 'No') 'A folder containing only a look-alike "Cache" is not eligible and contains no eligible location'
             Save-TodayShot 'Today-Results'
+            (D 'TodayTopSpace').BringIntoView();Save-TodayShot 'Today-LargestInside'
             # Every action, through the real template buttons.
             foreach($item in $top){
                 $before=$script:tst.Opened.Count;Invoke-TodayTestButton (Get-RowButton 'TodayTopSpace' $item 'OpenFolder')
@@ -165,7 +188,30 @@ $todayTestTimer.Add_Tick({
                 Invoke-TodayTestButton (Get-RowButton 'TodayTopSpace' $item 'ViewFinding')
                 Assert-Today ($mainTabs.SelectedIndex -eq 1 -and $findingsGrid.SelectedItem -and [string]$findingsGrid.SelectedItem.Path -ceq $item.Path) "View finding selects exactly $($item.Path) on Findings"
                 if($item.Rank -eq 2){Save-TodayShot 'Findings-From-Today'}
+                if(-not $item.Inside){continue}
+                # Largest inside: the same navigation, on the suggested descendant's own scan row.
+                $inside=$item.Inside;$before=$script:tst.Opened.Count;Invoke-TodayTestButton (Get-RowButton 'TodayTopSpace' $inside 'OpenFolder')
+                Assert-Today ($script:tst.Opened.Count -eq $before+1 -and $script:tst.Opened[$before].Path -ceq $inside.Path -and -not $script:tst.Opened[$before].IsFile) "Largest inside of $($item.Name): Open folder opens exactly $($inside.Path)"
+                Invoke-TodayTestButton (Get-RowButton 'TodayTopSpace' $inside 'ViewFinding')
+                Assert-Today ($mainTabs.SelectedIndex -eq 1 -and $findingsGrid.SelectedItem -and [object]::ReferenceEquals($findingsGrid.SelectedItem,$inside.Row)) "Largest inside of $($item.Name): View finding selects exactly that scan row ($($inside.Path))"
+                if($item.Rank -eq 1){Save-TodayShot 'Findings-From-LargestInside'}
             }
+            Assert-Today (@(Get-RowButtons 'TodayTopSpace'|Where-Object{[string]$_.Tag -eq 'ReviewCleanup'}).Count -eq 0) 'Top space consumers offer no Review cleanup button (navigation only)'
+            # A junction is never suggested. The engine never reports paths through links (asserted above), so a row for
+            # the real junction Main\Data\LinkToVideos is added to the loaded findings: 25 MB would make it Data's (and
+            # Main's) largest inside if it were followed. The UI's link check must skip it; then the real rows are restored.
+            $link=Join-Path $script:tst.Main 'Data\LinkToVideos'
+            if([IO.Directory]::Exists($link)){
+                $realRows=$script:allRows
+                try{
+                    $script:allRows=@($realRows)+@([pscustomobject]@{Selected=$false;Size='25 MB';Bytes=[string](25*$MB);PercentOfC='';Safety='Review first';Source='Recursive largest folder';Category='Large folder';Path=$link;Recommendation='';CleanupEligible='No'})
+                    Update-TodayScanResults
+                    Assert-Today (@($script:todayScan.Summary.TopSpace|Where-Object{$_.Inside -and $_.Inside.Path -like '*LinkToVideos*'}).Count -eq 0) 'A junction row inside the broad folder is never suggested as largest inside'
+                    Assert-TodayInside @($script:todayScan.Summary.TopSpace|Where-Object{$_.Path -notlike '*LinkToVideos*'}) 'Main (with a junction row added)'
+                }finally{$script:allRows=$realRows;Update-TodayScanResults}
+            }
+            Assert-TodayInside @($script:todayScan.Summary.TopSpace) 'Main (restored)'
+            $top=@($script:todayScan.Summary.TopSpace);$options=@($script:todayScan.Summary.CleanupOptions)
             @($script:safeRows)[-1].Selected=$true  # a stale tick elsewhere must not ride along
             foreach($item in $options){
                 $before=$script:tst.Opened.Count;Invoke-TodayTestButton (Get-RowButton 'TodayCleanupOptions' $item 'OpenFolder')

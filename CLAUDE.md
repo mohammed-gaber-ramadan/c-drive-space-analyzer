@@ -32,7 +32,7 @@ Read before changing behaviour: `ARCHITECTURE.md`, `SAFETY-MODEL.md`, `CONTRIBUT
 | `Run C Drive Space Analyzer.cmd` | STA launcher for the WPF dashboard |
 | `C-Drive-Space-Analyzer-UI.ps1` | Main WPF shell (inline XAML), full-scan page, findings, Safe Cleanup, reports, self-test switches. Dot-sources the files below. |
 | `Activity-UI.ps1` | Pinned activity/progress panel shared by all operations |
-| `TodayScan-UI.ps1` / `Modules/ScanResults.psm1` | Today's one-click read-only scan and results card (two ranked lists with navigation-only actions) and its pure model |
+| `TodayScan-UI.ps1` / `Modules/ScanResults.psm1` | Today's one-click read-only scan and results card (Top space consumers with "Largest inside" hints, and Eligible for Safe Cleanup; navigation-only actions) and its pure model |
 | `Modules/FreeSpaceTrend.psm1` | Today's C: free-space trend: read-only over saved snapshots and watched-folder checks (validation, duplicates, gaps), drawn by `Update-TodayTrend` in `Companion-UI.ps1` |
 | `Modules/TopGrowers.psm1` | Today's top growing watched locations: read-only over the latest two saved watched-folder checks in `Quiet-State.json` (complete + comparable rule, ranking, states), drawn by `Update-TodayGrowth` in `Companion-UI.ps1` |
 | `Modules/GrowthAttribution.psm1` | Today's "Likely app" label on growth rows: a pure, labelled inference (`Get-GrowthAttribution`) from App storage's existing app-to-location associations (`Get-ProgramAssociations` over the saved program inventory, `Read-LatestProgramInventory`). Exact/contained path match on whole segments, Known or Package basis only, exactly one program, never a link; otherwise Unknown with a reason. Never changes the growth rows |

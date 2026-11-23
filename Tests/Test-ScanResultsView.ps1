@@ -88,4 +88,92 @@ try{
     Assert (Test-ApprovedCleanupRoot (Join-Path $real 'CrashDumps')) 'A real approved root in the fixture is eligible'
     Assert (-not (Test-ApprovedCleanupRoot (Join-Path $real 'CrashDumps\sub'))) 'A folder inside an approved root is not itself an approved root'
 }finally{$env:LOCALAPPDATA=$oldLocal;$env:APPDATA=$oldRoaming;if(Test-Path -LiteralPath $TestDirectory){cmd.exe /c rmdir /s /q "$TestDirectory" 2>$null|Out-Null}}
+
+# 7. Largest inside (scan-to-action increment 1). Expected suggestions are written out by hand from each case's rows:
+#    drill into the largest row inside, while it still holds at least 25% of the listed row; equal sizes go by path order.
+$rows=@(
+    (Row 'C:\Users' (400*$MB) 'No' 'C: top-level area'),
+    (Row 'C:\Users\Ann' (380*$MB)),
+    (Row 'C:\Users\Ann\AppData' (300*$MB)),
+    (Row 'C:\Users\Ann\AppData\Local' (260*$MB) 'No' 'Local AppData'),
+    (Row 'C:\Users\Ann\AppData\Local\Docker' (150*$MB)),
+    (Row 'C:\Users\Ann\AppData\Local\Docker\wsl' (90*$MB)),
+    (Row 'C:\Users\Ann\AppData\Local\Temp' (60*$MB) 'Yes' 'User temporary files'),
+    (Row 'C:\Users\Ann\Videos' (70*$MB)),
+    (Row 'C:\Windows' (100*$MB) 'No' 'C: top-level area'),
+    (Row 'C:\Windows\Logs' (20*$MB))
+)
+$s=Get-ScanResultsSummary -Rows $rows -TopCount 6
+$u=@($s.TopSpace|Where-Object{$_.Path -eq 'C:\Users'})[0]
+# Users 400: 25% = 100 MB. Ann 380 -> AppData 300 -> Local 260 -> Docker 150 -> wsl 90 is below 100, so stop at Docker.
+Assert ($u.Inside -and $u.Inside.Path -eq 'C:\Users\Ann\AppData\Local\Docker' -and $u.Inside.Bytes -eq 150*$MB) "A broad parent leads to the most specific large descendant (actual '$(if($u.Inside){$u.Inside.Path})')"
+Assert ($u.Inside.SharePercent -eq 38 -and $u.Inside.Text -eq ('Docker, {0:N1} MB (38% of Users)' -f 150)) "The suggestion names the location, its size and its share of the listed row ('$($u.Inside.Text)')"
+Assert ($u.Inside.Row -and [object]::ReferenceEquals($u.Inside.Row,$rows[4])) 'The suggestion is the scan row itself (navigation uses its exact path)'
+# Windows 100: 25% = 25 MB; Logs 20 is below, so no suggestion.
+$w=@($s.TopSpace|Where-Object{$_.Path -eq 'C:\Windows'})[0]
+Assert ($null -eq $w.Inside) 'No suggestion when no descendant reaches the threshold'
+# Ann 380 (25% = 95): AppData 300 -> Local 260 -> Docker 150 -> wsl 90 < 95, stop at Docker.
+$a=@($s.TopSpace|Where-Object{$_.Path -eq 'C:\Users\Ann'})[0]
+Assert ($a.Inside.Path -eq 'C:\Users\Ann\AppData\Local\Docker') 'A listed row inside another gets its own suggestion'
+$d=@($s.TopSpace|Where-Object{$_.Path -eq 'C:\Users\Ann\AppData\Local\Docker'})
+if($d.Count){Assert ($d[0].Inside.Path -eq 'C:\Users\Ann\AppData\Local\Docker\wsl') 'Docker 150 (25% = 37.5) leads to wsl 90'}
+# Eligibility relations, from the rows' own policy verdicts.
+Assert ($u.EligibilityState -eq 'Contains' -and $u.EligibilityText -eq ('Not eligible itself. Contains 1 location eligible for Safe Cleanup (up to {0:N1} MB).' -f 60)) "A broad folder says how much eligible cleanup it contains ('$($u.EligibilityText)')"
+Assert ($w.EligibilityState -eq 'No' -and $w.EligibilityText -like 'Not eligible for Safe Cleanup*') 'A folder with no eligible location says it is not eligible'
+Assert ($u.Inside.EligibilityState -eq 'No') 'Docker (not an approved root) is not shown as eligible'
+Assert (-not (Test-ScanResultInside 'C:\Users\Ann\AppData\Local\Docker' 'C:\Users\Ann\AppData\Local\Temp')) 'Docker is not inside Temp'
+
+# Ties: equal-size siblings go by path order; an equal-size child continues the drill.
+$rows=@((Row 'C:\P' (100*$MB)),(Row 'C:\P\Zeta' (40*$MB)),(Row 'C:\P\Alpha' (40*$MB)),(Row 'C:\P\Alpha\Inner' (40*$MB)),(Row 'C:\P\Zeta\Deep' (39*$MB)))
+$s=Get-ScanResultsSummary -Rows $rows -TopCount 1
+Assert ($s.TopSpace[0].Inside.Path -eq 'C:\P\Alpha\Inner') "Tie: Alpha before Zeta by path order, then Alpha's equal-size child (actual '$($s.TopSpace[0].Inside.Path)')"
+$rows=@((Row 'C:\Q' (10*$MB)),(Row 'C:\Q\b' (5*$MB)),(Row 'c:\q\A' (5*$MB)))
+$s=Get-ScanResultsSummary -Rows $rows -TopCount 1
+Assert ($s.TopSpace[0].Inside.Path -ceq 'c:\q\A') 'Tie order ignores letter case and keeps the row''s exact path'
+# Exactly at the threshold counts; just below does not. A "descendant" larger than its folder is never suggested.
+$s=Get-ScanResultsSummary -Rows @((Row 'C:\R' (100*$MB)),(Row 'C:\R\x' (25*$MB))) -TopCount 1
+Assert ($s.TopSpace[0].Inside.Path -eq 'C:\R\x') 'A descendant holding exactly 25% is suggested'
+$s=Get-ScanResultsSummary -Rows @((Row 'C:\R' (100*$MB)),(Row 'C:\R\x' (25*$MB-1))) -TopCount 1
+Assert ($null -eq $s.TopSpace[0].Inside) 'A descendant just below 25% is not suggested'
+$s=Get-ScanResultsSummary -Rows @((Row 'C:\R' (100*$MB)),(Row 'C:\R\big' (150*$MB)),(Row 'C:\R2' (90*$MB))) -TopCount 3
+Assert ($null -eq @($s.TopSpace|Where-Object{$_.Path -eq 'C:\R'})[0].Inside) 'A row larger than its parent (another measurement) is never suggested'
+Assert ($null -eq @($s.TopSpace|Where-Object{$_.Path -eq 'C:\R2'})[0].Inside) 'A look-alike sibling (C:\R2 vs C:\R\...) is not inside'
+$s=Get-ScanResultsSummary -Rows @((Row 'C:\S' (100*$MB)),(Row 'C:\S\n' 'n/a'),(Row 'C:\S\m' (-1)))
+Assert ($null -eq $s.TopSpace[0].Inside) 'Rows without a readable size are never suggested'
+
+# An eligible location stays eligible, is identified in the eligible list, and is named as eligible where it is suggested.
+$rows=@((Row 'C:\Users\Bo\AppData\Local' (100*$MB) 'No' 'Local AppData'),(Row 'C:\Users\Bo\AppData\Local\Temp' (70*$MB) 'Yes' 'User temporary files'),(Row 'C:\Users\Bo\AppData\Local\Temp\x' (50*$MB)),(Row 'C:\Users\Bo\AppData\Local\CrashDumps' (5*$MB) 'Yes' 'Crash dumps'))
+$s=Get-ScanResultsSummary -Rows $rows -TopCount 2
+$l=$s.TopSpace[0];$t=$s.TopSpace[1]
+Assert ($l.Inside.Path -eq 'C:\Users\Bo\AppData\Local\Temp\x') 'Local 100 -> Temp 70 -> Temp\x 50 (both at least 25 MB)'
+Assert ($l.Inside.EligibilityState -eq 'PartOf' -and $l.Inside.EligibilityText -eq 'Part of User temporary files, which is eligible for Safe Cleanup.') "A suggestion inside an eligible location says so ('$($l.Inside.EligibilityText)')"
+Assert ($t.Path -eq 'C:\Users\Bo\AppData\Local\Temp' -and $t.Eligible -and $t.EligibilityState -eq 'Eligible' -and $t.EligibilityText -eq 'Eligible for Safe Cleanup: listed under Eligible for Safe Cleanup.') 'An eligible top row stays eligible and points to the eligible list'
+Assert ((@($s.CleanupOptions|ForEach-Object Path) -join '|') -eq 'C:\Users\Bo\AppData\Local\Temp|C:\Users\Bo\AppData\Local\CrashDumps' -and @($s.CleanupOptions|Where-Object{$_.EligibilityText -ne 'Eligible for Safe Cleanup'}).Count -eq 0) 'The eligible list identifies both eligible locations'
+Assert ($s.CleanupEstimateBytes -eq 75*$MB) 'The cleanup estimate is unchanged by the suggestions (70 + 5 MB)'
+$s=Get-ScanResultsSummary -Rows @((Row 'C:\E' (100*$MB)),(Row 'C:\E\Temp' (60*$MB) 'Yes')) -TopCount 1 -CleanupCount 0
+Assert ($s.TopSpace[0].Inside.EligibilityState -eq 'Eligible' -and $s.TopSpace[0].Inside.EligibilityText -eq 'Eligible for Safe Cleanup: shown on the Safe Cleanup page.') 'An eligible suggestion beyond the shown options points to the Safe Cleanup page'
+# The suggestion never changes the lists themselves (same as before increment 1).
+$s1=Get-ScanResultsSummary -Rows $rows -TopCount 2;$s2=Get-ScanResultsSummary -Rows $rows -TopCount 2 -InsideShare 2
+Assert ((@($s1.TopSpace|ForEach-Object Path) -join '|') -eq (@($s2.TopSpace|ForEach-Object Path) -join '|') -and $null -eq $s2.TopSpace[0].Inside) 'Suggestions do not change ranking (an impossible threshold only removes them)'
+
+# 8. A junction inside the broad folder is never suggested (real link in a disposable folder; the filter is the same
+#    Test-NoReparseAncestor the UI passes). The rows model a report that (wrongly) lists a path under the link.
+Import-Module (Join-Path $root 'Modules\ProgramMaintenance.psm1') -Force
+$junctionRoot=Join-Path $TestDirectory 'Junction'
+try{
+    $broad=Join-Path $junctionRoot 'Broad';$realChild=Join-Path $broad 'RealData';$target=Join-Path $junctionRoot 'Elsewhere';$link=Join-Path $broad 'LinkToElsewhere'
+    [void][IO.Directory]::CreateDirectory((Join-Path $realChild 'Inner'));[void][IO.Directory]::CreateDirectory((Join-Path $target 'Deep'))
+    $null=& cmd.exe /c mklink /J "$link" "$target" 2>&1
+    if(([IO.File]::GetAttributes($link) -band [IO.FileAttributes]::ReparsePoint) -ne 0){
+        $filter={param([string]$Path) Test-NoReparseAncestor $Path}
+        $rows=@((Row $broad (100*$MB)),(Row $link (80*$MB)),(Row (Join-Path $link 'Deep') (70*$MB)),(Row $realChild (40*$MB)),(Row (Join-Path $realChild 'Inner') (30*$MB)))
+        $s=Get-ScanResultsSummary -Rows $rows -TopCount 1 -PathFilter $filter
+        Assert ($s.TopSpace[0].Inside.Path -eq (Join-Path $realChild 'Inner')) "The junction and the path under it are skipped; the real descendant is suggested (actual '$($s.TopSpace[0].Inside.Path)')"
+        $s=Get-ScanResultsSummary -Rows @((Row $broad (100*$MB)),(Row $link (80*$MB)),(Row (Join-Path $link 'Deep') (70*$MB))) -TopCount 1 -PathFilter $filter
+        Assert ($null -eq $s.TopSpace[0].Inside) 'With only link paths inside, there is no suggestion'
+        $s=Get-ScanResultsSummary -Rows $rows -TopCount 1
+        Assert ($s.TopSpace[0].Inside.Path -eq (Join-Path $link 'Deep')) 'Control: without the filter the model would follow the row order, so the filter is what blocks the link'
+    }else{Write-Host 'KNOWN DEVIATION: expected a junction fixture vs actual none (mklink failed); junction suggestion case not covered'}
+    Assert ([IO.Directory]::Exists($target) -and [IO.Directory]::Exists((Join-Path $target 'Deep'))) 'The junction target is untouched'
+}finally{if(Test-Path -LiteralPath $TestDirectory){cmd.exe /c rmdir /s /q "$TestDirectory" 2>$null|Out-Null}}
 Write-Host "$script:passed scan results checks passed."

@@ -64,15 +64,59 @@ function Get-ScanResultBytes($Row){
     return [int64]-1
 }
 
+function Get-ScanResultLargestInside {
+    # Scan-to-action increment 1: the most specific large location the SAME scan already measured inside one listed row.
+    # It uses only the scan's rows: no file system reads of its own and no new measurement. Drill-down from the row:
+    # step into the largest row strictly inside the current one, as long as that row still holds at least MinimumShare
+    # of the listed row's size; stop when no row inside qualifies. Equal sizes: alphabetical path order (ignoring
+    # case) decides (a parent before its equal-size child, so the drill continues into the child). A row larger than the folder it is inside
+    # comes from a different measurement and is never suggested. PathFilter (optional, supplied by the UI as the
+    # link-ancestor check) rejects a candidate and everything inside it, so a location reached through a junction or
+    # symbolic link is never suggested; the next largest real descendant is tried instead.
+    param($Entry,[object[]]$Entries=@(),[double]$MinimumShare=0.25,[scriptblock]$PathFilter=$null)
+    if($null -eq $Entry -or $Entry.Bytes -le 0){return $null}
+    $minimum=[int64][math]::Ceiling($Entry.Bytes*$MinimumShare)
+    $pool=@(@($Entries)|Where-Object{$_ -and $_.Bytes -ge $minimum -and $_.Bytes -gt 0 -and $_.Bytes -le $Entry.Bytes -and (Test-ScanResultInside $_.Row.Path $Entry.Row.Path)}|Sort-Object @{e={$_.Bytes};Descending=$true},@{e={$_.Key};Descending=$false})
+    $rejected=[Collections.Generic.List[string]]::new();$current=$Entry;$chosen=$null
+    while($true){
+        $next=$null
+        foreach($candidate in $pool){
+            if($candidate.Bytes -gt $current.Bytes -or -not (Test-ScanResultInside $candidate.Row.Path $current.Row.Path)){continue}
+            if(@($rejected|Where-Object{$candidate.Key -eq $_ -or (Test-ScanResultInside $candidate.Key $_)}).Count){continue}
+            if($PathFilter -and -not [bool](& $PathFilter ([string]$candidate.Row.Path))){$rejected.Add($candidate.Key);continue}
+            $next=$candidate;break
+        }
+        if(-not $next){break}
+        $current=$next;$chosen=$next
+    }
+    return $chosen
+}
+
+function Get-ScanResultEligibility([string]$Path,[bool]$Eligible,[object[]]$Outer=@(),[object[]]$Shown=@()){
+    # How one location relates to Safe Cleanup, from the policy verdict the rows already carry (never decided here).
+    # Outer: the outermost eligible entries; Shown: the options listed on Today. State: Eligible, PartOf, Contains, No.
+    $parent=$null;foreach($o in @($Outer)){if(Test-ScanResultInside $Path $o.Row.Path){$parent=$o;break}}
+    if($parent){return [pscustomobject]@{State='PartOf';Text="Part of $(Get-ScanResultName $parent.Row), which is eligible for Safe Cleanup."}}
+    if($Eligible){
+        $listed=@(@($Shown)|Where-Object{(ConvertTo-ScanResultKey $_.Path) -eq (ConvertTo-ScanResultKey $Path)}).Count -gt 0
+        return [pscustomobject]@{State='Eligible';Text=$(if($listed){'Eligible for Safe Cleanup: listed under Eligible for Safe Cleanup.'}else{'Eligible for Safe Cleanup: shown on the Safe Cleanup page.'})}
+    }
+    $inside=@(@($Outer)|Where-Object{Test-ScanResultInside $_.Row.Path $Path})
+    if($inside.Count){[int64]$sum=0;foreach($o in $inside){$sum+=$o.Bytes};return [pscustomobject]@{State='Contains';Text="Not eligible itself. Contains $($inside.Count) location$(if($inside.Count -ne 1){'s'}) eligible for Safe Cleanup (up to $(Format-ScanResultSize $sum))."}}
+    return [pscustomobject]@{State='No';Text='Not eligible for Safe Cleanup: inspect it before deciding.'}
+}
+
 function Get-ScanResultsSummary {
     # Rows: the loaded scan findings (Path, Bytes, Source, Category, Safety, CleanupEligible). Returns:
     #  TopSpace       - the largest measured areas, ranked. Sizes overlap (a folder includes the folders inside it),
-    #                   so they are never added together; a row inside a larger listed row says so.
+    #                   so they are never added together; a row inside a larger listed row says so. Each row also
+    #                   carries Inside (Get-ScanResultLargestInside, or $null) and its Safe Cleanup eligibility.
     #  CleanupOptions - cleanup-eligible locations, ranked. A location inside another eligible location is not listed
     #                   separately and is counted once (inside its parent), matching Safe Cleanup's own "already
     #                   covered" rule.
     #  CleanupEstimateBytes - sum over the outermost eligible locations only (all of them, not just the shown ones).
-    param([object[]]$Rows=@(),[int64]$AccessIssues=0,[int]$TopCount=5,[int]$CleanupCount=5)
+    # PathFilter is passed to Get-ScanResultLargestInside only; InsideShare is its minimum share of the listed row.
+    param([object[]]$Rows=@(),[int64]$AccessIssues=0,[int]$TopCount=5,[int]$CleanupCount=5,[double]$InsideShare=0.25,[scriptblock]$PathFilter=$null)
     $seen=@{};$valid=[Collections.Generic.List[object]]::new()
     $index=0
     foreach($row in @($Rows)){
@@ -87,16 +131,6 @@ function Get-ScanResultsSummary {
     # not reliable for ties: Sort-Object is not stable in Windows PowerShell 5.1), then the scan's order.
     $ranked=@($valid|Sort-Object @{e={$_.Bytes};Descending=$true},@{e={$_.Key.Length};Descending=$false},@{e={$_.Order};Descending=$false})
 
-    # What uses the most space: drive roots are not an answer ("C:\" contains everything), unmeasured rows are skipped.
-    $top=[Collections.Generic.List[object]]::new()
-    foreach($entry in $ranked){
-        if($top.Count -ge $TopCount){break}
-        if($entry.Bytes -le 0 -or $entry.Key -match '^[A-Z]:\\?$'){continue}
-        $parent=$null;foreach($shown in $top){if(Test-ScanResultInside $entry.Row.Path $shown.Path){$parent=$shown;break}}
-        $note=if($parent){"Part of $($parent.Name) above - not extra space"}else{''}
-        $top.Add([pscustomobject]@{Rank=$top.Count+1;Name=(Get-ScanResultName $entry.Row);Size=(Format-ScanResultSize $entry.Bytes);Bytes=$entry.Bytes;Path=[string]$entry.Row.Path;DisplayPath=(Get-ScanResultDisplayPath ([string]$entry.Row.Path));Detail=[string]$(if($entry.Row.PSObject.Properties['Category']){$entry.Row.Category}else{''});Safety=[string]$(if($entry.Row.PSObject.Properties['Safety']){$entry.Row.Safety}else{''});InsideNote=$note;Eligible=$entry.Eligible;Row=$entry.Row})
-    }
-
     # Safe cleanup options: outermost eligible locations only; nested eligible ones are already inside their parent.
     $eligibleRows=@($ranked|Where-Object{$_.Eligible -and $_.Bytes -ge 0})
     $outer=[Collections.Generic.List[object]]::new();$nested=0
@@ -107,7 +141,24 @@ function Get-ScanResultsSummary {
     [int64]$estimate=0;foreach($entry in $outer){$estimate+=$entry.Bytes}
     $options=[Collections.Generic.List[object]]::new()
     foreach($entry in @($outer|Select-Object -First $CleanupCount)){
-        $options.Add([pscustomobject]@{Rank=$options.Count+1;Name=(Get-ScanResultName $entry.Row);Size=(Format-ScanResultSize $entry.Bytes);Bytes=$entry.Bytes;Path=[string]$entry.Row.Path;DisplayPath=(Get-ScanResultDisplayPath ([string]$entry.Row.Path));Detail=[string]$(if($entry.Row.PSObject.Properties['Category']){$entry.Row.Category}else{''});InsideNote='';Eligible=$true;Row=$entry.Row})
+        $options.Add([pscustomobject]@{Rank=$options.Count+1;Name=(Get-ScanResultName $entry.Row);Size=(Format-ScanResultSize $entry.Bytes);Bytes=$entry.Bytes;Path=[string]$entry.Row.Path;DisplayPath=(Get-ScanResultDisplayPath ([string]$entry.Row.Path));Detail=[string]$(if($entry.Row.PSObject.Properties['Category']){$entry.Row.Category}else{''});InsideNote='';Eligible=$true;EligibilityState='Eligible';EligibilityText='Eligible for Safe Cleanup';Row=$entry.Row})
+    }
+
+    # Top space consumers: drive roots are not an answer ("C:\" contains everything), unmeasured rows are skipped.
+    $top=[Collections.Generic.List[object]]::new()
+    foreach($entry in $ranked){
+        if($top.Count -ge $TopCount){break}
+        if($entry.Bytes -le 0 -or $entry.Key -match '^[A-Z]:\\?$'){continue}
+        $parent=$null;foreach($shown in $top){if(Test-ScanResultInside $entry.Row.Path $shown.Path){$parent=$shown;break}}
+        $note=if($parent){"Part of $($parent.Name) above - not extra space"}else{''}
+        $name=Get-ScanResultName $entry.Row;$eligibility=Get-ScanResultEligibility ([string]$entry.Row.Path) $entry.Eligible $outer.ToArray() $options.ToArray()
+        # Largest inside: a navigation hint only. Its own eligibility comes from its row's policy verdict, like any row.
+        $inside=$null;$found=Get-ScanResultLargestInside -Entry $entry -Entries $valid.ToArray() -MinimumShare $InsideShare -PathFilter $PathFilter
+        if($found){
+            $share=[int][math]::Round(100.0*$found.Bytes/$entry.Bytes,[MidpointRounding]::AwayFromZero);$insideName=Get-ScanResultName $found.Row;$insideEligibility=Get-ScanResultEligibility ([string]$found.Row.Path) $found.Eligible $outer.ToArray() $options.ToArray()
+            $inside=[pscustomobject]@{Name=$insideName;Size=(Format-ScanResultSize $found.Bytes);Bytes=$found.Bytes;Path=[string]$found.Row.Path;DisplayPath=(Get-ScanResultDisplayPath ([string]$found.Row.Path) 56);SharePercent=$share;Text="$insideName, $(Format-ScanResultSize $found.Bytes) ($share% of $name)";Eligible=$found.Eligible;EligibilityState=$insideEligibility.State;EligibilityText=$insideEligibility.Text;Row=$found.Row}
+        }
+        $top.Add([pscustomobject]@{Rank=$top.Count+1;Name=$name;Size=(Format-ScanResultSize $entry.Bytes);Bytes=$entry.Bytes;Path=[string]$entry.Row.Path;DisplayPath=(Get-ScanResultDisplayPath ([string]$entry.Row.Path));Detail=[string]$(if($entry.Row.PSObject.Properties['Category']){$entry.Row.Category}else{''});Safety=[string]$(if($entry.Row.PSObject.Properties['Safety']){$entry.Row.Safety}else{''});InsideNote=$note;Eligible=$entry.Eligible;EligibilityState=$eligibility.State;EligibilityText=$eligibility.Text;Inside=$inside;Row=$entry.Row})
     }
     $estimateText=if($outer.Count){"Up to $(Format-ScanResultSize $estimate) in $($outer.Count) location$(if($outer.Count -ne 1){'s'})"}else{'Nothing to clean safely'}
     # Coverage of a COMPLETED scan (1.6.1 wording): a calm headline, with the skipped-folder count in a details line.
@@ -124,4 +175,4 @@ function Get-ScanResultsSummary {
     }
 }
 
-Export-ModuleMember -Function Format-ScanResultSize,ConvertTo-ScanResultKey,Test-ScanResultInside,Get-ScanResultName,Get-ScanResultDisplayPath,Get-ScanResultBytes,Get-ScanResultsSummary
+Export-ModuleMember -Function Format-ScanResultSize,ConvertTo-ScanResultKey,Test-ScanResultInside,Get-ScanResultName,Get-ScanResultDisplayPath,Get-ScanResultBytes,Get-ScanResultLargestInside,Get-ScanResultEligibility,Get-ScanResultsSummary
