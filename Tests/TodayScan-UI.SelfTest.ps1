@@ -235,48 +235,26 @@ $todayTestTimer.Add_Tick({
             Assert-Today ($message.Contains($first) -and @(@($script:todayScan.Summary.CleanupOptions)|Select-Object -Skip 1|Where-Object{$message.Contains($_.Path)}).Count -eq 0) 'The confirmation lists only the location chosen on Today'
             Assert-Today ($script:activity.State -eq 'Cancelled' -and (C 'ActivityMessage').Text -like '*not confirmed. Nothing was deleted.*') 'Declining the confirmation deletes nothing'
             Assert-FixtureUnchanged 'after declining the cleanup confirmation'
-            Assert-Today ((D 'TodayCleanupEstimate').Text -like 'Up to*') 'A declined review does not mark Today out of date'
-            Update-SafeCleanupRows ([pscustomobject]@{Locations=@()})  # the hook a finished Safe Cleanup run calls
-            Assert-Today ((D 'TodayCleanupEstimate').Text -like 'Measured before the cleanup at *' -and (D 'TodayCleanupNote').Text -like '*out of date*Scan again*') 'After a cleanup run, Today marks its cleanup sizes as out of date'
-            # Review finding (follow-up): Top space consumers (sizes, Largest inside, eligibility notes) are marked too.
-            Assert-Today ((D 'TodayTopStale').Visibility -eq 'Visible' -and (D 'TodayTopStaleTitle').Text -like 'Out of date: a Safe Cleanup run finished at *, after this scan.' -and (D 'TodayTopStaleNote').Text -like "*sizes, the 'Largest inside' folders and the eligibility notes*Scan again*") 'After a cleanup run, Top space consumers is marked out of date too'
-            Assert-Today (@($script:todayScan.Summary.TopSpace|Where-Object{$_.Inside}).Count -ge 1 -and (D 'TodayTopSpace').Visibility -eq 'Visible') 'The earlier results stay visible under the out-of-date notice (wording only, nothing re-measured)'
-            Assert-FixtureUnchanged 'after marking Today out of date'
-            Show-Page 7 'Today';(D 'TodayTopStale').BringIntoView();Save-TodayShot 'Today-OutOfDate'
-            Show-Page 2 'Safe Cleanup';Invoke-TodayTestButton (C 'NavToday')
-            Assert-Today (-not (Test-AnyOperationActive)) 'Returning to Today after a run with no reported removals does not scan'
-            # A reported removal refreshes exactly on return. Cancel keeps the earlier results labelled.
-            Update-SafeCleanupRows ([pscustomobject]@{Locations=@();DeletedFiles=1})
-            Show-Page 2 'Safe Cleanup'
-            Assert-Today (-not (Test-AnyOperationActive)) 'Safe Cleanup remains idle until the user returns to Today'
-            Invoke-TodayTestButton (C 'NavToday')
-            Assert-Today ($script:todayScan.State -eq 'Running' -and $mainTabs.SelectedIndex -eq 7) 'Returning to Today after confirmed removals starts its read-only scan'
+            Assert-Today ((D 'TodayCleanupEstimate').Text -like 'Up to*' -and (D 'TodayResultsPanel').Visibility -eq 'Visible') 'A declined review keeps Today scan results'
+            Start-TodayTestScan $script:tst.Main 'Confirm'
             Assert-Today ((D 'TodayScanCoverage').Text -like 'Showing the earlier scan from *. No unreadable folders were recorded*') 'While a new scan runs, the earlier coverage line names the earlier scan'
             Invoke-TodayTestButton (C 'CancelActivity')
             Assert-Today ($script:activity.State -eq 'Cancelled' -and (D 'TodayScanStatus').Foreground.ToString() -eq '#FF526277' -and (D 'TodayScanStatus').Text -like 'Scan cancelled at *earlier scan at*') 'Cancelling with earlier results: grey status that points to the earlier scan'
             Assert-Today ((D 'TodayScanCoverage').Text -like 'Showing the earlier scan from *' -and (D 'TodayScanCoverage').Text -notlike '*Scan complete*' -and (D 'TodayResultsPanel').Visibility -eq 'Visible') 'Cancelling with earlier results keeps them, labelled as earlier, never "Scan complete"'
-            Assert-Today ((D 'TodayTopStale').Visibility -eq 'Visible') 'Cancelling an automatic refresh keeps the cleanup-stale warning'
-            Show-Page 2 'Safe Cleanup';Invoke-TodayTestButton (C 'NavToday')
-            Assert-Today (-not (Test-AnyOperationActive)) 'After cancelling, returning to Today does not retry automatically'
             Save-TodayStateLook 'CancelledEarlier'
             # Engine failure: the earlier results stay, clearly labelled.
             $failure=Join-Path $script:tst.Base 'Failing-Engine.ps1';[IO.File]::WriteAllText($failure,'exit 3');$script:enginePath=$failure
-            Update-SafeCleanupRows ([pscustomobject]@{Locations=@();DeletedFiles=2})
-            Show-Page 2 'Safe Cleanup';Invoke-TodayTestButton (C 'NavToday')
-            $script:tst.Phase='Failed';$script:tst.PhaseStarted=[datetime]::UtcNow
+            Start-TodayTestScan $script:tst.Main 'Failed'
         }
         'Failed'{
             if(-not (Test-ScanFinished)){return}
             $script:enginePath=$script:tst.OriginalEngine
             Assert-Today ($script:activity.State -eq 'Failed' -and (D 'TodayScanStatus').Text -like 'The scan did not finish*Nothing was changed.*earlier scan at*') 'A failed scan says so and labels the results as from the earlier scan'
-            Assert-Today ((D 'TodayTopStale').Visibility -eq 'Visible') 'A failed scan keeps the out-of-date notice on the earlier results'
             Assert-Today ((D 'TodayResultsPanel').Visibility -eq 'Visible' -and @($script:todayScan.Summary.CleanupOptions).Count -eq 4) 'Earlier results stay available after a failed scan'
             Assert-Today ((D 'TodayScanStatus').Foreground.ToString() -eq '#FFB42318') 'A failed scan has its own (red) styling'
             Assert-Today ((D 'TodayScanCoverage').Text -like 'Showing the earlier scan from *. No unreadable folders were recorded*' -and (D 'TodayScanCoverage').Text -notlike '*Scan complete*') 'After a failed scan the coverage line names the earlier scan, never "Scan complete"'
             Save-TodayStateLook 'Failed';Save-TodayShot 'Today-Failed'
-            Show-Page 2 'Safe Cleanup';Invoke-TodayTestButton (C 'NavToday')
-            Assert-Today (-not (Test-AnyOperationActive)) 'After a failed refresh, returning to Today does not start another one'
-            # Simulate confirmed cleanup of the two test-owned Temp files, then scan the same fixture again.
+            # Simulate confirmed cleanup of two test-owned Temp files with an independently known result.
             $removed=@('Main\Local\Temp\a.tmp','Main\Local\Temp\sub\b.tmp')
             foreach($rel in $removed){
                 $path=Join-Path $script:tst.Base $rel
@@ -284,20 +262,33 @@ $todayTestTimer.Add_Tick({
                 $script:tst.Manifest.Remove($path)
             }
             $script:fixtureFiles=@($script:fixtureFiles|Where-Object{$_[0] -notin $removed})
-            Update-SafeCleanupRows ([pscustomobject]@{Locations=@();DeletedFiles=$removed.Count})
+            $when=[datetimeoffset]'2026-11-24T12:34:00+00:00'
+            $cleanupView=Get-SafeCleanupResultView -Finished ([pscustomobject]@{Outcome='Completed';When=$when.ToString('o');DeletedFiles=2;DeletedBytes=(6*$MB)}) -Locations @()
+            $findingsBefore=$findingsGrid.ItemsSource
+            Update-SafeCleanupRows $cleanupView
+            Show-SafeCleanupResults $cleanupView
+            Assert-Today ((D 'TodayResultsPanel').Visibility -eq 'Collapsed' -and $null -eq $script:todayScan.Summary -and $null -eq $script:todayScan.Completed) 'Today clears and hides its pre-cleanup scan results'
+            Assert-Today ([object]::ReferenceEquals($findingsBefore,$findingsGrid.ItemsSource)) 'Resetting Today leaves the separate findings data available'
             Show-Page 2 'Safe Cleanup';Invoke-TodayTestButton (C 'NavToday')
-            $script:tst.Phase='Refreshed';$script:tst.PhaseStarted=[datetime]::UtcNow
+            Assert-Today ($mainTabs.SelectedIndex -eq 7 -and $script:todayScan.State -eq 'Idle' -and -not (Test-AnyOperationActive) -and (D 'TodayScanDrive').IsEnabled) 'Returning to Today keeps it ready for a manual scan without starting one'
+            Assert-Today ((D 'TodayLastCleanup').Visibility -eq 'Visible' -and (D 'TodayLastCleanupWhen').Text -eq ('Finished '+$when.LocalDateTime.ToString('yyyy-MM-dd HH:mm')) -and (D 'TodayLastCleanupText').Text -match '2 files deleted \(6(?:[.,]0+)? MB\)') 'Today shows the cleanup date, measured deletion count and size'
+            Save-TodayShot 'Today-AfterCleanup'
+            Invoke-TodayTestButton (D 'TodayViewCleanupResult')
+            Assert-Today ($mainTabs.SelectedIndex -eq 2 -and (CR 'ResultsCard').Visibility -eq 'Visible' -and -not (Test-AnyOperationActive)) 'View cleanup results opens the existing report without starting work'
+            Invoke-TodayTestButton (C 'NavToday')
+            Assert-Today (-not (Test-AnyOperationActive) -and (D 'TodayResultsPanel').Visibility -eq 'Collapsed') 'Repeated visits also remain idle and hide the earlier results'
+            Start-TodayTestScan $script:tst.Main 'Refreshed'
         }
         'Refreshed'{
             if(-not (Test-ScanFinished)){return}
-            Assert-Today ($script:activity.State -eq 'Complete' -and $mainTabs.SelectedIndex -eq 7) 'Automatic refresh completes on Today'
-            Assert-Today ((D 'TodayTopStale').Visibility -eq 'Collapsed') 'Only a completed refresh clears the stale warning'
-            Assert-TopList (Get-ExpectedTop 'Main' 3 $MB) 'Automatically refreshed Top space consumers'
+            Assert-Today ($script:activity.State -eq 'Complete' -and $mainTabs.SelectedIndex -eq 7 -and (D 'TodayResultsPanel').Visibility -eq 'Visible') 'A completed manual scan restores fresh results on Today'
+            Assert-TopList (Get-ExpectedTop 'Main' 3 $MB) 'Manually refreshed Top space consumers'
             $options=@($script:todayScan.Summary.CleanupOptions)
-            Assert-Today ($options.Count -eq 3 -and @($options|Where-Object Path -EQ (Join-Path $script:tst.Main 'Local\Temp')).Count -eq 0) 'Automatic refresh drops the cleaned Temp row and preserves the other cleanup options'
-            Assert-FixtureUnchanged 'after the automatic refresh'
-            # This manual scan uses Full storage analysis options and satisfies another pending refresh.
-            Update-SafeCleanupRows ([pscustomobject]@{Locations=@();DeletedFiles=1})
+            Assert-Today ($options.Count -eq 3 -and @($options|Where-Object Path -EQ (Join-Path $script:tst.Main 'Local\Temp')).Count -eq 0) 'The manual scan drops the cleaned Temp row and preserves the other cleanup options'
+            Assert-FixtureUnchanged 'after the manual scan'
+            $partialView=Get-SafeCleanupResultView -Finished ([pscustomobject]@{Outcome='Partial';When='2026-11-24T12:35:00+00:00';DeletedFiles=0;DeletedBytes=0;FailedFiles=1}) -Locations @()
+            Update-SafeCleanupRows $partialView
+            Assert-Today ((D 'TodayResultsPanel').Visibility -eq 'Collapsed' -and (D 'TodayLastCleanupText').Text -like '*some items remain*0 files deleted*') 'A reported partial cleanup with no deletions also clears Today and shows its actual outcome'
             $script:SelfTestTarget=Join-Path $script:tst.Main 'Data';(C 'MinSizeText').Text='1';(C 'DepthCombo').SelectedIndex=2
             Show-Page 0 'Full storage analysis';Invoke-TodayTestButton (C 'StartScan')
             Assert-Today ($mainTabs.SelectedIndex -eq 0) 'A scan started from Full storage analysis stays on that page'
@@ -307,13 +298,12 @@ $todayTestTimer.Add_Tick({
             if(-not (Test-ScanFinished)){return}
             Assert-Today ($script:activity.State -eq 'Complete' -and $mainTabs.SelectedIndex -eq 0) 'The scan without cleanup candidates completed on Full storage analysis'
             Assert-Today ((D 'TodayScanStatus').Text -like 'Scan finished at*') 'Today was updated by the scan started from Full storage analysis'
-            Assert-Today ((D 'TodayTopStale').Visibility -eq 'Collapsed') 'A new completed scan clears the out-of-date notice on Top space consumers'
             Assert-TopList (Get-ExpectedTop 'Main\Data' 3 $MB) 'No-cleanup scan: What uses the most space'
             Assert-Today (@($script:todayScan.Summary.CleanupOptions).Count -eq 0 -and $script:todayScan.Summary.CleanupEstimateBytes -eq 0) 'No cleanup option and no estimate when nothing is eligible'
             Assert-Today ((D 'TodayCleanupEstimate').Text -eq 'Nothing to clean safely' -and (D 'TodayCleanupEmpty').Visibility -eq 'Visible' -and (D 'TodayCleanupEmpty').Text -like '*minimum folder size (1 MB)*') 'The empty state explains why there is nothing to clean'
             Assert-Today (@($script:safeRows).Count -eq 0 -and -not (C 'CleanSelected').IsEnabled) 'Safe Cleanup has nothing selectable'
             Invoke-TodayTestButton (C 'NavToday')
-            Assert-Today (-not (Test-AnyOperationActive)) 'A completed manual scan clears the pending automatic refresh'
+            Assert-Today (-not (Test-AnyOperationActive)) 'Returning to Today after the manual scan stays idle'
             Save-TodayShot 'Today-NoCleanup'
             Assert-FixtureUnchanged 'after the no-cleanup scan'
             # Partial coverage: one folder is unreadable for the current user (deny list/read on a test-owned folder).
