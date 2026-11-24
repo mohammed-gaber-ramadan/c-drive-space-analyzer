@@ -1,5 +1,10 @@
 # Validation - 1.7.0
 
+## Unreleased: refresh Today on return after Safe Cleanup (issue #36)
+
+- After Safe Cleanup reports removed files, the next visit to Today runs the existing read-only Today scan once. An unsuccessful or cancelled refresh keeps the previous results marked out of date. Runs without confirmed file removals, including empty-folder-only cleanup, keep the existing stale warning and manual scan option.
+- **Fail before / pass after:** On base commit `96f67de` with the new Today UI checks, `-TodayScanSelfTest` failed at check 188 because returning to Today after reported removals did not start a scan. With the fix, all 265 checks passed in Windows PowerShell 5.1 with disposable data. The new checks cover idle Safe Cleanup, the no-op path, cancellation and failure without an automatic retry, refreshed measurements on the same fixture after two test files are removed, and a manual scan satisfying a pending refresh. The scan left the remaining fixture files unchanged.
+
 ## Unreleased: Top growing locations, small changes under 0.5 MB worded neutrally (November 23, 2026)
 
 Windows 11 Pro, Windows PowerShell 5.1. Branch `claude/today-small-changes-neutral` from `main` at `c6b8f02` (PR #32). Source: owner decision 2026-11-23 (no linked issue). Every data path used an isolated `CDSA_DATA_ROOT` or a disposable fixture under `%TEMP%\cdsa-tests`.

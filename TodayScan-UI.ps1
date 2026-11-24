@@ -9,7 +9,7 @@
 # measured inside it (Get-ScanResultLargestInside), with the same Open folder / View finding navigation. Each row also
 # says how it relates to Safe Cleanup (eligible, part of an eligible location, contains some, or not eligible).
 Import-Module (Join-Path $PSScriptRoot 'Modules\ScanResults.psm1') -Force
-$script:todayScan=[pscustomobject]@{Summary=$null;Completed=$null;Options=$null;State='Idle';CoverageShown=''}
+$script:todayScan=[pscustomobject]@{Summary=$null;Completed=$null;Options=$null;State='Idle';CoverageShown='';CleanupRefreshPending=$false}
 # Test seams (replaced only by Tests\TodayScan-UI.SelfTest.ps1).
 $script:todayOpenLocation={param([string]$Path,[bool]$IsFile) if($IsFile){Start-Process explorer.exe -ArgumentList ('/select,"'+$Path+'"')}else{Start-Process explorer.exe -ArgumentList ('"'+$Path+'"')}}
 $script:todayNotify={param($Message,$Title) [void][Windows.MessageBox]::Show($Message,$Title)}
@@ -53,11 +53,10 @@ function Read-TodayScanSummaryFile([string]$Folder){
     return $null
 }
 function Get-TodaySummaryValue($File,[string]$Name,$Default){if($File -and $File.PSObject.Properties[$Name]){return $File.$Name};return $Default}
-function Set-TodayCleanupStale {
-    # Called after a Safe Cleanup run (Update-SafeCleanupRows): every size on Today was measured before it. Wording only:
-    # nothing is measured again. Both lists say so (Top space consumers, its "Largest inside" and eligibility notes
-    # included); a new scan clears it (Update-TodayScanResults).
+function Set-TodayCleanupStale([switch]$FilesRemoved) {
+    # The current scan predates cleanup. Keep it visible and labelled until a new scan supplies results.
     if(-not $script:todayScan.Summary){return}
+    if($FilesRemoved){$script:todayScan.CleanupRefreshPending=$true}
     if(@($script:todayScan.Summary.TopSpace).Count){
         $at=(Get-Date).ToString('HH:mm')
         (D 'TodayTopStaleTitle').Text="Out of date: a Safe Cleanup run finished at $at, after this scan."
@@ -67,6 +66,15 @@ function Set-TodayCleanupStale {
     if(-not @($script:todayScan.Summary.CleanupOptions).Count){return}
     (D 'TodayCleanupEstimate').Text="Measured before the cleanup at $((Get-Date).ToString('HH:mm'))";(D 'TodayCleanupEstimate').Foreground='#8A5A00'
     (D 'TodayCleanupNote').Text='A Safe Cleanup run finished after this scan, so these sizes are out of date. Scan again for current sizes; Review cleanup still re-measures before anything is deleted.'
+}
+function Invoke-PendingTodayCleanupRefresh {
+    if(-not $script:todayScan.CleanupRefreshPending -or (Test-AnyOperationActive)){return}
+    # One attempt per cleanup. A failed or cancelled scan keeps the old sizes labelled and the manual scan available.
+    $script:todayScan.CleanupRefreshPending=$false
+    Start-Analysis 'Today'
+    if($script:todayScan.State -eq 'Running'){
+        (D 'TodayScanStatus').Text='Refreshing Today after Safe Cleanup (read-only). Progress and Cancel are shown at the top of the window.'
+    }
 }
 function Update-TodayScanResults {
     # Rebuilds both lists from the findings that Load-ScanResults just loaded ($script:allRows, CleanupEligible set by
@@ -103,6 +111,7 @@ function Update-TodayScanResults {
     $how=if($file -and $null -ne $depth){"folders of at least $minimum MB, $depth level$(if([int]$depth -ne 1){'s'}) deep$(if(Get-TodaySummaryValue $file 'FullDriveTree' $false){', full C: folder tree'})"}else{'options not recorded'}
     (D 'TodayScanWhen').Text="Measured $($script:todayScan.Completed.ToString('yyyy-MM-dd HH:mm')) ($how). $($summary.FindingCount) findings in total. Sizes do not change until you scan again."
     (D 'TodayResultsPanel').Visibility='Visible'
+    $script:todayScan.CleanupRefreshPending=$false
 }
 function Find-TodayScanRow([object[]]$Rows,[string]$Path){
     $key=ConvertTo-ScanResultKey $Path

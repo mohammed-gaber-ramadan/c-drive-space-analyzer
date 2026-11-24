@@ -177,7 +177,9 @@ function Update-SafeCleanupRows($View){
     $unmeasured=@($View.Locations|Where-Object{$_.Remaining -notlike '* in *'}).Count
     $note=if($unmeasured){" Locations marked 'Not measured', 'Not touched' or 'Unknown' were not re-measured."}else{''}
     (C 'CleanupSummary').Text=$(if($count){"$count cleanup-eligible location(s). Sizes of finished locations were re-measured after the last cleanup ($((Get-Date).ToString('HH:mm'))).$note"}else{'No cleanup-eligible items loaded.'})
-    if(Get-Command Set-TodayCleanupStale -ErrorAction SilentlyContinue){Set-TodayCleanupStale}
+    if(Get-Command Set-TodayCleanupStale -ErrorAction SilentlyContinue){
+        Set-TodayCleanupStale -FilesRemoved:($View.PSObject.Properties['DeletedFiles'] -and $View.DeletedFiles -gt 0)
+    }
 }
 
 (CR 'ResultDismiss').Add_Click({Hide-SafeCleanupResults})
