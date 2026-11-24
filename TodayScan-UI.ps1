@@ -9,7 +9,9 @@
 # measured inside it (Get-ScanResultLargestInside), with the same Open folder / View finding navigation. Each row also
 # says how it relates to Safe Cleanup (eligible, part of an eligible location, contains some, or not eligible).
 Import-Module (Join-Path $PSScriptRoot 'Modules\ScanResults.psm1') -Force
-$script:todayScan=[pscustomobject]@{Summary=$null;Completed=$null;Options=$null;State='Idle';CoverageShown=''}
+# Completed marks that results are on screen (when they were loaded); it is never shown. Record is the scan's own
+# Scan-Summary.json (or $null when missing/malformed): the summary block's time, scope and coverage come only from it.
+$script:todayScan=[pscustomobject]@{Summary=$null;Completed=$null;Record=$null;View=$null;State='Idle'}
 # Test seams (replaced only by Tests\TodayScan-UI.SelfTest.ps1).
 $script:todayOpenLocation={param([string]$Path,[bool]$IsFile) if($IsFile){Start-Process explorer.exe -ArgumentList ('/select,"'+$Path+'"')}else{Start-Process explorer.exe -ArgumentList ('"'+$Path+'"')}}
 $script:todayNotify={param($Message,$Title) [void][Windows.MessageBox]::Show($Message,$Title)}
@@ -27,7 +29,9 @@ function Update-TodayScanDefaults {
 function Set-TodayScanStatus([string]$State,[string]$Message=''){
     # Called by the scan flow (C-Drive-Space-Analyzer-UI.ps1) for every scan, whichever page started it.
     $script:todayScan.State=$State;$now=(Get-Date).ToString('HH:mm')
-    $earlier=if($script:todayScan.Completed){" The results below are from the earlier scan at $($script:todayScan.Completed.ToString('HH:mm'))."}else{''}
+    # Earlier results are named by their recorded measurement time, never by when they were loaded.
+    $earlierView=if($script:todayScan.Completed){Get-ScanSummaryView -Summary $script:todayScan.Record}else{$null}
+    $earlier=if(-not $earlierView){''}elseif($earlierView.TimeKnown){" The results below are from the earlier scan measured $($earlierView.MeasuredWhen)."}else{' The results below are from an earlier scan (its time is unavailable).'}
     (D 'TodayScanStatus').Text=switch($State){
         'Running'{'Scanning C: (read-only). Progress and Cancel are shown at the top of the window.'}
         'Complete'{"Scan finished at $now. Nothing was deleted or changed."}
@@ -38,25 +42,27 @@ function Set-TodayScanStatus([string]$State,[string]$Message=''){
     # Each outcome looks different: complete (green), cancelled (neutral grey), failed (red), running (default).
     (D 'TodayScanStatus').Foreground=switch($State){'Complete'{'#18864B'}'Cancelled'{'#526277'}'Failed'{'#B42318'}default{'#33445C'}}
     (D 'TodayScanStatus').FontWeight=$(if($State -eq 'Failed'){'SemiBold'}else{'Normal'})
-    # Earlier results stay visible while a new scan runs and after it fails or is cancelled; their coverage line must
-    # not read as the new scan's. It repeats exactly what was shown for that scan (including "coverage unknown").
-    if($State -in 'Running','Failed','Cancelled' -and $script:todayScan.Completed -and $script:todayScan.CoverageShown){
-        $earlierCoverage=([string]$script:todayScan.CoverageShown) -replace '^Scan complete\.\s*',''
-        (D 'TodayScanCoverage').Text="Showing the earlier scan from $($script:todayScan.Completed.ToString('HH:mm')). $earlierCoverage"
-    }
+    # Earlier results stay visible while a new scan runs and after it fails or is cancelled; the summary block must not
+    # read as the new scan's. It keeps the earlier scan's recorded time, scope and coverage under an "earlier" headline.
+    if($State -in 'Running','Failed','Cancelled' -and $script:todayScan.Completed){Show-TodayScanSummary $State}
+}
+function Show-TodayScanSummary([string]$State){
+    # The three-line summary block above the result lists (Get-ScanSummaryView, Modules\ScanResults.psm1).
+    $v=Get-ScanSummaryView -Summary $script:todayScan.Record -State $State;$script:todayScan.View=$v
+    (D 'TodayScanCoverage').Text=$v.Headline;(D 'TodayScanCoverage').Foreground=$(if($v.CoverageKnown){'#33445C'}else{'#8A5A00'})
+    (D 'TodayScanCoverageDetail').Text=$v.Scope;(D 'TodayScanCoverageDetail').Visibility='Visible'
+    (D 'TodayScanWhen').Text=$v.Measured
 }
 function Read-TodayScanSummaryFile([string]$Folder){
-    # Coverage and options from the scan's own Scan-Summary.json; a missing or unreadable file means coverage unknown.
-    $path=Join-Path $Folder 'Scan-Summary.json'
+    # The scan's own Scan-Summary.json (SchemaVersion 1); a missing, unreadable or malformed file gives $null.
+    if(-not $Folder){return $null};$path=Join-Path $Folder 'Scan-Summary.json'
     if(-not [IO.File]::Exists($path)){return $null}
-    try{$s=[IO.File]::ReadAllText($path)|ConvertFrom-Json;if($s.PSObject.Properties['SchemaVersion'] -and [int]$s.SchemaVersion -eq 1){return $s}}catch{}
-    return $null
+    try{return (ConvertFrom-ScanSummaryText ([IO.File]::ReadAllText($path)))}catch{return $null}
 }
-function Get-TodaySummaryValue($File,[string]$Name,$Default){if($File -and $File.PSObject.Properties[$Name]){return $File.$Name};return $Default}
 function Set-TodayCleanupOutcome($View) {
     # Invalidate only Today's scan display. Findings and the cleanup report keep their own data.
     (D 'TodayResultsPanel').Visibility='Collapsed'
-    $script:todayScan.Summary=$null;$script:todayScan.Completed=$null;$script:todayScan.Options=$null;$script:todayScan.CoverageShown=''
+    $script:todayScan.Summary=$null;$script:todayScan.Completed=$null;$script:todayScan.Record=$null;$script:todayScan.View=$null
     (D 'TodayTopSpace').ItemsSource=@();(D 'TodayCleanupOptions').ItemsSource=@()
     Set-TodayScanStatus 'Idle'
     (D 'TodayScanStatus').Text='Scan C: drive when you want current results.'
@@ -68,15 +74,20 @@ function Update-TodayScanResults {
     # Rebuilds both lists from the findings that Load-ScanResults just loaded ($script:allRows, CleanupEligible set by
     # the existing eligibility rule). Nothing here measures the file system; it reads only the scan's summary file and
     # the link attributes of a suggested "Largest inside" path and its parents.
-    $file=Read-TodayScanSummaryFile $script:scanFolder
-    $issues=if($file -and $file.PSObject.Properties['AccessIssues']){[int64]$file.AccessIssues}else{[int64]0}
+    $file=Read-TodayScanSummaryFile $script:scanFolder;$recorded=Get-ScanSummaryView -Summary $file
+    $issues=if($recorded.CoverageKnown){[int64]$recorded.AccessIssues}else{[int64]0}
     # Largest inside (scan-to-action increment 1) uses only these rows. The link-ancestor check (read-only attributes of
     # the path and its parents, Test-NoReparseAncestor) keeps a location reached through a junction or link out of it.
     $summary=Get-ScanResultsSummary -Rows @($script:allRows) -AccessIssues $issues -PathFilter $script:todayInsideFilter
-    $script:todayScan.Summary=$summary;$script:todayScan.Completed=Get-Date;$script:todayScan.Options=$file
+    $script:todayScan.Summary=$summary;$script:todayScan.Completed=Get-Date;$script:todayScan.Record=$file
+    # If drawing fails half-way, the lists may already mix this scan with the earlier one: show neither, so a later
+    # "Failed" status cannot label this scan's partly drawn results as the earlier scan.
+    try{Show-TodayScanResultLists $summary $recorded}catch{(D 'TodayResultsPanel').Visibility='Collapsed';$script:todayScan.Summary=$null;$script:todayScan.Completed=$null;$script:todayScan.Record=$null;$script:todayScan.View=$null;throw}
+}
+function Show-TodayScanResultLists($summary,$recorded){
     $top=@($summary.TopSpace);$options=@($summary.CleanupOptions)
     (D 'TodayTopSpace').ItemsSource=$top;(D 'TodayTopEmpty').Visibility=$(if($top.Count){'Collapsed'}else{'Visible'})
-    $partial=if($summary.Partial -or -not $file){' Some folders may not have been read, so a larger folder could be missing.'}else{''}
+    $partial=if($summary.Partial -or -not $recorded.CoverageKnown){' Some folders may not have been read, so a larger folder could be missing.'}else{''}
     (D 'TodayTopNote').Text="Largest areas measured by this scan. A folder includes the folders inside it, so these sizes overlap and are never added together. 'Largest inside' is the biggest folder this scan measured inside a listed one, down to your scan depth; it is a place to look next, not a cleanup recommendation.$partial"
     (D 'TodayCleanupOptions').ItemsSource=$options
     (D 'TodayCleanupEstimate').Text=$summary.CleanupEstimateText
@@ -84,19 +95,12 @@ function Update-TodayScanResults {
     $more=if($summary.CleanupHiddenCount){" $($summary.CleanupHiddenCount) more on the Safe Cleanup page."}else{''}
     (D 'TodayCleanupNote').Text=$(if($options.Count){"Estimate: sizes measured during this scan, only for locations the Safe Cleanup policy recognizes (temporary files, caches, crash dumps and some app logs). A location inside another is counted once. In-use files are skipped, so the space actually freed is shown after cleanup. Nothing is deleted until you review and confirm.$more"}else{''})
     (D 'TodayCleanupNote').Visibility=$(if($options.Count){'Visible'}else{'Collapsed'})
-    $minimum=[int](Get-TodaySummaryValue $file 'MinimumSizeMB' (Get-TodayScanOptions).MinimumSizeMB)
-    (D 'TodayCleanupEmpty').Text="No location the Safe Cleanup policy recognizes was found at or above your minimum folder size ($minimum MB) in this scan, so there is nothing to clean safely right now. The items under 'Top space consumers' need your own decision: open the folder or view the finding first."
+    # The reporting threshold this scan recorded, never the current settings.
+    $threshold=if($null -ne $recorded.MinimumSizeMB){"this scan's minimum folder size ($($recorded.MinimumSizeMB) MB)"}else{"this scan's minimum folder size (not recorded)"}
+    (D 'TodayCleanupEmpty').Text="No location the Safe Cleanup policy recognizes was found at or above $threshold, so there is nothing to clean safely right now. The items under 'Top space consumers' need your own decision: open the folder or view the finding first."
     (D 'TodayCleanupEmpty').Visibility=$(if($options.Count){'Collapsed'}else{'Visible'})
-    # Completed scan: calm headline (full or limited coverage); the skipped-folder count stays in the details line.
-    $coverage=if($file){$summary.CoverageHeadline}else{'Coverage unknown: this scan did not record which folders were readable.'}
-    $detail=if($file){$summary.CoverageDetail}else{''}
-    if(Get-TodaySummaryValue $file 'Scoped' $false){$detail=(($detail+' This scan covered a test folder only, not all of C:.').Trim())}
-    (D 'TodayScanCoverage').Text=$coverage;$script:todayScan.CoverageShown=$coverage
-    (D 'TodayScanCoverage').Foreground=$(if(-not $file){'#8A5A00'}else{'#33445C'})
-    (D 'TodayScanCoverageDetail').Text=$detail;(D 'TodayScanCoverageDetail').Visibility=$(if($detail){'Visible'}else{'Collapsed'})
-    $depth=Get-TodaySummaryValue $file 'Depth' $null
-    $how=if($file -and $null -ne $depth){"folders of at least $minimum MB, $depth level$(if([int]$depth -ne 1){'s'}) deep$(if(Get-TodaySummaryValue $file 'FullDriveTree' $false){', full C: folder tree'})"}else{'options not recorded'}
-    (D 'TodayScanWhen').Text="Measured $($script:todayScan.Completed.ToString('yyyy-MM-dd HH:mm')) ($how). $($summary.FindingCount) findings in total. Sizes do not change until you scan again."
+    # Summary block: headline, scope and measured lines from this scan's own record (time, scope, coverage).
+    Show-TodayScanSummary 'Complete'
     (D 'TodayResultsPanel').Visibility='Visible'
 }
 function Find-TodayScanRow([object[]]$Rows,[string]$Path){
