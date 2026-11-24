@@ -259,13 +259,13 @@ function Get-ScanSummaryView {
     $minimum=Get-ScanSummaryWholeNumber $Summary 'MinimumSizeMB';if($null -ne $minimum -and $minimum -lt 1){$minimum=$null}
     $depthText=if($null -ne $depth){"$depth level$(if($depth -ne 1){'s'}) deep"}else{'depth not recorded'}
     # The minimum size is a reporting threshold (which folders are listed), not a limit on what was measured.
-    $minimumText=if($null -ne $minimum){"folders shown from $minimum MB"}else{'reporting threshold not recorded'}
+    $minimumText=if($null -ne $minimum){"folders shown from $minimum MB"}elseif($Summary -and $Summary.PSObject.Properties['MinimumSizeMB']){'reporting threshold unavailable'}else{'reporting threshold not recorded'}
     $scope=if($null -eq $Summary){'Scope: not recorded for this scan'}else{"Scope: $kindText$dot$depthText$dot$minimumText"}
     # Measured: the recorded completion time (ISO 8601 with offset), shown in the given time zone. A time without an
-    # offset (Z or +hh:mm) is not used: its time zone would be a guess.
+    # offset (Z or +hh:mm) is not used: its time zone would be a guess. Seconds and 0-7 fraction digits are accepted.
     $when=$null;$completed=if($Summary -and $Summary.PSObject.Properties['Completed'] -and $Summary.Completed -is [string] -and [string]$Summary.Completed -match '(Z|[+-]\d\d:\d\d)$'){[string]$Summary.Completed}else{''}
-    $parsed=[DateTimeOffset]::MinValue
-    if($completed -and [DateTimeOffset]::TryParseExact($completed,'o',$inv,[Globalization.DateTimeStyles]::None,[ref]$parsed)){$when=[TimeZoneInfo]::ConvertTime($parsed,$TimeZone).ToString('d MMM yyyy, HH:mm',$inv)}
+    $parsed=[DateTimeOffset]::MinValue;[string[]]$isoFormats=@("yyyy-MM-dd'T'HH:mm:ssK","yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK")
+    if($completed -and [DateTimeOffset]::TryParseExact($completed,$isoFormats,$inv,[Globalization.DateTimeStyles]::None,[ref]$parsed)){$when=[TimeZoneInfo]::ConvertTime($parsed,$TimeZone).ToString('d MMM yyyy, HH:mm',$inv)}
     $issues=Get-ScanSummaryWholeNumber $Summary 'AccessIssues';if($null -ne $issues -and $issues -lt 0){$issues=$null}
     $coverage=if($null -eq $issues){'coverage unavailable'}elseif($issues -eq 0){'no unreadable folders recorded'}else{"$($issues.ToString('N0',$inv)) folder$(if($issues -ne 1){'s'}) couldn't be read"}
     $measured="Measured: $(if($when){$when}else{'time unavailable'})$dot$coverage"

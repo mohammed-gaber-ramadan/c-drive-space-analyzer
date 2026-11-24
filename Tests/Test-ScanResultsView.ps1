@@ -263,6 +263,27 @@ Assert ((SummaryView (SummaryJson @{Scoped=$true;FullDriveTree=$true})).Kind -eq
 Assert ((SummaryView (SummaryJson @{Completed='2026-11-24T14:32:59.9990000+02:00'})).Measured -ceq "Measured: 24 Nov 2026, 12:32${D}no unreadable folders recorded") 'Measured time is the recorded completion time, converted from its offset'
 Assert ((SummaryView (SummaryJson @{Completed='2026-01-05T23:59:00.0000000-01:00'})).MeasuredWhen -ceq '6 Jan 2026, 00:59') 'Measured time crosses midnight correctly (day without a leading zero)'
 Assert ((SummaryView (SummaryJson @{Completed='2026-11-24T14:32:10.1234567Z'})).MeasuredWhen -ceq '24 Nov 2026, 14:32') 'A UTC time written with Z is read'
+# Any ISO 8601 time with an explicit offset is read, whatever its fraction digits (tester finding on PR #38). Each case
+# below is the same instant, 24 Nov 2026 14:32:10 UTC (12:32:10 UTC for the +02:00 case). Expected text: written by hand
+# for UTC, and, for this machine's own zone, computed with .NET from that fixed UTC instant (not with the code under test).
+$inv=[Globalization.CultureInfo]::InvariantCulture
+$localExpected=[DateTimeOffset]::new(2026,11,24,14,32,10,[TimeSpan]::Zero).ToLocalTime().ToString('d MMM yyyy, HH:mm',$inv)
+$localExpected2=[DateTimeOffset]::new(2026,11,24,12,32,10,[TimeSpan]::Zero).ToLocalTime().ToString('d MMM yyyy, HH:mm',$inv)
+foreach($case in @(
+    @{Label='Z, no fraction';Completed='2026-11-24T14:32:10Z';Utc='24 Nov 2026, 14:32';Local=$localExpected},
+    @{Label='+00:00, no fraction';Completed='2026-11-24T14:32:10+00:00';Utc='24 Nov 2026, 14:32';Local=$localExpected},
+    @{Label='3-digit fraction, +00:00';Completed='2026-11-24T14:32:10.123+00:00';Utc='24 Nov 2026, 14:32';Local=$localExpected},
+    @{Label='+02:00, no fraction';Completed='2026-11-24T14:32:10+02:00';Utc='24 Nov 2026, 12:32';Local=$localExpected2},
+    @{Label='7-digit engine form';Completed='2026-11-24T14:32:10.1234567+00:00';Utc='24 Nov 2026, 14:32';Local=$localExpected}
+)){
+    $json=SummaryJson @{Completed=$case.Completed}
+    Assert ((SummaryView $json).Measured -ceq "Measured: $($case.Utc)${D}no unreadable folders recorded") "ISO time ($($case.Label)) is read: '$($case.Utc)' in UTC"
+    $v=Get-ScanSummaryView -Summary (ConvertFrom-ScanSummaryText $json)
+    Assert ($v.TimeKnown -and $v.MeasuredWhen -ceq $case.Local) "ISO time ($($case.Label)) in this machine's zone is '$($case.Local)' (actual '$($v.MeasuredWhen)')"
+}
+foreach($noOffset in '2026-11-24T14:32:10','2026-11-24T14:32:10.123'){
+    Assert ((SummaryView (SummaryJson @{Completed=$noOffset})).Measured -ceq "Measured: time unavailable${D}no unreadable folders recorded") "A time without an offset ('$noOffset') stays unavailable"
+}
 # Missing time: missing field, unparsable text, a number, an empty string.
 foreach($case in @(@{Label='missing Completed';Json=(SummaryJson -Remove 'Completed')},@{Label='unparsable Completed';Json=(SummaryJson @{Completed='yesterday afternoon'})},@{Label='numeric Completed';Json=(SummaryJson @{Completed=20261124})},@{Label='empty Completed';Json=(SummaryJson @{Completed=''})},@{Label='Completed without an offset';Json=(SummaryJson @{Completed='2026-11-24T14:32:10.1234567'})})){
     $v=SummaryView $case.Json
@@ -282,7 +303,8 @@ $v=SummaryView (SummaryJson -Remove 'Scoped','FullDriveTree','Depth','MinimumSiz
 Assert ($v.Scope -ceq "Scope: scan type not recorded${D}depth not recorded${D}reporting threshold not recorded" -and $v.Kind -eq 'Unknown') "Missing scope fields: each part not recorded (actual '$($v.Scope)')"
 Assert ((SummaryView (SummaryJson @{Scoped='true'} -Remove 'FullDriveTree')).Kind -eq 'Unknown') 'A text "true" is not a recorded flag'
 Assert ((SummaryView (SummaryJson -Remove 'FullDriveTree')).Kind -eq 'Unknown') 'Scoped false without FullDriveTree: scan type not recorded (never assumed standard)'
-Assert ((SummaryView (SummaryJson @{Depth=0;MinimumSizeMB='100'})).Scope -ceq "Scope: Standard C: scan${D}depth not recorded${D}reporting threshold not recorded") 'Depth 0 and a text threshold are not recorded values'
+Assert ((SummaryView (SummaryJson @{Depth=0;MinimumSizeMB='100'})).Scope -ceq "Scope: Standard C: scan${D}depth not recorded${D}reporting threshold unavailable") 'Depth 0 is not a recorded value; a present but text threshold is unavailable'
+Assert ((SummaryView (SummaryJson @{MinimumSizeMB=0})).Scope -ceq "Scope: Standard C: scan${D}3 levels deep${D}reporting threshold unavailable") 'A present but invalid threshold (0) is unavailable'
 # Malformed or missing file: nothing is read from it.
 foreach($case in @(@{Label='not JSON';Text='{not json'},@{Label='JSON array';Text='[1,2]'},@{Label='JSON number';Text='42'},@{Label='empty';Text=''},@{Label='no SchemaVersion';Text=(SummaryJson -Remove 'SchemaVersion')},@{Label='SchemaVersion 2';Text=(SummaryJson @{SchemaVersion=2})},@{Label='text SchemaVersion';Text=(SummaryJson @{SchemaVersion='1'})})){
     Assert ($null -eq (ConvertFrom-ScanSummaryText $case.Text)) "Malformed file ($($case.Label)) is not read"
