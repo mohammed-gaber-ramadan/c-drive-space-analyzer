@@ -18,16 +18,17 @@ The plan for turning C Drive Space Analyzer into a professional public Windows a
 **Shipped baseline.**
 - **Stable: v1.6.1** (2026-11-19). One-click **Scan C: drive** on Today, ranked storage findings, eligible cleanup options, and actions to open a folder, view a finding or review cleanup.
 - **Private preview: `v1.7.0-preview.1`** (2026-11-21). It adds the **C: free-space trend**, **Top growing locations** and **Likely app** labels with **Open folder** on Today. The app label is an inference from existing location evidence, not proof of ownership. The treemap and app-level actions beyond Open folder are still planned.
-- **Merged, unreleased:** Scan-to-action increment 1 (Today results easier to act on) is merged to `main` (PR #30); it is not in any release or preview. *(Status 2026-11-23: Scan-to-action increment 2, Findings → App storage, is implemented 2026-11-23; on `main` once its PR is merged; not in any release or preview yet.)*
+- **Merged, unreleased:** Scan-to-action increment 1 (Today results easier to act on, PR #30), increment 2's Findings → App storage step (PR #35) and the Today reset after Safe Cleanup (PR #37, issue #36) are merged to `main`; none is in any release or preview. *(Status 2026-11-24: Scan-to-action increment 3, Today's scan summary block, is implemented in its own PR; on `main` once that PR is merged.)*
 
 The detailed sections below hold each item's customer problem, visible benefit and verification. This list and those sections must agree.
 
 | When | Item | Status | Detail |
 |---|---|---|---|
-| **Now** | Scan-to-action journey, increment 2: Findings → App storage (one click from a selected finding to its app's storage details) | Current work (owner request, 2026-11-23): implemented 2026-11-23; on `main` once this PR is merged; not in any release or preview yet | *Scan-to-action journey*, increment 2 |
+| **Now** | Scan-to-action journey, increment 3: Today's scan summary says what the last scan covered, when it ran and what it missed | Current work (2026-11-24): implemented in this PR; on `main` once it is merged; not in any release or preview yet | *Scan-to-action journey*, increment 3 |
+| ~~Now~~ | Scan-to-action journey, increment 2: Findings → App storage (one click from a selected finding to its app's storage details) | **Merged to `main` (PR #35), unreleased** | *Scan-to-action journey*, increment 2 |
 | ~~Now~~ | Scan-to-action journey, increment 1: tell top space consumers and cleanup opportunities apart | **Merged to `main` (PR #30), unreleased** | *Scan-to-action journey*, increment 1 |
 | ~~Now~~ | Private preview feedback: 2–3 trusted testers, feedback recorded by hand | **Closed — waived by owner decision on 2026-11-23.** No external tester feedback was recorded; we proceed without it | *Private preview feedback* |
-| **Next** | Scan-to-action journey: the rest of increment 2 (Today's Likely app → App storage, as its own increment; other destination reviews), increments 3–4 | Planned; goes first among the *Next* items (owner decision, 2026-11-23) | *Scan-to-action journey* |
+| **Next** | Scan-to-action journey: the rest of increment 2 (Today's Likely app → App storage, as its own increment; other destination reviews), increment 4 | Planned; goes first among the *Next* items (owner decision, 2026-11-23) | *Scan-to-action journey* |
 | **Next** | Finish "See what changed": clearer comparisons, compatible-measurement checks with stale/missing/partial labels, app-level next actions | Planned: increments 4–5 and the treemap are not built. The private preview already has the free-space trend, top growers and Likely app labels with Open folder | *1.7: See what changed*, increments 4–5 |
 | **Later** | Read-only treemap with breadcrumbs | Planned; priority may move up with tester feedback *(2026-11-23: with the preview feedback waived, the owner decides from the owner's own use and evidence)* | *1.7: See what changed*, increment 2 |
 | **Later** | Read-only large-file explorer: Open containing folder first, then size, type and age filters | Planned | *Broader investigation*, increments 1–2 |
@@ -306,7 +307,7 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
 
 ## Scan-to-action journey (next; builds on v1.6.1)
 
-*Status (2026-11-23): this journey goes first among the* Next *items, by owner decision (open decision 6). Increment 1 is merged to `main` (PR #30), unreleased. Increment 2's Findings → App storage step is the current work.*
+*Status (2026-11-23): this journey goes first among the* Next *items, by owner decision (open decision 6). Increment 1 is merged to `main` (PR #30), unreleased. Increment 2's Findings → App storage step is merged to `main` (PR #35), unreleased. (2026-11-24) Increment 3, the scan summary block, is the current work.*
 
 **Customer problem.** After a scan, people still have to work out which results are just big and which they can act on. They also lose their place when they move from a finding to the page that can act on it, and they cannot easily tell what was measured, when, and how completely.
 **Visible benefit.** A shorter, clearer path from "what uses space" to "what can I safely do", inside the existing reviewed flows.
@@ -327,7 +328,7 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
    - *Problem:* users must find the same item again on another page.
    - *Benefit:* one click lands on the item, in a flow that already has its own confirmation and safety checks.
    - *Verify:* a self-test that follows each action and checks the selected item on the destination page. No new deletion path.
-   - *Status (2026-11-23): the **Findings → App storage** step is implemented 2026-11-23; on `main` once its PR is merged; not in any release or preview yet.* What was built:
+   - *Status (2026-11-24): the **Findings → App storage** step is **merged to `main` (PR #35)**; not in any release or preview yet.* What was built:
      - Findings has a **View app storage** button beside the search box. It is enabled only when the selected finding's folder belongs to exactly one app in the newest saved program inventory, by the same rules as Today's *Likely app* (exact or contained path on whole folder names, a known application profile or a Store package folder, exactly one program, no link). Otherwise it stays disabled with a short reason, for example "No single app could be identified for this folder." or "Shared by several apps (...)".
      - The button carries the program's inventory id and record, never a name guessed from a folder. The click reads the inventory again and re-runs the match; if the app is no longer the same, it stays on Findings and says why.
      - Application storage opens with the app selected, an "Opened from Findings · <folder>" line and "Measure this app to see the sizes of its known storage locations." The previous app's results are cleared. Nothing is measured until the user clicks **Measure selected app**, which runs the existing cancellable, read-only measurement. **Choose program** clears the line.
@@ -342,6 +343,13 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
    - *Problem:* users may read a partial or old measurement as complete and current.
    - *Benefit:* every result says what was covered, when it was measured, and what was skipped.
    - *Verify:* screenshots of complete, partial and old-measurement states, using fixtures with known coverage.
+   - *Status (2026-11-24): implemented in its own PR; on `main` once it is merged; not in any release or preview yet.* What is built, for Today's existing summary block above the two result lists (both lists and their actions are unchanged):
+     - Three lines from the scan's own `Scan-Summary.json` only, never from current settings: a headline ("Scan complete · Some folders couldn't be read"), a scope line ("Scope: Standard C: scan · 3 levels deep · folders shown from 100 MB") and a measured line ("Measured: 24 Nov 2026, 14:32 · 128 folders couldn't be read").
+     - The scope names the scan kind: *Standard C: scan*, *Exhaustive C: folder tree*, or *Limited to chosen folders* (the target paths are not recorded, so they are not named). The minimum size is worded as a reporting threshold ("folders shown from"), not a scan limit.
+     - The measured time is the recorded completion time, not when the results were loaded. A missing, unreadable or malformed record, or a missing field, says "time unavailable", "coverage unavailable" or "not recorded"; nothing is guessed.
+     - While a new scan runs, and after it is cancelled or fails, the retained results are headed "Showing an earlier scan · …" and keep their original recorded time, scope and coverage; the status line names the earlier scan by its recorded time.
+     - After Safe Cleanup, Today still hides the old lists and summary, shows the Last Safe Cleanup card and waits for the user to scan (PR #37 unchanged).
+     - No scan-behaviour change and no new `Scan-Summary.json` fields. The model is `Get-ScanSummaryView` / `ConvertFrom-ScanSummaryText` in `Modules/ScanResults.psm1`, covered by `Tests/Test-ScanResultsView.ps1` and `-TodayScanSelfTest` (with screenshots). An "old measurement" notice by age is not part of this step: the block states the recorded time, and the user judges its age.
 4. **Explain in-use files and who holds them** *(planned, added 2026-11-21)*. Safe Cleanup already skips files another program has open and classifies them InUse. This increment names the program before and after cleaning.
    - *What it does:*
      1. When the user reviews a Safe Cleanup selection, the app asks Windows Restart Manager which programs have files open in the selected locations. The query is read-only and bounded by a file cap and a time limit. If the check is partial, the prompt says so.

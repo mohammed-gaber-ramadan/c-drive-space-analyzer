@@ -15,7 +15,21 @@ Quick checks cover selected hotspots, not the whole drive. Use Full storage anal
   - Each row also says how it relates to Safe Cleanup: eligible, part of an eligible location, not eligible but containing eligible locations (with their "up to" size), or not eligible.
 - **Eligible for Safe Cleanup** (named *Safe cleanup options* in 1.6.1): only locations the existing Safe Cleanup policy marks eligible (`Modules\CleanupPolicy.psm1`). The total is labelled "Up to ..." and counts a location inside another eligible location once. **Review cleanup** only pre-selects that one location on the Safe Cleanup page (clearing other ticks); nothing is measured or deleted until the user starts the existing review and confirms, and every action-time check still applies.
 
-The card also states coverage, from the scan's `Scan-Summary.json`. A completed scan with full coverage says "Scan complete. No unreadable folders were recorded in the scanned areas." A completed scan where some folders could not be read (normal for system folders without administrator rights) says, calmly, "Scan complete. Some folders couldn't be read. Results reflect the locations scanned.", with the skipped-folder count in the details line underneath. The card also says when the sizes were measured and with which options. A cancelled scan (grey) or a failed scan (red) has its own status wording, says nothing was changed, and labels any results shown as coming from the earlier scan, including their coverage line. Results are kept for the current session only; a later version may show the last scan after a restart.
+Above the two lists, a short summary block says what the last scan covered, when it ran and what it missed. It is built only from that scan's own `Scan-Summary.json`, never from the current settings (scan-to-action increment 3: implemented 2026-11-24; on `main` once its PR is merged; not in any release or preview yet):
+
+```
+Scan complete · Some folders couldn't be read
+Scope: Standard C: scan · 3 levels deep · folders shown from 100 MB
+Measured: 24 Nov 2026, 14:32 · 128 folders couldn't be read
+```
+
+- **Headline:** "Scan complete" with "No unreadable folders recorded" or, calmly, "Some folders couldn't be read" (normal for system folders without administrator rights; the useful results stay).
+- **Scope:** the scan kind (*Standard C: scan*, *Exhaustive C: folder tree*, or *Limited to chosen folders*, whose paths are not recorded), the depth, and the minimum folder size. The minimum size is a reporting threshold: it decides which folders are listed, not what was measured.
+- **Measured:** the time the scan recorded when it completed (local time), and the number of folders that couldn't be read.
+- When the record is missing or unreadable, or lacks a value, the block says "time unavailable", "coverage unavailable" or "not recorded" instead of guessing.
+- While a new scan runs, and after one is cancelled (grey) or fails (red), any results still shown are headed "Showing an earlier scan" and keep their original time, scope and coverage. The status line says nothing was changed and names the earlier scan by its recorded time.
+
+Results are kept for the current session only; a later version may show the last scan after a restart.
 
 ### C: free-space trend (1.7 private preview)
 

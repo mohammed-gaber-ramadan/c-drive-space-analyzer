@@ -7,6 +7,9 @@
 # Phases: saved defaults -> cancel -> full results + every action -> decline the cleanup confirmation -> engine failure
 #         (earlier results kept) -> no eligible cleanup -> partial coverage (an unreadable folder).
 # After every phase the fixture's files (length + last-write time, links not followed) must be unchanged.
+# Scan summary block (scan-to-action increment 3): headline / scope / measured lines are checked against each scan's own
+# Scan-Summary.json (time formatted here, independently), for complete, partial, earlier results (running, cancelled,
+# failed), a missing or malformed record, a standard and an exhaustive record, and the post-cleanup reset (PR #37).
 if(-not $SelfTestTarget -or -not [IO.Path]::IsPathRooted($SelfTestTarget)){throw 'The Today scan self-test requires an absolute -SelfTestTarget folder.'}
 $script:tst=[pscustomobject]@{Phase='Start';Checks=0;Base='';Main='';Partial='';Shots='';Opened=[Collections.Generic.List[object]]::new();Confirms=[Collections.Generic.List[string]]::new();Notes=[Collections.Generic.List[string]]::new();Manifest=$null;PhaseStarted=[datetime]::UtcNow;Denied='';DenyRule=$null;Log=[Collections.Generic.List[string]]::new();OriginalEngine=$enginePath;States=@{}}
 $script:tst.Base=Join-Path ([IO.Path]::GetFullPath($SelfTestTarget)) ('TodayScan-'+[guid]::NewGuid().ToString('N').Substring(0,12))
@@ -73,6 +76,20 @@ function Get-RowButtons([string]$ListName){
 }
 function Get-RowButton([string]$ListName,$Item,[string]$Tag){$b=@(Get-RowButtons $ListName|Where-Object{[object]::ReferenceEquals($_.DataContext,$Item) -and [string]$_.Tag -eq $Tag});Assert-Today ($b.Count -eq 1) "$ListName row '$($Item.Name)' has exactly one '$Tag' button";return $b[0]}
 function Read-ScanSummaryFile{$p=Join-Path $script:scanFolder 'Scan-Summary.json';Assert-Today ([IO.File]::Exists($p)) 'The scan wrote Scan-Summary.json in its own report folder';return ([IO.File]::ReadAllText($p)|ConvertFrom-Json)}
+$script:dot=" $([char]0x00B7) "  # the summary separator (this file has no BOM, so the character is not written literally)
+function Get-ExpectedWhen([string]$Completed){
+    # The recorded completion time (ISO 8601 with offset) in this machine's local time, formatted from the spec ("24 Nov 2026, 14:32").
+    return [DateTimeOffset]::Parse($Completed,[Globalization.CultureInfo]::InvariantCulture).ToLocalTime().ToString('d MMM yyyy, HH:mm',[Globalization.CultureInfo]::InvariantCulture)
+}
+function Get-SummaryBlock{return [pscustomobject]@{Headline=(D 'TodayScanCoverage').Text;Scope=$(if((D 'TodayScanCoverageDetail').Visibility -eq 'Visible'){(D 'TodayScanCoverageDetail').Text}else{''});Measured=(D 'TodayScanWhen').Text;Color=(D 'TodayScanCoverage').Foreground.ToString()}}
+function Assert-SummaryBlock([string]$Headline,[string]$Scope,[string]$Measured,[string]$Label){
+    $b=Get-SummaryBlock
+    Assert-Today ((D 'TodayResultsPanel').Visibility -eq 'Visible') "$Label`: the summary block is visible"
+    Assert-Today ($b.Headline -ceq $Headline) "$Label`: headline '$Headline' (actual '$($b.Headline)')"
+    Assert-Today ($b.Scope -ceq $Scope) "$Label`: scope '$Scope' (actual '$($b.Scope)')"
+    Assert-Today ($b.Measured -ceq $Measured) "$Label`: measured '$Measured' (actual '$($b.Measured)')"
+}
+function Save-SummaryShot([string]$Name){Show-Page 7 'Today';$window.UpdateLayout();(D 'TodayScanStatus').BringIntoView();Save-TodayShot $Name}
 function Assert-TopList([object[]]$Expected,[string]$Label){
     $top=@($script:todayScan.Summary.TopSpace)
     Assert-Today ($top.Count -eq $Expected.Count) "$Label shows $($Expected.Count) largest areas (actual $($top.Count))"
@@ -151,8 +168,36 @@ $todayTestTimer.Add_Tick({
             Assert-Today ((D 'TodayScanStatus').Text -like 'Scan finished at *Nothing was deleted or changed.') 'Today says the scan finished and nothing changed'
             $s=Read-ScanSummaryFile
             Assert-Today ([int]$s.Depth -eq 3 -and [int]$s.MinimumSizeMB -eq 1 -and -not $s.FullDriveTree) "The one-click scan used the saved settings (3 levels, 1 MB), not the unsaved Full analysis fields (actual $($s.Depth), $($s.MinimumSizeMB) MB)"
-            Assert-Today ([int64]$s.AccessIssues -eq 0 -and (D 'TodayScanCoverage').Text -eq 'Scan complete. No unreadable folders were recorded in the scanned areas.') 'Complete scan with full coverage: calm headline'
-            Assert-Today ((D 'TodayScanCoverageDetail').Text -notlike '*could not be read*') 'No skipped-folder count when nothing was skipped'
+            # Self-test scans are scoped to the fixture (-TargetPaths), so the record says Scoped; the paths are not recorded.
+            Assert-Today ([int64]$s.AccessIssues -eq 0 -and [bool]$s.Scoped) 'The record shows a limited target with nothing unreadable'
+            $d=$script:dot;$script:tst|Add-Member -Force -NotePropertyName MainWhen -NotePropertyValue (Get-ExpectedWhen ([string]$s.Completed))
+            Assert-SummaryBlock "Scan complete${d}No unreadable folders recorded" "Scope: Limited to chosen folders${d}3 levels deep${d}folders shown from 1 MB" "Measured: $($script:tst.MainWhen)${d}no unreadable folders recorded" 'Complete scan'
+            Assert-Today ((Get-SummaryBlock).Color -eq '#FF33445C') 'Complete scan: calm (non-warning) headline colour'
+            Save-SummaryShot 'Summary-1-Complete'
+            # Measured is the recorded time, not the time the results were loaded: rewrite this scan's record to a known
+            # earlier time and reload the same results.
+            $recordPath=Join-Path $script:scanFolder 'Scan-Summary.json';$recordText=[IO.File]::ReadAllText($recordPath)
+            try{
+                $o=$recordText|ConvertFrom-Json;$o.Completed='2026-11-20T09:05:00.0000000+00:00';[IO.File]::WriteAllText($recordPath,($o|ConvertTo-Json -Compress))
+                Update-TodayScanResults
+                Assert-SummaryBlock "Scan complete${d}No unreadable folders recorded" "Scope: Limited to chosen folders${d}3 levels deep${d}folders shown from 1 MB" "Measured: $(Get-ExpectedWhen '2026-11-20T09:05:00+00:00')${d}no unreadable folders recorded" 'Recorded time (rewritten to 20 Nov 2026 09:05 UTC)'
+                # A missing record: nothing is guessed, and the results stay.
+                [IO.File]::Delete($recordPath);Update-TodayScanResults
+                Assert-SummaryBlock "Scan complete${d}Coverage unavailable" 'Scope: not recorded for this scan' "Measured: time unavailable${d}coverage unavailable" 'Missing Scan-Summary.json'
+                Assert-Today ((Get-SummaryBlock).Color -eq '#FF8A5A00' -and @($script:todayScan.Summary.TopSpace).Count -gt 0) 'Missing record: amber headline, results kept'
+                Save-SummaryShot 'Summary-2-MissingRecord'
+                # A malformed record reads the same as a missing one.
+                [IO.File]::WriteAllText($recordPath,'{"SchemaVersion":1,"Completed":');Update-TodayScanResults
+                Assert-SummaryBlock "Scan complete${d}Coverage unavailable" 'Scope: not recorded for this scan' "Measured: time unavailable${d}coverage unavailable" 'Malformed Scan-Summary.json'
+                # Standard and exhaustive records (hand-written, as the engine writes them without -TargetPaths).
+                [IO.File]::WriteAllText($recordPath,'{"SchemaVersion":1,"Completed":"2026-11-24T14:32:00.0000000+00:00","Findings":40,"AccessIssues":128,"Scoped":false,"Depth":3,"MinimumSizeMB":100,"FullDriveTree":false,"CapacityBytes":1,"FreeBytes":1}');Update-TodayScanResults
+                Assert-SummaryBlock "Scan complete${d}Some folders couldn't be read" "Scope: Standard C: scan${d}3 levels deep${d}folders shown from 100 MB" "Measured: $(Get-ExpectedWhen '2026-11-24T14:32:00+00:00')${d}128 folders couldn't be read" "Standard record (owner's example)"
+                Save-SummaryShot 'Summary-3-StandardRecord'
+                [IO.File]::WriteAllText($recordPath,'{"SchemaVersion":1,"Completed":"2026-11-24T14:32:00.0000000+00:00","Findings":40,"AccessIssues":0,"Scoped":false,"Depth":2,"MinimumSizeMB":250,"FullDriveTree":true,"CapacityBytes":1,"FreeBytes":1}');Update-TodayScanResults
+                Assert-SummaryBlock "Scan complete${d}No unreadable folders recorded" "Scope: Exhaustive C: folder tree${d}2 levels deep${d}folders shown from 250 MB" "Measured: $(Get-ExpectedWhen '2026-11-24T14:32:00+00:00')${d}no unreadable folders recorded" 'Exhaustive record'
+                Assert-Today ((D 'TodayCleanupEstimate').Text -like 'Up to*') 'Reloading with another record keeps the result lists'
+            }finally{[IO.File]::WriteAllText($recordPath,$recordText);Update-TodayScanResults}
+            Assert-SummaryBlock "Scan complete${d}No unreadable folders recorded" "Scope: Limited to chosen folders${d}3 levels deep${d}folders shown from 1 MB" "Measured: $($script:tst.MainWhen)${d}no unreadable folders recorded" 'Record restored'
             Save-TodayStateLook 'CompleteFull'
             # The free-space trend is refreshed from the snapshot this scan saved (same C: reading as its Scan-Summary.json).
             Assert-Today ($script:todayTrend -and $script:todayTrend.Last -and $script:todayTrend.Last.Source -eq 'Full scan' -and $script:todayTrend.Last.FreeBytes -eq [int64]$s.FreeBytes -and (D 'TodayTrendLast').Text -like 'Last measurement: *full scan.') "After the scan, the free-space trend shows its saved reading ($([int64]$s.FreeBytes) bytes free)"
@@ -236,11 +281,15 @@ $todayTestTimer.Add_Tick({
             Assert-Today ($script:activity.State -eq 'Cancelled' -and (C 'ActivityMessage').Text -like '*not confirmed. Nothing was deleted.*') 'Declining the confirmation deletes nothing'
             Assert-FixtureUnchanged 'after declining the cleanup confirmation'
             Assert-Today ((D 'TodayCleanupEstimate').Text -like 'Up to*' -and (D 'TodayResultsPanel').Visibility -eq 'Visible') 'A declined review keeps Today scan results'
+            $d=$script:dot;$earlierScope="Scope: Limited to chosen folders${d}3 levels deep${d}folders shown from 1 MB";$earlierMeasured="Measured: $($script:tst.MainWhen)${d}no unreadable folders recorded"
             Start-TodayTestScan $script:tst.Main 'Confirm'
-            Assert-Today ((D 'TodayScanCoverage').Text -like 'Showing the earlier scan from *. No unreadable folders were recorded*') 'While a new scan runs, the earlier coverage line names the earlier scan'
+            Assert-SummaryBlock "Showing an earlier scan${d}A new scan is running" $earlierScope $earlierMeasured 'Earlier results while a new scan runs'
+            Save-SummaryShot 'Summary-4-Earlier-Running'
             Invoke-TodayTestButton (C 'CancelActivity')
-            Assert-Today ($script:activity.State -eq 'Cancelled' -and (D 'TodayScanStatus').Foreground.ToString() -eq '#FF526277' -and (D 'TodayScanStatus').Text -like 'Scan cancelled at *earlier scan at*') 'Cancelling with earlier results: grey status that points to the earlier scan'
-            Assert-Today ((D 'TodayScanCoverage').Text -like 'Showing the earlier scan from *' -and (D 'TodayScanCoverage').Text -notlike '*Scan complete*' -and (D 'TodayResultsPanel').Visibility -eq 'Visible') 'Cancelling with earlier results keeps them, labelled as earlier, never "Scan complete"'
+            Assert-Today ($script:activity.State -eq 'Cancelled' -and (D 'TodayScanStatus').Foreground.ToString() -eq '#FF526277' -and (D 'TodayScanStatus').Text -like "Scan cancelled at *The results below are from the earlier scan measured $($script:tst.MainWhen).") 'Cancelling with earlier results: grey status naming the earlier scan by its recorded time'
+            Assert-SummaryBlock "Showing an earlier scan${d}The new scan was cancelled" $earlierScope $earlierMeasured 'Earlier results after a cancelled scan'
+            Assert-Today ((D 'TodayScanCoverage').Text -notlike '*Scan complete*') 'Cancelling with earlier results never says "Scan complete"'
+            Save-SummaryShot 'Summary-5-Earlier-Cancelled'
             Save-TodayStateLook 'CancelledEarlier'
             # Engine failure: the earlier results stay, clearly labelled.
             $failure=Join-Path $script:tst.Base 'Failing-Engine.ps1';[IO.File]::WriteAllText($failure,'exit 3');$script:enginePath=$failure
@@ -249,11 +298,13 @@ $todayTestTimer.Add_Tick({
         'Failed'{
             if(-not (Test-ScanFinished)){return}
             $script:enginePath=$script:tst.OriginalEngine
-            Assert-Today ($script:activity.State -eq 'Failed' -and (D 'TodayScanStatus').Text -like 'The scan did not finish*Nothing was changed.*earlier scan at*') 'A failed scan says so and labels the results as from the earlier scan'
+            Assert-Today ($script:activity.State -eq 'Failed' -and (D 'TodayScanStatus').Text -like 'The scan did not finish*Nothing was changed.*earlier scan measured*') 'A failed scan says so and labels the results as from the earlier scan'
             Assert-Today ((D 'TodayResultsPanel').Visibility -eq 'Visible' -and @($script:todayScan.Summary.CleanupOptions).Count -eq 4) 'Earlier results stay available after a failed scan'
             Assert-Today ((D 'TodayScanStatus').Foreground.ToString() -eq '#FFB42318') 'A failed scan has its own (red) styling'
-            Assert-Today ((D 'TodayScanCoverage').Text -like 'Showing the earlier scan from *. No unreadable folders were recorded*' -and (D 'TodayScanCoverage').Text -notlike '*Scan complete*') 'After a failed scan the coverage line names the earlier scan, never "Scan complete"'
-            Save-TodayStateLook 'Failed';Save-TodayShot 'Today-Failed'
+            $d=$script:dot
+            Assert-SummaryBlock "Showing an earlier scan${d}The new scan didn't finish" "Scope: Limited to chosen folders${d}3 levels deep${d}folders shown from 1 MB" "Measured: $($script:tst.MainWhen)${d}no unreadable folders recorded" 'Earlier results after a failed scan'
+            Assert-Today ((D 'TodayScanStatus').Text -like "*The results below are from the earlier scan measured $($script:tst.MainWhen).") 'A failed scan names the earlier scan by its recorded time'
+            Save-TodayStateLook 'Failed';Save-TodayShot 'Today-Failed';Save-SummaryShot 'Summary-6-Earlier-Failed'
             # Simulate confirmed cleanup of two test-owned Temp files with an independently known result.
             $removed=@('Main\Local\Temp\a.tmp','Main\Local\Temp\sub\b.tmp')
             foreach($rel in $removed){
@@ -272,7 +323,8 @@ $todayTestTimer.Add_Tick({
             Show-Page 2 'Safe Cleanup';Invoke-TodayTestButton (C 'NavToday')
             Assert-Today ($mainTabs.SelectedIndex -eq 7 -and $script:todayScan.State -eq 'Idle' -and -not (Test-AnyOperationActive) -and (D 'TodayScanDrive').IsEnabled) 'Returning to Today keeps it ready for a manual scan without starting one'
             Assert-Today ((D 'TodayLastCleanup').Visibility -eq 'Visible' -and (D 'TodayLastCleanupWhen').Text -eq ('Finished '+$when.LocalDateTime.ToString('yyyy-MM-dd HH:mm')) -and (D 'TodayLastCleanupText').Text -match '2 files deleted \(6(?:[.,]0+)? MB\)') 'Today shows the cleanup date, measured deletion count and size'
-            Save-TodayShot 'Today-AfterCleanup'
+            Assert-Today ($null -eq $script:todayScan.Record -and $null -eq $script:todayScan.View -and (D 'TodayScanStatus').Text -eq 'Scan C: drive when you want current results.') 'After cleanup the summary record is cleared and Today invites a manual scan'
+            Save-TodayShot 'Today-AfterCleanup';Save-SummaryShot 'Summary-7-AfterCleanup'
             Invoke-TodayTestButton (D 'TodayViewCleanupResult')
             Assert-Today ($mainTabs.SelectedIndex -eq 2 -and (CR 'ResultsCard').Visibility -eq 'Visible' -and -not (Test-AnyOperationActive)) 'View cleanup results opens the existing report without starting work'
             Invoke-TodayTestButton (C 'NavToday')
@@ -283,6 +335,8 @@ $todayTestTimer.Add_Tick({
             if(-not (Test-ScanFinished)){return}
             Assert-Today ($script:activity.State -eq 'Complete' -and $mainTabs.SelectedIndex -eq 7 -and (D 'TodayResultsPanel').Visibility -eq 'Visible') 'A completed manual scan restores fresh results on Today'
             Assert-TopList (Get-ExpectedTop 'Main' 3 $MB) 'Manually refreshed Top space consumers'
+            $s=Read-ScanSummaryFile;$d=$script:dot
+            Assert-SummaryBlock "Scan complete${d}No unreadable folders recorded" "Scope: Limited to chosen folders${d}3 levels deep${d}folders shown from 1 MB" "Measured: $(Get-ExpectedWhen ([string]$s.Completed))${d}no unreadable folders recorded" 'After the manual scan following cleanup'
             $options=@($script:todayScan.Summary.CleanupOptions)
             Assert-Today ($options.Count -eq 3 -and @($options|Where-Object Path -EQ (Join-Path $script:tst.Main 'Local\Temp')).Count -eq 0) 'The manual scan drops the cleaned Temp row and preserves the other cleanup options'
             Assert-FixtureUnchanged 'after the manual scan'
@@ -318,13 +372,14 @@ $todayTestTimer.Add_Tick({
             Assert-Today ($script:activity.State -eq 'Complete') 'The partial-coverage scan completed'
             $s=Read-ScanSummaryFile
             Assert-Today ([int64]$s.AccessIssues -ge 1 -and $script:todayScan.Summary.Partial) "The unreadable folder is counted as an access issue ($($s.AccessIssues))"
-            Assert-Today ((D 'TodayScanCoverage').Text -eq "Scan complete. Some folders couldn't be read. Results reflect the locations scanned." -and (D 'TodayScanCoverage').Foreground.ToString() -eq '#FF33445C') 'Complete scan with limited coverage: calm, non-warning headline'
-            Assert-Today ((D 'TodayScanCoverageDetail').Visibility -eq 'Visible' -and (D 'TodayScanCoverageDetail').Text -like "$([int64]$s.AccessIssues) folder* could not be read (access denied or in use)*") 'The skipped-folder count stays visible in the details line'
+            $d=$script:dot;$n=[int64]$s.AccessIssues
+            Assert-SummaryBlock "Scan complete${d}Some folders couldn't be read" "Scope: Limited to chosen folders${d}3 levels deep${d}folders shown from 1 MB" "Measured: $(Get-ExpectedWhen ([string]$s.Completed))${d}$n folder$(if($n -ne 1){'s'}) couldn't be read" 'Partial coverage'
+            Assert-Today ((Get-SummaryBlock).Color -eq '#FF33445C') 'Complete scan with limited coverage: calm, non-warning headline'
             Assert-Today ((D 'TodayScanStatus').Text -like 'Scan finished at*' -and (D 'TodayScanStatus').Foreground.ToString() -eq '#FF18864B') 'A completed scan with limited coverage is still reported as complete, not failed'
             Save-TodayStateLook 'CompleteLimited'
             Assert-TodayStatesDistinct
             Assert-TopList (Get-ExpectedTop 'Partial' 3 $MB) 'Partial scan: What uses the most space (readable part)'
-            Save-TodayShot 'Today-Partial'
+            Save-TodayShot 'Today-Partial';Save-SummaryShot 'Summary-8-Partial'
             Assert-FixtureUnchanged 'after all scans'
             Complete-TodaySelfTest 'PASS'
         }

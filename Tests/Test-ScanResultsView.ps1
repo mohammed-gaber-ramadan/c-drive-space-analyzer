@@ -223,4 +223,108 @@ try{
     }else{Write-Host 'KNOWN DEVIATION: expected a junction fixture vs actual none (mklink failed); junction suggestion case not covered'}
     Assert ([IO.Directory]::Exists($target) -and [IO.Directory]::Exists((Join-Path $target 'Deep'))) 'The junction target is untouched'
 }finally{if(Test-Path -LiteralPath $TestDirectory){cmd.exe /c rmdir /s /q "$TestDirectory" 2>$null|Out-Null}}
+
+# 9. Scan summary block (scan-to-action increment 3): headline, scope and measured lines from the scan's own recorded
+#    Scan-Summary.json. Every expected string is written out by hand from the spec (owner's example and wording rules).
+#    Times are shown in a given zone (UTC here) so the expected text does not depend on this machine's clock settings.
+$D=" $([char]0x00B7) "  # the middle-dot separator (the test file has no BOM, so the character is not written literally)
+$utc=[TimeZoneInfo]::Utc
+function SummaryJson([hashtable]$Change=@{},[string[]]$Remove=@()){
+    $o=[ordered]@{SchemaVersion=1;Completed='2026-11-24T14:32:10.1234567+00:00';Findings=12;AccessIssues=0;Scoped=$false;Depth=3;MinimumSizeMB=100;FullDriveTree=$false;CapacityBytes=[int64]256GB;FreeBytes=[int64]40GB}
+    foreach($k in $Change.Keys){$o[$k]=$Change[$k]};foreach($k in $Remove){$o.Remove($k)}
+    return ([pscustomobject]$o|ConvertTo-Json -Compress)
+}
+function SummaryView([string]$Json,[string]$State='Complete'){Get-ScanSummaryView -Summary (ConvertFrom-ScanSummaryText $Json) -State $State -TimeZone $utc}
+function Assert-Lines($View,[string]$Headline,[string]$Scope,[string]$Measured,[string]$Label){
+    Assert ($View.Headline -ceq $Headline) "$Label`: headline '$Headline' (actual '$($View.Headline)')"
+    Assert ($View.Scope -ceq $Scope) "$Label`: scope '$Scope' (actual '$($View.Scope)')"
+    Assert ($View.Measured -ceq $Measured) "$Label`: measured '$Measured' (actual '$($View.Measured)')"
+}
+# Complete, standard scan, nothing unreadable.
+$v=SummaryView (SummaryJson)
+Assert-Lines $v "Scan complete${D}No unreadable folders recorded" "Scope: Standard C: scan${D}3 levels deep${D}folders shown from 100 MB" "Measured: 24 Nov 2026, 14:32${D}no unreadable folders recorded" 'Complete'
+Assert ($v.Kind -eq 'Standard' -and $v.CoverageKnown -and -not $v.Partial -and $v.TimeKnown -and -not $v.Earlier -and $v.Recorded) 'Complete: parts behind the lines (standard, coverage known, not partial, time known)'
+# Partial: the owner's example, exactly.
+$v=SummaryView (SummaryJson @{AccessIssues=128})
+Assert-Lines $v "Scan complete${D}Some folders couldn't be read" "Scope: Standard C: scan${D}3 levels deep${D}folders shown from 100 MB" "Measured: 24 Nov 2026, 14:32${D}128 folders couldn't be read" "Partial (owner's example)"
+Assert ($v.Partial -and $v.AccessIssues -eq 128) 'Partial: the known count is kept'
+Assert ((SummaryView (SummaryJson @{AccessIssues=1})).Measured -ceq "Measured: 24 Nov 2026, 14:32${D}1 folder couldn't be read") 'Partial: singular wording for one folder'
+Assert ((SummaryView (SummaryJson @{AccessIssues=1280})).Measured -ceq "Measured: 24 Nov 2026, 14:32${D}1,280 folders couldn't be read") 'Partial: large counts use a thousands separator'
+# Exhaustive C: folder tree; one level; a different reporting threshold.
+$v=SummaryView (SummaryJson @{FullDriveTree=$true;Depth=1;MinimumSizeMB=500})
+Assert-Lines $v "Scan complete${D}No unreadable folders recorded" "Scope: Exhaustive C: folder tree${D}1 level deep${D}folders shown from 500 MB" "Measured: 24 Nov 2026, 14:32${D}no unreadable folders recorded" 'Exhaustive'
+Assert ($v.Kind -eq 'Exhaustive') 'Exhaustive: kind'
+# Limited target: the target paths are not recorded, so they are not named. Scoped wins over FullDriveTree (the engine
+# ignores the full tree for a scoped scan).
+$v=SummaryView (SummaryJson @{Scoped=$true;MinimumSizeMB=1;AccessIssues=2})
+Assert-Lines $v "Scan complete${D}Some folders couldn't be read" "Scope: Limited to chosen folders${D}3 levels deep${D}folders shown from 1 MB" "Measured: 24 Nov 2026, 14:32${D}2 folders couldn't be read" 'Limited target'
+Assert ((SummaryView (SummaryJson @{Scoped=$true;FullDriveTree=$true})).Kind -eq 'Limited') 'Limited target: Scoped wins over FullDriveTree'
+# The recorded time is converted from its own offset: 14:32 at +02:00 is 12:32 UTC; the seconds are not shown.
+Assert ((SummaryView (SummaryJson @{Completed='2026-11-24T14:32:59.9990000+02:00'})).Measured -ceq "Measured: 24 Nov 2026, 12:32${D}no unreadable folders recorded") 'Measured time is the recorded completion time, converted from its offset'
+Assert ((SummaryView (SummaryJson @{Completed='2026-01-05T23:59:00.0000000-01:00'})).MeasuredWhen -ceq '6 Jan 2026, 00:59') 'Measured time crosses midnight correctly (day without a leading zero)'
+Assert ((SummaryView (SummaryJson @{Completed='2026-11-24T14:32:10.1234567Z'})).MeasuredWhen -ceq '24 Nov 2026, 14:32') 'A UTC time written with Z is read'
+# Any ISO 8601 time with an explicit offset is read, whatever its fraction digits (tester finding on PR #38). Each case
+# below is the same instant, 24 Nov 2026 14:32:10 UTC (12:32:10 UTC for the +02:00 case). Expected text: written by hand
+# for UTC, and, for this machine's own zone, computed with .NET from that fixed UTC instant (not with the code under test).
+$inv=[Globalization.CultureInfo]::InvariantCulture
+$localExpected=[DateTimeOffset]::new(2026,11,24,14,32,10,[TimeSpan]::Zero).ToLocalTime().ToString('d MMM yyyy, HH:mm',$inv)
+$localExpected2=[DateTimeOffset]::new(2026,11,24,12,32,10,[TimeSpan]::Zero).ToLocalTime().ToString('d MMM yyyy, HH:mm',$inv)
+foreach($case in @(
+    @{Label='Z, no fraction';Completed='2026-11-24T14:32:10Z';Utc='24 Nov 2026, 14:32';Local=$localExpected},
+    @{Label='+00:00, no fraction';Completed='2026-11-24T14:32:10+00:00';Utc='24 Nov 2026, 14:32';Local=$localExpected},
+    @{Label='3-digit fraction, +00:00';Completed='2026-11-24T14:32:10.123+00:00';Utc='24 Nov 2026, 14:32';Local=$localExpected},
+    @{Label='+02:00, no fraction';Completed='2026-11-24T14:32:10+02:00';Utc='24 Nov 2026, 12:32';Local=$localExpected2},
+    @{Label='7-digit engine form';Completed='2026-11-24T14:32:10.1234567+00:00';Utc='24 Nov 2026, 14:32';Local=$localExpected}
+)){
+    $json=SummaryJson @{Completed=$case.Completed}
+    Assert ((SummaryView $json).Measured -ceq "Measured: $($case.Utc)${D}no unreadable folders recorded") "ISO time ($($case.Label)) is read: '$($case.Utc)' in UTC"
+    $v=Get-ScanSummaryView -Summary (ConvertFrom-ScanSummaryText $json)
+    Assert ($v.TimeKnown -and $v.MeasuredWhen -ceq $case.Local) "ISO time ($($case.Label)) in this machine's zone is '$($case.Local)' (actual '$($v.MeasuredWhen)')"
+}
+foreach($noOffset in '2026-11-24T14:32:10','2026-11-24T14:32:10.123'){
+    Assert ((SummaryView (SummaryJson @{Completed=$noOffset})).Measured -ceq "Measured: time unavailable${D}no unreadable folders recorded") "A time without an offset ('$noOffset') stays unavailable"
+}
+# Missing time: missing field, unparsable text, a number, an empty string.
+foreach($case in @(@{Label='missing Completed';Json=(SummaryJson -Remove 'Completed')},@{Label='unparsable Completed';Json=(SummaryJson @{Completed='yesterday afternoon'})},@{Label='numeric Completed';Json=(SummaryJson @{Completed=20261124})},@{Label='empty Completed';Json=(SummaryJson @{Completed=''})},@{Label='Completed without an offset';Json=(SummaryJson @{Completed='2026-11-24T14:32:10.1234567'})})){
+    $v=SummaryView $case.Json
+    Assert-Lines $v "Scan complete${D}No unreadable folders recorded" "Scope: Standard C: scan${D}3 levels deep${D}folders shown from 100 MB" "Measured: time unavailable${D}no unreadable folders recorded" "Missing time ($($case.Label))"
+    Assert (-not $v.TimeKnown -and $v.MeasuredWhen -eq '') "Missing time ($($case.Label)): no time is guessed"
+}
+# Missing coverage: missing field, text, negative, fractional.
+foreach($case in @(@{Label='missing AccessIssues';Json=(SummaryJson -Remove 'AccessIssues')},@{Label='text AccessIssues';Json=(SummaryJson @{AccessIssues='5'})},@{Label='negative AccessIssues';Json=(SummaryJson @{AccessIssues=-1})},@{Label='fractional AccessIssues';Json=(SummaryJson @{AccessIssues=2.5})})){
+    $v=SummaryView $case.Json
+    Assert-Lines $v "Scan complete${D}Coverage unavailable" "Scope: Standard C: scan${D}3 levels deep${D}folders shown from 100 MB" "Measured: 24 Nov 2026, 14:32${D}coverage unavailable" "Missing coverage ($($case.Label))"
+    Assert (-not $v.CoverageKnown -and -not $v.Partial) "Missing coverage ($($case.Label)): coverage is not claimed full or partial"
+}
+# Missing time and coverage together.
+Assert ((SummaryView (SummaryJson -Remove 'Completed','AccessIssues')).Measured -ceq "Measured: time unavailable${D}coverage unavailable") 'Missing time and coverage: both said to be unavailable'
+# Missing or malformed scope fields: each part says it was not recorded.
+$v=SummaryView (SummaryJson -Remove 'Scoped','FullDriveTree','Depth','MinimumSizeMB')
+Assert ($v.Scope -ceq "Scope: scan type not recorded${D}depth not recorded${D}reporting threshold not recorded" -and $v.Kind -eq 'Unknown') "Missing scope fields: each part not recorded (actual '$($v.Scope)')"
+Assert ((SummaryView (SummaryJson @{Scoped='true'} -Remove 'FullDriveTree')).Kind -eq 'Unknown') 'A text "true" is not a recorded flag'
+Assert ((SummaryView (SummaryJson -Remove 'FullDriveTree')).Kind -eq 'Unknown') 'Scoped false without FullDriveTree: scan type not recorded (never assumed standard)'
+Assert ((SummaryView (SummaryJson @{Depth=0;MinimumSizeMB='100'})).Scope -ceq "Scope: Standard C: scan${D}depth not recorded${D}reporting threshold unavailable") 'Depth 0 is not a recorded value; a present but text threshold is unavailable'
+Assert ((SummaryView (SummaryJson @{MinimumSizeMB=0})).Scope -ceq "Scope: Standard C: scan${D}3 levels deep${D}reporting threshold unavailable") 'A present but invalid threshold (0) is unavailable'
+# Malformed or missing file: nothing is read from it.
+foreach($case in @(@{Label='not JSON';Text='{not json'},@{Label='JSON array';Text='[1,2]'},@{Label='JSON number';Text='42'},@{Label='empty';Text=''},@{Label='no SchemaVersion';Text=(SummaryJson -Remove 'SchemaVersion')},@{Label='SchemaVersion 2';Text=(SummaryJson @{SchemaVersion=2})},@{Label='text SchemaVersion';Text=(SummaryJson @{SchemaVersion='1'})})){
+    Assert ($null -eq (ConvertFrom-ScanSummaryText $case.Text)) "Malformed file ($($case.Label)) is not read"
+}
+$v=Get-ScanSummaryView -Summary $null -TimeZone $utc
+Assert-Lines $v "Scan complete${D}Coverage unavailable" 'Scope: not recorded for this scan' "Measured: time unavailable${D}coverage unavailable" 'Missing or malformed file'
+Assert (-not $v.Recorded -and $v.Kind -eq 'Unknown') 'Missing or malformed file: nothing recorded'
+# A record with extra (future optional) fields still reads as SchemaVersion 1.
+Assert ((SummaryView (SummaryJson @{FutureField='x'})).Headline -ceq "Scan complete${D}No unreadable folders recorded") 'Extra optional fields do not break SchemaVersion 1 reading'
+# Earlier results: while a new scan runs, after it is cancelled or fails. Scope and measured keep the ORIGINAL record.
+$json=SummaryJson @{AccessIssues=128;FullDriveTree=$true}
+foreach($case in @(@{State='Running';Headline="Showing an earlier scan${D}A new scan is running"},@{State='Cancelled';Headline="Showing an earlier scan${D}The new scan was cancelled"},@{State='Failed';Headline="Showing an earlier scan${D}The new scan didn't finish"})){
+    $v=SummaryView $json $case.State
+    Assert-Lines $v $case.Headline "Scope: Exhaustive C: folder tree${D}3 levels deep${D}folders shown from 100 MB" "Measured: 24 Nov 2026, 14:32${D}128 folders couldn't be read" "Earlier results ($($case.State))"
+    Assert ($v.Earlier -and $v.Headline -notlike 'Scan complete*') "Earlier results ($($case.State)): never labelled 'Scan complete'"
+}
+$v=Get-ScanSummaryView -Summary $null -State 'Failed' -TimeZone $utc
+Assert-Lines $v "Showing an earlier scan${D}The new scan didn't finish" 'Scope: not recorded for this scan' "Measured: time unavailable${D}coverage unavailable" 'Earlier results without a record'
+# The model does not change its input.
+$record=ConvertFrom-ScanSummaryText (SummaryJson @{AccessIssues=7});$before=$record|ConvertTo-Json -Compress
+[void](Get-ScanSummaryView -Summary $record -State 'Cancelled' -TimeZone $utc)
+Assert (($record|ConvertTo-Json -Compress) -ceq $before) 'The summary model leaves its input record unchanged'
 Write-Host "$script:passed scan results checks passed."

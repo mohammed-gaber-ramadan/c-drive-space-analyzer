@@ -218,4 +218,65 @@ function Get-ScanResultsSummary {
     }
 }
 
-Export-ModuleMember -Function Format-ScanResultSize,ConvertTo-ScanResultKey,Test-ScanResultInside,Get-ScanResultName,Get-ScanResultDisplayPath,Get-ScanResultBytes,New-ScanResultTree,Get-ScanResultLargestInside,Get-ScanResultEligibility,Get-ScanResultsSummary
+# ---- Scan summary block (scan-to-action increment 3) ----------------------------------------------------------------
+# Today's three lines above the result lists come only from the scan's own Scan-Summary.json (SchemaVersion 1, written
+# by Write-Reports in C-Drive-Space-Analyzer.ps1), never from current settings. A missing, unreadable or malformed value
+# is said to be unavailable; nothing is guessed.
+function ConvertFrom-ScanSummaryText([string]$Text){
+    # Returns the parsed record when it is a JSON object with SchemaVersion 1, otherwise $null (malformed or unknown).
+    if([string]::IsNullOrWhiteSpace($Text)){return $null}
+    try{$s=$Text|ConvertFrom-Json}catch{return $null}
+    if($null -eq $s -or $s -isnot [Management.Automation.PSCustomObject] -or -not $s.PSObject.Properties['SchemaVersion']){return $null}
+    $v=Get-ScanSummaryWholeNumber $s 'SchemaVersion';if($v -ne 1){return $null}
+    return $s
+}
+function Get-ScanSummaryWholeNumber($Summary,[string]$Name){
+    # A recorded whole number (JSON number without a fraction), or $null when missing or not a number. Text is not accepted.
+    if($null -eq $Summary -or -not $Summary.PSObject.Properties[$Name]){return $null}
+    $v=$Summary.$Name
+    if($v -is [int] -or $v -is [long] -or $v -is [int16] -or $v -is [byte]){return [int64]$v}
+    if(($v -is [double] -or $v -is [decimal]) -and [math]::Floor($v) -eq $v -and [math]::Abs([double]$v) -lt 9e15){return [int64]$v}
+    return $null
+}
+function Get-ScanSummaryFlag($Summary,[string]$Name){
+    # A recorded true/false value, or $null when missing or not a boolean.
+    if($null -eq $Summary -or -not $Summary.PSObject.Properties[$Name] -or $Summary.$Name -isnot [bool]){return $null}
+    return [bool]$Summary.$Name
+}
+function Get-ScanSummaryView {
+    # Summary: the record from ConvertFrom-ScanSummaryText, or $null when the file is missing, unreadable or malformed.
+    # State:   Complete (this scan's results were just shown), or Running / Cancelled / Failed: a NEW scan is running or
+    #          did not finish, so the lines describe the EARLIER results still on screen, with their original time/scope.
+    # Returns Headline / Scope / Measured (the three lines), and the parts behind them.
+    param($Summary,[ValidateSet('Complete','Running','Cancelled','Failed')][string]$State='Complete',[TimeZoneInfo]$TimeZone=[TimeZoneInfo]::Local)
+    $inv=[Globalization.CultureInfo]::InvariantCulture;$dot=" $([char]0x00B7) "  # middle dot (kept out of the file: no BOM)
+    # Scan kind: Scoped (target folders, not recorded) wins over FullDriveTree, as in the engine ($fullTree is off for
+    # scoped scans). Both recorded false is a standard scan; anything else is unknown.
+    $scoped=Get-ScanSummaryFlag $Summary 'Scoped';$full=Get-ScanSummaryFlag $Summary 'FullDriveTree'
+    $kind=if($scoped -eq $true){'Limited'}elseif($null -ne $scoped -and $full -eq $true){'Exhaustive'}elseif($scoped -eq $false -and $full -eq $false){'Standard'}else{'Unknown'}
+    $kindText=switch($kind){'Limited'{'Limited to chosen folders'}'Exhaustive'{'Exhaustive C: folder tree'}'Standard'{'Standard C: scan'}default{'scan type not recorded'}}
+    $depth=Get-ScanSummaryWholeNumber $Summary 'Depth';if($null -ne $depth -and $depth -lt 1){$depth=$null}
+    $minimum=Get-ScanSummaryWholeNumber $Summary 'MinimumSizeMB';if($null -ne $minimum -and $minimum -lt 1){$minimum=$null}
+    $depthText=if($null -ne $depth){"$depth level$(if($depth -ne 1){'s'}) deep"}else{'depth not recorded'}
+    # The minimum size is a reporting threshold (which folders are listed), not a limit on what was measured.
+    $minimumText=if($null -ne $minimum){"folders shown from $minimum MB"}elseif($Summary -and $Summary.PSObject.Properties['MinimumSizeMB']){'reporting threshold unavailable'}else{'reporting threshold not recorded'}
+    $scope=if($null -eq $Summary){'Scope: not recorded for this scan'}else{"Scope: $kindText$dot$depthText$dot$minimumText"}
+    # Measured: the recorded completion time (ISO 8601 with offset), shown in the given time zone. A time without an
+    # offset (Z or +hh:mm) is not used: its time zone would be a guess. Seconds and 0-7 fraction digits are accepted.
+    $when=$null;$completed=if($Summary -and $Summary.PSObject.Properties['Completed'] -and $Summary.Completed -is [string] -and [string]$Summary.Completed -match '(Z|[+-]\d\d:\d\d)$'){[string]$Summary.Completed}else{''}
+    $parsed=[DateTimeOffset]::MinValue;[string[]]$isoFormats=@("yyyy-MM-dd'T'HH:mm:ssK","yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK")
+    if($completed -and [DateTimeOffset]::TryParseExact($completed,$isoFormats,$inv,[Globalization.DateTimeStyles]::None,[ref]$parsed)){$when=[TimeZoneInfo]::ConvertTime($parsed,$TimeZone).ToString('d MMM yyyy, HH:mm',$inv)}
+    $issues=Get-ScanSummaryWholeNumber $Summary 'AccessIssues';if($null -ne $issues -and $issues -lt 0){$issues=$null}
+    $coverage=if($null -eq $issues){'coverage unavailable'}elseif($issues -eq 0){'no unreadable folders recorded'}else{"$($issues.ToString('N0',$inv)) folder$(if($issues -ne 1){'s'}) couldn't be read"}
+    $measured="Measured: $(if($when){$when}else{'time unavailable'})$dot$coverage"
+    $earlier=($State -ne 'Complete')
+    $headline=switch($State){
+        'Running'{"Showing an earlier scan$($dot)A new scan is running"}
+        'Cancelled'{"Showing an earlier scan$($dot)The new scan was cancelled"}
+        'Failed'{"Showing an earlier scan$($dot)The new scan didn't finish"}
+        default{"Scan complete$dot$(if($null -eq $issues){'Coverage unavailable'}elseif($issues -gt 0){"Some folders couldn't be read"}else{'No unreadable folders recorded'})"}
+    }
+    return [pscustomobject]@{Headline=$headline;Scope=$scope;Measured=$measured;State=$State;Earlier=$earlier;Kind=$kind;MeasuredWhen=$(if($when){$when}else{''});TimeKnown=[bool]$when;AccessIssues=$issues;CoverageKnown=($null -ne $issues);Partial=($null -ne $issues -and $issues -gt 0);Depth=$depth;MinimumSizeMB=$minimum;Recorded=($null -ne $Summary)}
+}
+
+Export-ModuleMember -Function Format-ScanResultSize,ConvertTo-ScanResultKey,Test-ScanResultInside,Get-ScanResultName,Get-ScanResultDisplayPath,Get-ScanResultBytes,New-ScanResultTree,Get-ScanResultLargestInside,Get-ScanResultEligibility,Get-ScanResultsSummary,ConvertFrom-ScanSummaryText,Get-ScanSummaryView
