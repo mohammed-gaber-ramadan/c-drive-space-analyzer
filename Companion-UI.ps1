@@ -233,7 +233,10 @@ $companionTimer.Add_Tick({
 foreach($name in @('CancelCompanion','CancelAppStorage')){(D $name).Add_Click({
     if($script:companionProcess){$companionTimer.Stop();if(-not $script:companionProcess.HasExited){Stop-Process -Id $script:companionProcess.Id -Force};$script:companionProcess=$null;Set-ScanningState $false;(D 'CancelCompanion').IsEnabled=$false;(D 'CancelAppStorage').IsEnabled=$false;(D 'CompanionStatus').Text='Read-only check cancelled.';if($script:companionMode -eq 'AppStorage'){(D 'AppStorageSummary').Text='Measurement cancelled. Nothing was removed. Measure selected app to try again.';$script:storageMeasuredOk=$null;Update-AppStorageCleanupButton};$footer.Text='Check cancelled';Complete-Activity 'Read-only check cancelled. Nothing was removed.' 'Cancelled'}
 })}
-(C 'NavToday').Add_Click({Update-Today;Show-Page 7 'Today'})
+(C 'NavToday').Add_Click({
+    Update-Today;Show-Page 7 'Today'
+    if($script:todayScan.State -eq 'Idle' -and (D 'TodayLastCleanup').Visibility -eq 'Visible'){$mainTabs.SelectedItem.Content.ScrollToTop()}
+})
 (C 'NavMonitoring').Add_Click({Load-MonitorSettings;Show-Page 8 'Quiet monitoring'})
 (D 'TodayQuickCheck').Add_Click({Start-CompanionJob 'QuickCheck'})
 (D 'CheckMonitorNow').Add_Click({Show-Page 7 'Today';Start-CompanionJob 'QuickCheck'})

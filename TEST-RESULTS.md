@@ -1,5 +1,10 @@
 # Validation - 1.7.0
 
+## Unreleased: reset Today after Safe Cleanup (issue #36)
+
+- After a Safe Cleanup run produces a report, Today hides its pre-cleanup scan results and shows the latest cleanup outcome with a link to the existing report. The next scan starts only when the user requests it. This also applies when the report records a partial result or no files deleted. Declining confirmation leaves the existing scan results intact.
+- **Fail before / pass after:** On `ed8d5b9` with the revised Today UI test, `-TodayScanSelfTest` failed after 191 checks because Today did not clear and hide its pre-cleanup results. With the fix, all 262 checks passed in Windows PowerShell 5.1 with disposable data. The test checks the outcome and date against its fixture, verifies the separate Findings data and cleanup report remain available, returns to Today twice without starting a scan, then verifies fresh sizes after a manual scan of the same fixture. Only the two test files explicitly removed to simulate cleanup were changed.
+
 ## Unreleased: Top growing locations, small changes under 0.5 MB worded neutrally (November 23, 2026)
 
 Windows 11 Pro, Windows PowerShell 5.1. Branch `claude/today-small-changes-neutral` from `main` at `c6b8f02` (PR #32). Source: owner decision 2026-11-23 (no linked issue). Every data path used an isolated `CDSA_DATA_ROOT` or a disposable fixture under `%TEMP%\cdsa-tests`.

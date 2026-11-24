@@ -53,20 +53,16 @@ function Read-TodayScanSummaryFile([string]$Folder){
     return $null
 }
 function Get-TodaySummaryValue($File,[string]$Name,$Default){if($File -and $File.PSObject.Properties[$Name]){return $File.$Name};return $Default}
-function Set-TodayCleanupStale {
-    # Called after a Safe Cleanup run (Update-SafeCleanupRows): every size on Today was measured before it. Wording only:
-    # nothing is measured again. Both lists say so (Top space consumers, its "Largest inside" and eligibility notes
-    # included); a new scan clears it (Update-TodayScanResults).
-    if(-not $script:todayScan.Summary){return}
-    if(@($script:todayScan.Summary.TopSpace).Count){
-        $at=(Get-Date).ToString('HH:mm')
-        (D 'TodayTopStaleTitle').Text="Out of date: a Safe Cleanup run finished at $at, after this scan."
-        (D 'TodayTopStaleNote').Text="These sizes, the 'Largest inside' folders and the eligibility notes are from before the cleanup. Scan again for current results."
-        (D 'TodayTopStale').Visibility='Visible'
-    }
-    if(-not @($script:todayScan.Summary.CleanupOptions).Count){return}
-    (D 'TodayCleanupEstimate').Text="Measured before the cleanup at $((Get-Date).ToString('HH:mm'))";(D 'TodayCleanupEstimate').Foreground='#8A5A00'
-    (D 'TodayCleanupNote').Text='A Safe Cleanup run finished after this scan, so these sizes are out of date. Scan again for current sizes; Review cleanup still re-measures before anything is deleted.'
+function Set-TodayCleanupOutcome($View) {
+    # Invalidate only Today's scan display. Findings and the cleanup report keep their own data.
+    (D 'TodayResultsPanel').Visibility='Collapsed'
+    $script:todayScan.Summary=$null;$script:todayScan.Completed=$null;$script:todayScan.Options=$null;$script:todayScan.CoverageShown=''
+    (D 'TodayTopSpace').ItemsSource=@();(D 'TodayCleanupOptions').ItemsSource=@()
+    Set-TodayScanStatus 'Idle'
+    (D 'TodayScanStatus').Text='Scan C: drive when you want current results.'
+    (D 'TodayLastCleanupWhen').Text=$View.FinishedText
+    (D 'TodayLastCleanupText').Text="$($View.Title). $($View.Headline)"
+    (D 'TodayLastCleanup').Visibility='Visible'
 }
 function Update-TodayScanResults {
     # Rebuilds both lists from the findings that Load-ScanResults just loaded ($script:allRows, CleanupEligible set by
@@ -80,7 +76,6 @@ function Update-TodayScanResults {
     $script:todayScan.Summary=$summary;$script:todayScan.Completed=Get-Date;$script:todayScan.Options=$file
     $top=@($summary.TopSpace);$options=@($summary.CleanupOptions)
     (D 'TodayTopSpace').ItemsSource=$top;(D 'TodayTopEmpty').Visibility=$(if($top.Count){'Collapsed'}else{'Visible'})
-    (D 'TodayTopStale').Visibility='Collapsed'  # new results: not out of date
     $partial=if($summary.Partial -or -not $file){' Some folders may not have been read, so a larger folder could be missing.'}else{''}
     (D 'TodayTopNote').Text="Largest areas measured by this scan. A folder includes the folders inside it, so these sizes overlap and are never added together. 'Largest inside' is the biggest folder this scan measured inside a listed one, down to your scan depth; it is a place to look next, not a cleanup recommendation.$partial"
     (D 'TodayCleanupOptions').ItemsSource=$options
@@ -148,4 +143,10 @@ foreach($name in 'TodayTopSpace','TodayCleanupOptions'){(D $name).AddHandler([Wi
 (D 'TodayAdvancedScan').Add_Click({Show-Page 0 'Full storage analysis'})
 (D 'TodayAllFindings').Add_Click({(C 'SearchBox').Text='';Show-Page 1 'Findings'})
 (D 'TodayAllCleanup').Add_Click({Show-Page 2 'Safe Cleanup'})
+(D 'TodayViewCleanupResult').Add_Click({
+    if($script:cleanupLastView -and -not (Test-AnyOperationActive)){
+        Show-SafeCleanupResults $script:cleanupLastView
+        Show-Page 2 'Safe Cleanup'
+    }
+})
 Update-TodayScanDefaults
