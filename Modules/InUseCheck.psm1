@@ -1,0 +1,232 @@
+#requires -Version 5.1
+# Which apps are using the files Safe Cleanup left in place (scan-to-action increment 4, slice 1).
+# Read-only. After a cleanup run, the files that run recorded as in use (its own failure samples, classified InUse) are
+# re-validated and then checked with Windows Restart Manager, ONE FILE PER SESSION, so every app named for a file was
+# reported by Windows for that file alone. A list returned for several files at once would not say which app uses which
+# file; the view model only ever words such a result as "may be using some of these files", never as per-file counts.
+# Restart Manager is used for queries only: RmShutdown and RmRestart are never called, and no process is closed,
+# signalled or stopped. Bounded by a file cap and a time budget; whatever was not checked is labelled.
+Set-StrictMode -Version Latest
+Import-Module (Join-Path $PSScriptRoot 'ProgramMaintenance.psm1')
+Import-Module (Join-Path $PSScriptRoot 'SafeCleanup.psm1')
+
+if(-not ('CdsaRmQuery' -as [type])){
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public sealed class CdsaRmHolder { public int ProcessId; public long StartTimeUtcTicks; public string AppName; public string ServiceName; public int AppType; }
+public sealed class CdsaRmResult { public int Error; public CdsaRmHolder[] Holders = new CdsaRmHolder[0]; }
+// Windows Restart Manager, query functions only. This class deliberately has no binding for RmShutdown or RmRestart.
+public static class CdsaRmQuery {
+    [StructLayout(LayoutKind.Sequential)]
+    struct RM_UNIQUE_PROCESS { public int dwProcessId; public uint StartLow; public uint StartHigh; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct RM_PROCESS_INFO {
+        public RM_UNIQUE_PROCESS Process;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strAppName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string strServiceShortName;
+        public int ApplicationType; public uint AppStatus; public uint TSSessionId;
+        [MarshalAs(UnmanagedType.Bool)] public bool bRestartable;
+    }
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmStartSession(out uint handle, int flags, StringBuilder key);
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmRegisterResources(uint handle, uint nFiles, string[] files, uint nApps, RM_UNIQUE_PROCESS[] apps, uint nServices, string[] services);
+    [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint handle, out uint needed, ref uint count, [In, Out] RM_PROCESS_INFO[] info, ref uint rebootReasons);
+    [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint handle);
+    const int ERROR_MORE_DATA = 234;
+    // One session for the given files. The app calls it with exactly one file per call (per-file attribution).
+    public static CdsaRmResult Query(string[] files) {
+        var result = new CdsaRmResult(); uint handle; var key = new StringBuilder(64);
+        int e = RmStartSession(out handle, 0, key);
+        if (e != 0) { result.Error = e; return result; }
+        try {
+            e = RmRegisterResources(handle, (uint)files.Length, files, 0, null, 0, null);
+            if (e != 0) { result.Error = e; return result; }
+            for (int attempt = 0; attempt < 4; attempt++) {
+                uint needed = 0, count = 0, reasons = 0;
+                e = RmGetList(handle, out needed, ref count, null, ref reasons);
+                if (e == 0) return result;                       // Windows reported no process
+                if (e != ERROR_MORE_DATA) { result.Error = e; return result; }
+                var info = new RM_PROCESS_INFO[needed]; count = needed;
+                e = RmGetList(handle, out needed, ref count, info, ref reasons);
+                if (e == ERROR_MORE_DATA) continue;              // the list grew between the two calls
+                if (e != 0) { result.Error = e; return result; }
+                var list = new List<CdsaRmHolder>();
+                for (int i = 0; i < count; i++) {
+                    long ft = ((long)info[i].Process.StartHigh << 32) | info[i].Process.StartLow; long ticks = 0;
+                    try { ticks = DateTime.FromFileTimeUtc(ft).Ticks; } catch { ticks = 0; }
+                    list.Add(new CdsaRmHolder { ProcessId = info[i].Process.dwProcessId, StartTimeUtcTicks = ticks, AppName = info[i].strAppName, ServiceName = info[i].strServiceShortName, AppType = info[i].ApplicationType });
+                }
+                result.Holders = list.ToArray(); return result;
+            }
+            result.Error = ERROR_MORE_DATA; return result;
+        } finally { RmEndSession(handle); }
+    }
+}
+'@
+}
+
+$script:InUseCheckSchema=1
+$script:NotRevalidatedText=@{
+    NotApproved='its location is no longer an approved Safe Cleanup location'
+    NotLocal='it is not a local file path'
+    Outside='it is outside the cleaned location'
+    Link='a link is in its path, and links are never followed'
+    Gone='it no longer exists'
+}
+
+function Invoke-RestartManagerQuery([string[]]$Paths){
+    # Read-only Restart Manager query (see CdsaRmQuery). Returns @{Error; Holders}.
+    $r=[CdsaRmQuery]::Query([string[]]@($Paths))
+    return [pscustomobject]@{Error=[int]$r.Error;Holders=@($r.Holders|ForEach-Object{[pscustomobject]@{AppName=[string]$_.AppName;ServiceName=[string]$_.ServiceName;ProcessId=[int]$_.ProcessId;StartTime=$(if($_.StartTimeUtcTicks -gt 0){([datetime]::new([int64]$_.StartTimeUtcTicks,[DateTimeKind]::Utc)).ToString('o')}else{$null});AppType=[int]$_.AppType}})}
+}
+
+function Get-InUseCheckCandidates {
+    # The files this run recorded as in use, each re-validated before any check: the run's location must still be an
+    # approved Safe Cleanup root reached without a link, the file must lie strictly inside it, no element of its path
+    # may be a link, and it must still exist. Only the run's own recorded samples are used (Result.json); nothing else.
+    param($Result,[scriptblock]$LinkCheck={param($p) Test-NoReparseAncestor $p})
+    $prop={param($o,$n) if($null -ne $o -and $o.PSObject.Properties[$n]){$o.$n}else{$null}}
+    $candidates=[Collections.Generic.List[object]]::new();$skipped=[Collections.Generic.List[object]]::new();$seen=@{}
+    $recordedSamples=0;$recordedInUse=0;[int64]$failedFiles=0
+    $locations=@(& $prop $Result 'Locations')|Where-Object{$_}
+    foreach($location in $locations){
+        $failedFiles+=[int64](& $prop $location 'FailedFiles')
+        $samples=@(@(& $prop $location 'FailureSamples')|Where-Object{$_ -is [string] -and $_})
+        $recordedSamples+=$samples.Count
+        $inUse=@($samples|Where-Object{(Get-SafeCleanupFailureCategory $_) -eq 'InUse'})
+        if(-not $inUse.Count){continue}
+        $recordedInUse+=$inUse.Count
+        $root=$null
+        if([string](& $prop $location 'Outcome') -ne 'Refused'){$target=Resolve-SafeCleanupTarget ([string](& $prop $location 'Path'));if($target.Approved){$root=$target.Path}}
+        foreach($sample in $inUse){
+            $path=(Split-SafeCleanupSample $sample).Path;$reason=''
+            $full=$null;try{$full=Get-LocalPath $path}catch{$reason='NotLocal'}
+            if(-not $reason -and -not $root){$reason='NotApproved'}
+            if(-not $reason -and -not (Test-PathInside $full $root)){$reason='Outside'}
+            if(-not $reason -and -not (& $LinkCheck $full)){$reason='Link'}
+            if(-not $reason){
+                if(-not [IO.File]::Exists($full)){$reason='Gone'}
+                elseif(-not (Test-NoLinkInChain $full) -or ([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint) -ne 0){$reason='Link'}
+            }
+            $key=$(if($full){$full.ToLowerInvariant()}else{$path.ToLowerInvariant()})
+            if($seen.ContainsKey($key)){continue};$seen[$key]=$true
+            if($reason){$skipped.Add([pscustomobject]@{Path=$path;Reason=$reason});continue}
+            [int64]$bytes=0;try{$bytes=(New-Object IO.FileInfo $full).Length}catch{}
+            $candidates.Add([pscustomobject]@{Path=$full;Root=$root;Bytes=$bytes})
+        }
+    }
+    return [pscustomobject]@{Candidates=$candidates.ToArray();NotRevalidated=$skipped.ToArray();RecordedSamples=$recordedSamples;RecordedInUse=$recordedInUse;RecordedFailedFiles=$failedFiles}
+}
+
+function Invoke-InUseCheck {
+    # Re-validates the run's in-use files and asks Restart Manager about each one in its own session, up to -FileCap
+    # files and about -TimeBudgetSeconds (checked between files). -Query is a test seam (default: the real query).
+    param($Result,[ValidateRange(0,1000)][int]$FileCap=50,[ValidateRange(0,300)][double]$TimeBudgetSeconds=5,
+        [scriptblock]$Query={param($Path) Invoke-RestartManagerQuery @($Path)},[scriptblock]$LinkCheck=$null)
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    $selection=if($LinkCheck){Get-InUseCheckCandidates $Result $LinkCheck}else{Get-InUseCheckCandidates $Result}
+    $files=[Collections.Generic.List[object]]::new();$notCheckedCap=0;$notCheckedTime=0;$stoppedByTime=$false
+    foreach($candidate in $selection.Candidates){
+        if($files.Count -ge $FileCap){$notCheckedCap++;continue}
+        if($stoppedByTime -or $watch.Elapsed.TotalSeconds -ge $TimeBudgetSeconds){$stoppedByTime=$true;$notCheckedTime++;continue}
+        $rmError=0;$holders=@()
+        try{$answer=& $Query $candidate.Path;$rmError=[int]$answer.Error;$holders=@($answer.Holders|Where-Object{$_})}catch{$rmError=-1}
+        $status=if($rmError -ne 0){'Error'}elseif($holders.Count){'Attributed'}else{'NoneReported'}
+        $files.Add([pscustomobject]@{Path=$candidate.Path;Bytes=$candidate.Bytes;Status=$status;Error=$rmError;Holders=$holders})
+    }
+    $partial=($notCheckedCap -gt 0 -or $stoppedByTime)
+    return [pscustomobject]@{SchemaVersion=$script:InUseCheckSchema;Kind='PerFile';Outcome=$(if($selection.RecordedInUse -eq 0){'NoCandidates'}elseif($partial){'Partial'}else{'Completed'})
+        CheckedAt=[datetime]::UtcNow.ToString('o');ElapsedSeconds=[math]::Round($watch.Elapsed.TotalSeconds,3);FileCap=$FileCap;TimeBudgetSeconds=$TimeBudgetSeconds
+        RecordedFailedFiles=$selection.RecordedFailedFiles;RecordedSamples=$selection.RecordedSamples;RecordedInUse=$selection.RecordedInUse
+        Eligible=@($selection.Candidates).Count;Checked=$files.Count;NotCheckedCap=$notCheckedCap;NotCheckedTime=$notCheckedTime;StoppedByTime=$stoppedByTime
+        NotRevalidated=@($selection.NotRevalidated);Files=$files.ToArray();Batches=@()}
+}
+
+function Get-InUseCheckView {
+    # Pure presentation (no I/O) of an InUse-Check.json, or of the checking / unavailable states. Counts and sizes per
+    # app come only from per-file results (each file had its own Restart Manager session). A batch result (several
+    # files in one session, in Batches) is only ever worded as "may be using some of these files", without counts.
+    param($Check=$null,[switch]$Checking,[string]$Unavailable='')
+    $prop={param($o,$n) if($null -ne $o -and $o.PSObject.Properties[$n]){$o.$n}else{$null}}
+    $n0={param($v) ('{0:N0}' -f [int64]$v)}
+    $files={param($v,$noun='file') if([int64]$v -eq 1){"1 $noun"}else{"$(& $n0 $v) ${noun}s"}}
+    $view=[pscustomobject]@{State='';Status='';Lines=@();Coverage='';Note='';Attributed=@()}
+    $evidence='This is what Windows Restart Manager reported at the time of the check, not proof: apps open and release files all the time. The app never closes, signals or stops other programs.'
+    if($Checking){$view.State='Checking';$view.Status='Asking Windows which apps are using the files left in place... The results above are complete; this only adds detail.';return $view}
+    $schema=& $prop $Check 'SchemaVersion'
+    if($Unavailable -or $null -eq $Check -or $null -eq $schema -or [int]$schema -gt $script:InUseCheckSchema){
+        $why=if($Unavailable){$Unavailable}elseif($null -ne $schema -and [int]$schema -gt $script:InUseCheckSchema){'the check was written by a newer version of the app'}else{'the check did not produce a result'}
+        $view.State='Unavailable';$view.Status="App check unavailable: $why. The totals above are unchanged; you can still choose Review again.";return $view
+    }
+    $view.State='Done'
+    $when='';$parsed=[datetime]::MinValue;if([datetime]::TryParse([string](& $prop $Check 'CheckedAt'),[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind,[ref]$parsed)){$when=$parsed.ToLocalTime().ToString('HH:mm')}
+    $recorded=[int64](& $prop $Check 'RecordedInUse');$checked=[int64](& $prop $Check 'Checked')
+    if($recorded -eq 0){$view.Status='No file in this run was recorded as in use by another app, so there was nothing to check.';return $view}
+    $results=@(@(& $prop $Check 'Files')|Where-Object{$_})
+    $lines=[Collections.Generic.List[string]]::new()
+    # Group per-file results by app (name + kind). A file used by several apps counts once for each of them.
+    $groups=[ordered]@{}
+    foreach($f in $results){
+        if([string](& $prop $f 'Status') -ne 'Attributed'){continue}
+        $appsForFile=@{}
+        foreach($h in @(& $prop $f 'Holders')){
+            if(-not $h){continue}
+            $type=[int](& $prop $h 'AppType');$name=([string](& $prop $h 'AppName')).Trim();$service=([string](& $prop $h 'ServiceName')).Trim()
+            $kind=switch($type){3{'Service'}1000{'System'}4{'Explorer'}default{'App'}}
+            if(-not $name){$name=if($service){$service}else{"a program Windows did not name (process $([int](& $prop $h 'ProcessId')))"}}
+            $key=($kind+'|'+$name).ToLowerInvariant()
+            if($appsForFile.ContainsKey($key)){continue};$appsForFile[$key]=$true
+            if(-not $groups.Contains($key)){$groups[$key]=[pscustomobject]@{Name=$name;Kind=$kind;Files=0;Bytes=[int64]0;ProcessIds=[Collections.Generic.List[int]]::new()}}
+            $g=$groups[$key];$g.Files++;$g.Bytes+=[int64](& $prop $f 'Bytes');$pidValue=[int](& $prop $h 'ProcessId');if(-not $g.ProcessIds.Contains($pidValue)){$g.ProcessIds.Add($pidValue)}
+        }
+    }
+    $ordered=@($groups.Values|Sort-Object @{Expression={$_.Files};Descending=$true},Name)
+    foreach($g in $ordered){
+        $what="$(& $files $g.Files) checked here ($(Format-SafeCleanupSize $g.Bytes))"
+        $line=switch($g.Kind){
+            'Service'{"Windows reported that $($g.Name), a Windows service, is using $what. In use by Windows; these usually clear after a restart."}
+            'System'{"Windows reported that $($g.Name), a part of Windows, is using $what. In use by Windows; these usually clear after a restart."}
+            'Explorer'{"Windows reported that $($g.Name) is using $what. Close the File Explorer windows that show these folders, then choose Review again."}
+            default{"Windows reported that $($g.Name) is using $what. Close $($g.Name) normally, then choose Review again."}
+        }
+        $lines.Add($line)
+    }
+    $view.Attributed=@($ordered|ForEach-Object{[pscustomobject]@{Name=$_.Name;Kind=$_.Kind;Files=$_.Files;Bytes=$_.Bytes;ProcessIds=$_.ProcessIds.ToArray()}})
+    $multi=@($results|Where-Object{[string](& $prop $_ 'Status') -eq 'Attributed' -and @(@(& $prop $_ 'Holders')|Where-Object{$_}).Count -gt 1}).Count
+    if($multi -gt 0){$lines.Add("$(& $files $multi) $(if($multi -eq 1){'is'}else{'are'}) used by more than one app at once, so the counts above overlap.")}
+    # Batch results never become per-file counts or sizes.
+    foreach($b in @(@(& $prop $Check 'Batches')|Where-Object{$_})){
+        $names=@(@(& $prop $b 'Holders')|Where-Object{$_}|ForEach-Object{$n=([string](& $prop $_ 'AppName')).Trim();if(-not $n){$n=([string](& $prop $_ 'ServiceName')).Trim()};if($n){$n}}|Select-Object -Unique)
+        $count=@(@(& $prop $b 'Paths')|Where-Object{$_}).Count
+        if($names.Count){$lines.Add("For a group of $(& $files $count) checked together, Windows reported that one of these apps may be using some of them: $($names -join ', '). It did not say which app uses which file.")}
+    }
+    $none=@($results|Where-Object{[string](& $prop $_ 'Status') -eq 'NoneReported'}).Count
+    if($none -gt 0){$lines.Add("Windows did not report any app for $(& $files $none) checked here. $(if($none -eq 1){'It'}else{'They'}) may have been released since the cleanup, or $(if($none -eq 1){'is'}else{'are'}) held in a way Windows cannot identify. Choose Review again to try once more.")}
+    $errors=@($results|Where-Object{[string](& $prop $_ 'Status') -eq 'Error'})
+    foreach($code in @($errors|ForEach-Object{[int](& $prop $_ 'Error')}|Sort-Object -Unique)){
+        $k=@($errors|Where-Object{[int](& $prop $_ 'Error') -eq $code}).Count
+        $detail=switch($code){5{'access denied'}-1{'the check failed'}default{"Windows error $code"}}
+        $lines.Add("Windows could not identify the app for $(& $files $k) ($detail). The app does not guess.")
+    }
+    foreach($reason in 'Gone','Link','Outside','NotApproved','NotLocal'){
+        $k=@(@(& $prop $Check 'NotRevalidated')|Where-Object{$_ -and [string](& $prop $_ 'Reason') -eq $reason}).Count
+        if($k -gt 0){$lines.Add("$(& $files $k) not checked: $($script:NotRevalidatedText[$reason]).")}
+    }
+    $view.Lines=$lines.ToArray()
+    $view.Status=if($ordered.Count){"Windows identified $(& $files $ordered.Count 'app') using files that were left in place."}elseif($checked -gt 0){'Windows did not identify an app for the files checked.'}else{'No file could be checked.'}
+    # Coverage: what was checked out of what this run recorded, and why anything was left unchecked.
+    $cov=[Collections.Generic.List[string]]::new()
+    $cov.Add("Checked $(& $n0 $checked) of $(& $n0 $recorded) recorded in-use $(if($recorded -eq 1){'file'}else{'files'})$(if($when){" at $when"}).")
+    $cap=[int64](& $prop $Check 'NotCheckedCap');$timeLeft=[int64](& $prop $Check 'NotCheckedTime')
+    if($cap -gt 0){$cov.Add("$(& $files $cap) not checked: the check stops after $(& $n0 (& $prop $Check 'FileCap')) files.")}
+    if([bool](& $prop $Check 'StoppedByTime')){$cov.Add("Check stopped after $([double](& $prop $Check 'TimeBudgetSeconds')) seconds; $(& $files $timeLeft) not checked.")}
+    $samples=[int64](& $prop $Check 'RecordedSamples');$failed=[int64](& $prop $Check 'RecordedFailedFiles')
+    if($failed -gt $samples){$cov.Add("Only the recorded examples were checked (up to 20 are kept per location); the other $(& $n0 ($failed-$samples)) files left in place were not checked.")}
+    $view.Coverage=$cov -join ' '
+    $view.Note=$evidence
+    return $view
+}
+
+Export-ModuleMember -Function Invoke-RestartManagerQuery,Get-InUseCheckCandidates,Invoke-InUseCheck,Get-InUseCheckView
