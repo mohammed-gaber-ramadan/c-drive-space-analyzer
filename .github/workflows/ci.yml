@@ -34,6 +34,7 @@ jobs:
           & .\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup-worker"
           & .\Tests\Test-SafeCleanupFastMode.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-safecleanup-fast"
           & .\Tests\Test-CleanupResultsView.ps1
+          & .\Tests\Test-InUseCheck.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-inuse"
           & .\Tests\Test-ScanResultsView.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-scanresults"
           & .\Tests\Test-FreeSpaceTrend.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-trend"
           & .\Tests\Test-TopGrowers.ps1 -TestDirectory "$env:RUNNER_TEMP\cdsa-growers"

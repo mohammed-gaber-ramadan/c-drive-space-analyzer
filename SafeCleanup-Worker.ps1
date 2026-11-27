@@ -91,6 +91,8 @@ if($Mode -eq 'InUseCheck'){
     # Read-only and independent of the cleanup lock: it only reads a finished run's Result.json and queries Windows.
     try{
         Import-Module (Join-Path $PSScriptRoot 'Modules\InUseCheck.psm1') -Force
+        # Self-deadline: the process ends after 45 s even if a query hangs or the app that started it is gone.
+        [CdsaCheckDeadline]::ExitAfter(45)
         Publish-Status @{Phase='InUseCheck';Message='Asking Windows which apps are using the files left in place...'} -Force
         if($TestInUseHoldSeconds -gt 0){Start-Sleep -Seconds $TestInUseHoldSeconds}
         if($TestInUseFail){throw 'Injected test failure (TestInUseFail).'}

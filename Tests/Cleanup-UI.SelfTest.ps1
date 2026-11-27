@@ -213,6 +213,9 @@ $cleanupSelfTestTimer.Add_Tick({
                         Assert-Cleanup ((CR 'ResultRemaining').Text -eq '2' -and (CR 'ResultDeletedFiles').Text -eq "$(Format-Count 20050) files" -and ((@((CR 'ResultReasons').ItemsSource) -join ' ') -like '*Recorded examples (2 of 2)*')) 'The existing totals and reasons are unchanged by the app check.'
                         Assert-Cleanup ([IO.File]::Exists($script:lockedFile)) 'The app check did not touch the held file.'
                         $script:cst.Notes.Add("In-use check: $t");& $shot 'Cleanup-InUse-Attributed'
+                        # Review finding: Today's "view cleanup result" re-shows the same run; its app check must survive.
+                        Show-SafeCleanupResults $script:cleanupLastView
+                        Assert-Cleanup ((CR 'ResultInUsePanel').Visibility -eq 'Visible' -and (& $panelText) -eq $t -and [object]::ReferenceEquals($script:cleanupInUseView,$v)) 'Re-showing the same run keeps its app check result.'
                         $f=@([pscustomobject]@{Path='C:\x\a.tmp';Bytes=1;Status='NoneReported';Error=0;Holders=@()},[pscustomobject]@{Path='C:\x\b.tmp';Bytes=1;Status='NoneReported';Error=0;Holders=@()},[pscustomobject]@{Path='C:\x\c.tmp';Bytes=1;Status='Error';Error=5;Holders=@()})
                         & $next "-TestInUseFixture `"$(& $canned 'inuse-unknown.json' $f @{})`""
                     }

@@ -49,7 +49,7 @@ Assert (@($v.Attributed).Count -eq 2 -and $v.Attributed[0].Files -eq 2 -and $v.A
 # A2 Windows service and system component: never told to close; restart wording.
 $v=Get-InUseCheckView -Check (New-Check @((New-File 'C:\T\s' 4KB 'Attributed' @(New-Holder 'Windows Search' 300 3 'WSearch')),(New-File 'C:\T\k' 4KB 'Attributed' @(New-Holder 'System' 4 1000))) 2)
 $all=$v.Lines -join ' | '
-Assert ($all -like '*Windows Search, a Windows service, is using 1 file checked here (4 KB). In use by Windows; these usually clear after a restart.*' -and $all -like '*System, a part of Windows, is using 1 file*usually clear after a restart.*') 'A2: services and Windows components get the restart wording'
+Assert ($all -like '*Windows Search, a Windows service, is using 1 file checked here (4 KB). In use by Windows; these usually clear after a restart.*' -and $all -like '*System, a program Windows treats as critical, is using 1 file*usually clear after a restart.*') 'A2: services and critical processes get the restart wording'
 Assert ($all -notmatch 'Close Windows Search|Close System') 'A2: the app never tells the user to close a Windows service or component'
 # A2b File Explorer: close its windows, never the shell.
 $v=Get-InUseCheckView -Check (New-Check @(New-File 'C:\T\e' 1KB 'Attributed' @(New-Holder 'Windows Explorer' 400 4)) 1)
@@ -86,7 +86,16 @@ $v=Get-InUseCheckView -Check (New-Check @((New-File 'C:\T\o' 1KB 'Attributed' @(
 Assert ($v.Attributed[0].Name -eq 'Contoso Sync' -and $v.Attributed[0].Files -eq 2 -and $v.Attributed[1].Files -eq 1 -and ($v.Lines -join ' ') -like '*1 file is used by more than one app at once, so the counts above overlap.*') 'A9: overlap is stated'
 # A10 two processes of the same app are one app; an unnamed process is not guessed.
 $v=Get-InUseCheckView -Check (New-Check @((New-File 'C:\T\q' 1KB 'Attributed' @(New-Holder 'Fabrikam Browser' 201)),(New-File 'C:\T\r' 1KB 'Attributed' @(New-Holder 'Fabrikam Browser' 202)),(New-File 'C:\T\u' 1KB 'Attributed' @(New-Holder '' 777 5))) 3)
-Assert ($v.Attributed[0].Files -eq 2 -and (@($v.Attributed[0].ProcessIds) -join ',') -eq '201,202' -and ($v.Lines -join ' ') -like '*a program Windows did not name (process 777)*') 'A10: same app across processes; unnamed program labelled, not guessed'
+Assert ($v.Attributed[0].Files -eq 2 -and (@($v.Attributed[0].ProcessIds) -join ',') -eq '201,202' -and $v.Lines[0] -like 'Windows reported that Fabrikam Browser (2 processes) is using 2 files*Close Fabrikam Browser normally*') 'A10: same app across processes is one app, with its process count'
+Assert ($v.Lines[1] -eq 'Windows reported that a program Windows did not name (process 777) is using 1 file checked here (1 KB). Windows did not say what kind of program this is, so the app suggests no step; these often clear after a restart.') "A10: unnamed program labelled, not guessed, and never told to close (got '$($v.Lines[1])')"
+# A12 (review): one file held by two processes of the SAME app is not an overlap between apps.
+$v=Get-InUseCheckView -Check (New-Check @(New-File 'C:\T\e1' 1KB 'Attributed' @((New-Holder 'Microsoft Edge' 501),(New-Holder 'Microsoft Edge' 502))) 1)
+Assert (@($v.Attributed).Count -eq 1 -and ($v.Lines -join ' ') -notlike '*more than one app*') 'A12: two processes of one app on one file are not called an overlap'
+# A13 (review): unknown kind (0) and critical (1000) never get a close step or a "part of Windows" claim.
+$v=Get-InUseCheckView -Check (New-Check @((New-File 'C:\T\u0' 1KB 'Attributed' @(New-Holder 'MsMpEng.exe' 601 0)),(New-File 'C:\T\c1' 1KB 'Attributed' @(New-Holder 'Contoso Agent' 602 1000))) 2)
+$all=$v.Lines -join ' | '
+Assert ($all -like '*MsMpEng.exe is using 1 file*did not say what kind of program this is, so the app suggests no step*' -and $all -like '*Contoso Agent, a program Windows treats as critical, is using 1 file*does not suggest closing it*') "A13: unknown and critical holders are described without a close step (got '$all')"
+Assert ($all -notmatch 'Close MsMpEng|Close Contoso Agent|part of Windows') 'A13: no close step and no "part of Windows" claim for them'
 # A11 nothing recorded in use; not-revalidated reasons.
 Assert ((Get-InUseCheckView -Check (New-Check @() 0 @{Outcome='NoCandidates'})).Status -like 'No file in this run was recorded as in use*') 'A11: no in-use files'
 $v=Get-InUseCheckView -Check (New-Check @() 3 @{Checked=0;NotRevalidated=@([pscustomobject]@{Path='a';Reason='Gone'},[pscustomobject]@{Path='b';Reason='Link'},[pscustomobject]@{Path='c';Reason='Outside'})})
@@ -110,7 +119,12 @@ $result=[pscustomobject]@{RunId='fixture';Outcome='Partial';Locations=@([pscusto
 # B: re-validation (no Restart Manager call yet).
 $sel=Get-InUseCheckCandidates $result
 $cand=@($sel.Candidates|ForEach-Object Path)
-Assert ($sel.RecordedInUse -eq 7 -and $sel.RecordedSamples -eq 8 -and $sel.RecordedFailedFiles -eq 8) 'B: in-use samples counted from the run record (7 of 8; the access-denied one is not in use)'
+Assert ($sel.RecordedInUse -eq 6 -and $sel.RecordedSamples -eq 8 -and $sel.RecordedFailedFiles -eq 8) 'B: distinct in-use files counted from the run record (6: 7 in-use samples, one recorded twice; the access-denied one is not in use)'
+# Review finding: a literal %NAME% in a recorded file name is not expanded (the cleanup deletes by the literal name).
+$literal=Join-Path $temp '%USERNAME%.tmp';[IO.File]::WriteAllBytes($literal,(New-Object byte[] 7))
+$s3=Get-InUseCheckCandidates ([pscustomobject]@{Locations=@([pscustomobject]@{Path=$temp;Outcome='Partial';FailedFiles=1;FailureSamples=@(& $sample $literal)})})
+Assert (@($s3.Candidates).Count -eq 1 -and $s3.Candidates[0].Path -eq $literal -and $s3.Candidates[0].Bytes -eq 7) 'B: a file literally named %USERNAME%.tmp is checked by its literal name'
+[IO.File]::Delete($literal)
 Assert ($cand.Count -eq 3 -and $held1 -in $cand -and $held2 -in $cand -and $free -in $cand) "B: exactly the 3 existing in-root files are eligible (got $($cand -join ', '))"
 $reasons=@($sel.NotRevalidated|ForEach-Object{"$([IO.Path]::GetFileName($_.Path))=$($_.Reason)"}|Sort-Object) -join ','
 Assert ($reasons -eq 'gone.tmp=Gone,held-outside.tmp=Link,held-outside.tmp=Outside') "B: junction, outside and gone files are refused before any check (got $reasons)"
@@ -148,7 +162,7 @@ Assert (@($byPath[$held1].Holders)[0].AppName -and $null -ne @($byPath[$held1].H
 $name=@($byPath[$held1].Holders)[0].AppName
 $v=Get-InUseCheckView -Check ($check|ConvertTo-Json -Depth 8|ConvertFrom-Json)
 Assert ($v.Attributed.Count -eq 1 -and $v.Attributed[0].Files -eq 2 -and (@($v.Attributed[0].ProcessIds|Sort-Object) -join ',') -eq (@($p1.Id,$p2.Id)|Sort-Object) -join ',') 'C: both helpers share one friendly name, so the app has 2 confirmed files from 2 processes'
-Assert ($v.Lines[0] -eq "Windows reported that $name is using 2 files checked here ($(Format-SafeCleanupSize 4000)). Close $name normally, then choose Review again." -and ($v.Lines -join ' ') -like '*did not report any app for 1 file*' -and ($v.Lines -join ' ') -like '*1 file not checked: it no longer exists.*') 'C: real result wording'
+Assert ($v.Lines[0] -eq "Windows reported that $name (2 processes) is using 2 files checked here ($(Format-SafeCleanupSize 4000)). Close $name normally, then choose Review again." -and ($v.Lines -join ' ') -like '*did not report any app for 1 file*' -and ($v.Lines -join ' ') -like '*1 file not checked: it no longer exists.*') 'C: real result wording'
 # Batch: one session for both files lists both helpers, but cannot say which holds which.
 $batch=Invoke-RestartManagerQuery @($held1,$held2)
 Assert ((@($batch.Holders|ForEach-Object ProcessId|Sort-Object -Unique) -join ',') -eq ((@($p1.Id,$p2.Id)|Sort-Object) -join ',')) 'C: a two-file batch lists both helpers together (no per-file mapping), which is why the app queries one file per session'

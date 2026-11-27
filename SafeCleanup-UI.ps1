@@ -157,7 +157,7 @@ function Stop-SafeCleanupInUseCheck {
 function Start-SafeCleanupInUseCheck([string]$ResultFile,[string]$Folder){
     Stop-SafeCleanupInUseCheck
     try{
-        $script:inUseOutput=Join-Path $Folder ('InUseCheck-'+(Get-Date -Format 'HHmmss-fff'))
+        $script:inUseOutput=Join-Path $Folder ('InUseCheck-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))
         [void][IO.Directory]::CreateDirectory($script:inUseOutput)
         $requestPath=Join-Path $script:inUseOutput 'InUseCheck-Request.json'
         [IO.File]::WriteAllText($requestPath,(ConvertTo-Json -InputObject ([pscustomobject]@{ResultFile=$ResultFile;FileCap=$script:inUseFileCap;TimeBudgetSeconds=$script:inUseTimeBudgetSeconds})),[Text.UTF8Encoding]::new($false))
@@ -192,7 +192,8 @@ $inUseTimer.Add_Tick({
 
 function Show-SafeCleanupResults($View){
     # Fills the results card. Every value comes from the view model; nothing is re-measured here.
-    Stop-SafeCleanupInUseCheck;Show-SafeCleanupInUseView $null;$script:cleanupInUseView=$null
+    # Re-showing the same run (Today's "view cleanup result") keeps its app check, running or finished.
+    if(-not [object]::ReferenceEquals($View,$script:cleanupLastView)){Stop-SafeCleanupInUseCheck;Show-SafeCleanupInUseView $null;$script:cleanupInUseView=$null}
     $script:cleanupLastView=$View
     $tones=@{Good=@('#E8F6EE','#1E7A46','DONE');Warning=@('#FFF6E5','#B26B00','ITEMS REMAIN');Neutral=@('#EEF3F9','#33445C','STOPPED');Bad=@('#FDECEC','#B42318','FAILED')}
     $tone=$tones[$View.Tone];if($View.Kind -eq 'Interrupted'){$tone=@($tone[0],$tone[1],'INTERRUPTED')}

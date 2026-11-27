@@ -6,6 +6,9 @@
 # file; the view model only ever words such a result as "may be using some of these files", never as per-file counts.
 # Restart Manager is used for queries only: RmShutdown and RmRestart are never called, and no process is closed,
 # signalled or stopped. Bounded by a file cap and a time budget; whatever was not checked is labelled.
+# Links: every path is re-validated (no link anywhere in it) immediately before its query, but Restart Manager itself
+# opens the path, so a folder swapped for a link in the moment between the two could make Windows report the holders of
+# a file elsewhere. That can only change what the panel says; nothing is deleted, changed or closed.
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'ProgramMaintenance.psm1')
 Import-Module (Join-Path $PSScriptRoot 'SafeCleanup.psm1')
@@ -16,6 +19,11 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+// Ends the read-only check process after a fixed time even if a query hangs or the app that started it is gone.
+public static class CdsaCheckDeadline {
+    static System.Threading.Timer timer;
+    public static void ExitAfter(int seconds) { timer = new System.Threading.Timer(delegate(object s) { Environment.Exit(3); }, null, seconds * 1000, System.Threading.Timeout.Infinite); }
+}
 public sealed class CdsaRmHolder { public int ProcessId; public long StartTimeUtcTicks; public string AppName; public string ServiceName; public int AppType; }
 public sealed class CdsaRmResult { public int Error; public CdsaRmHolder[] Holders = new CdsaRmHolder[0]; }
 // Windows Restart Manager, query functions only. This class deliberately has no binding for RmShutdown or RmRestart.
@@ -82,10 +90,20 @@ function Invoke-RestartManagerQuery([string[]]$Paths){
     return [pscustomobject]@{Error=[int]$r.Error;Holders=@($r.Holders|ForEach-Object{[pscustomobject]@{AppName=[string]$_.AppName;ServiceName=[string]$_.ServiceName;ProcessId=[int]$_.ProcessId;StartTime=$(if($_.StartTimeUtcTicks -gt 0){([datetime]::new([int64]$_.StartTimeUtcTicks,[DateTimeKind]::Utc)).ToString('o')}else{$null});AppType=[int]$_.AppType}})}
 }
 
+function ConvertTo-InUseCheckPath([string]$Path){
+    # Same rules as Get-LocalPath (absolute local drive path, no drive root, no alternate data stream) but WITHOUT
+    # expanding environment variables: the path is the literal name the cleanup recorded (it deletes by that name).
+    if([string]::IsNullOrWhiteSpace($Path) -or $Path -notmatch '^[A-Za-z]:\\' -or $Path.StartsWith('\\')){throw 'Only absolute local drive paths are supported.'}
+    $full=[IO.Path]::GetFullPath($Path).TrimEnd('\')
+    if($full.Length -le 3 -or $full.Substring(2).Contains(':')){throw 'Drive roots and alternate data streams are not supported.'}
+    return $full
+}
+
 function Get-InUseCheckCandidates {
     # The files this run recorded as in use, each re-validated before any check: the run's location must still be an
     # approved Safe Cleanup root reached without a link, the file must lie strictly inside it, no element of its path
     # may be a link, and it must still exist. Only the run's own recorded samples are used (Result.json); nothing else.
+    # RecordedInUse counts distinct files (a path recorded twice is one file).
     param($Result,[scriptblock]$LinkCheck={param($p) Test-NoReparseAncestor $p})
     $prop={param($o,$n) if($null -ne $o -and $o.PSObject.Properties[$n]){$o.$n}else{$null}}
     $candidates=[Collections.Generic.List[object]]::new();$skipped=[Collections.Generic.List[object]]::new();$seen=@{}
@@ -97,12 +115,11 @@ function Get-InUseCheckCandidates {
         $recordedSamples+=$samples.Count
         $inUse=@($samples|Where-Object{(Get-SafeCleanupFailureCategory $_) -eq 'InUse'})
         if(-not $inUse.Count){continue}
-        $recordedInUse+=$inUse.Count
         $root=$null
         if([string](& $prop $location 'Outcome') -ne 'Refused'){$target=Resolve-SafeCleanupTarget ([string](& $prop $location 'Path'));if($target.Approved){$root=$target.Path}}
         foreach($sample in $inUse){
             $path=(Split-SafeCleanupSample $sample).Path;$reason=''
-            $full=$null;try{$full=Get-LocalPath $path}catch{$reason='NotLocal'}
+            $full=$null;try{$full=ConvertTo-InUseCheckPath $path}catch{$reason='NotLocal'}
             if(-not $reason -and -not $root){$reason='NotApproved'}
             if(-not $reason -and -not (Test-PathInside $full $root)){$reason='Outside'}
             if(-not $reason -and -not (& $LinkCheck $full)){$reason='Link'}
@@ -111,7 +128,7 @@ function Get-InUseCheckCandidates {
                 elseif(-not (Test-NoLinkInChain $full) -or ([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint) -ne 0){$reason='Link'}
             }
             $key=$(if($full){$full.ToLowerInvariant()}else{$path.ToLowerInvariant()})
-            if($seen.ContainsKey($key)){continue};$seen[$key]=$true
+            if($seen.ContainsKey($key)){continue};$seen[$key]=$true;$recordedInUse++
             if($reason){$skipped.Add([pscustomobject]@{Path=$path;Reason=$reason});continue}
             [int64]$bytes=0;try{$bytes=(New-Object IO.FileInfo $full).Length}catch{}
             $candidates.Add([pscustomobject]@{Path=$full;Root=$root;Bytes=$bytes})
@@ -167,34 +184,40 @@ function Get-InUseCheckView {
     $results=@(@(& $prop $Check 'Files')|Where-Object{$_})
     $lines=[Collections.Generic.List[string]]::new()
     # Group per-file results by app (name + kind). A file used by several apps counts once for each of them.
-    $groups=[ordered]@{}
+    $groups=[ordered]@{};$multi=0
     foreach($f in $results){
         if([string](& $prop $f 'Status') -ne 'Attributed'){continue}
         $appsForFile=@{}
         foreach($h in @(& $prop $f 'Holders')){
             if(-not $h){continue}
             $type=[int](& $prop $h 'AppType');$name=([string](& $prop $h 'AppName')).Trim();$service=([string](& $prop $h 'ServiceName')).Trim()
-            $kind=switch($type){3{'Service'}1000{'System'}4{'Explorer'}default{'App'}}
-            if(-not $name){$name=if($service){$service}else{"a program Windows did not name (process $([int](& $prop $h 'ProcessId')))"}}
+            # Only named programs of a known desktop kind (main window, other window, console) get a "close it" step.
+            # Unknown kind (0) can be a service or system process Restart Manager could not inspect; Critical (1000) is
+            # any process Restart Manager will not shut down, not only Windows itself.
+            $kind=switch($type){1{'App'}2{'App'}5{'App'}3{'Service'}1000{'Critical'}4{'Explorer'}default{'Unclassified'}}
+            if(-not $name){if($service){$name=$service}else{$name="a program Windows did not name (process $([int](& $prop $h 'ProcessId')))";if($kind -eq 'App'){$kind='Unclassified'}}}
             $key=($kind+'|'+$name).ToLowerInvariant()
             if($appsForFile.ContainsKey($key)){continue};$appsForFile[$key]=$true
             if(-not $groups.Contains($key)){$groups[$key]=[pscustomobject]@{Name=$name;Kind=$kind;Files=0;Bytes=[int64]0;ProcessIds=[Collections.Generic.List[int]]::new()}}
             $g=$groups[$key];$g.Files++;$g.Bytes+=[int64](& $prop $f 'Bytes');$pidValue=[int](& $prop $h 'ProcessId');if(-not $g.ProcessIds.Contains($pidValue)){$g.ProcessIds.Add($pidValue)}
         }
+        # Overlap only when different apps (after merging processes of the same app) hold the same file.
+        if($appsForFile.Count -gt 1){$multi++}
     }
     $ordered=@($groups.Values|Sort-Object @{Expression={$_.Files};Descending=$true},Name)
     foreach($g in $ordered){
         $what="$(& $files $g.Files) checked here ($(Format-SafeCleanupSize $g.Bytes))"
+        $who=if($g.ProcessIds.Count -gt 1){"$($g.Name) ($($g.ProcessIds.Count) processes)"}else{$g.Name}
         $line=switch($g.Kind){
-            'Service'{"Windows reported that $($g.Name), a Windows service, is using $what. In use by Windows; these usually clear after a restart."}
-            'System'{"Windows reported that $($g.Name), a part of Windows, is using $what. In use by Windows; these usually clear after a restart."}
-            'Explorer'{"Windows reported that $($g.Name) is using $what. Close the File Explorer windows that show these folders, then choose Review again."}
-            default{"Windows reported that $($g.Name) is using $what. Close $($g.Name) normally, then choose Review again."}
+            'Service'{"Windows reported that $who, a Windows service, is using $what. In use by Windows; these usually clear after a restart."}
+            'Critical'{"Windows reported that $who, a program Windows treats as critical, is using $what. The app does not suggest closing it; these usually clear after a restart."}
+            'Explorer'{"Windows reported that $who is using $what. Close the File Explorer windows that show these folders, then choose Review again."}
+            'Unclassified'{"Windows reported that $who is using $what. Windows did not say what kind of program this is, so the app suggests no step; these often clear after a restart."}
+            default{"Windows reported that $who is using $what. Close $($g.Name) normally, then choose Review again."}
         }
         $lines.Add($line)
     }
     $view.Attributed=@($ordered|ForEach-Object{[pscustomobject]@{Name=$_.Name;Kind=$_.Kind;Files=$_.Files;Bytes=$_.Bytes;ProcessIds=$_.ProcessIds.ToArray()}})
-    $multi=@($results|Where-Object{[string](& $prop $_ 'Status') -eq 'Attributed' -and @(@(& $prop $_ 'Holders')|Where-Object{$_}).Count -gt 1}).Count
     if($multi -gt 0){$lines.Add("$(& $files $multi) $(if($multi -eq 1){'is'}else{'are'}) used by more than one app at once, so the counts above overlap.")}
     # Batch results never become per-file counts or sizes.
     foreach($b in @(@(& $prop $Check 'Batches')|Where-Object{$_})){
