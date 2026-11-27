@@ -195,16 +195,21 @@ $cleanupSelfTestTimer.Add_Tick({
             12{
                 # In-use app check states. Step 0 is the real Restart Manager check of this run: the file is held open by
                 # this self-test process, so Windows must name this process (PID match). Later steps replay canned results
-                # through the same worker and view (unknown, partial), then a timeout and a failed lookup.
+                # through the same worker and view (unknown, partial), then a timeout and a failed lookup. The canned results
+                # describe THIS run (its recorded in-use file, sample and failure counts), so the panel always agrees with the
+                # card above it (tester finding on PR #39); wider cases such as "50 of 312" are covered by Test-InUseCheck.
                 if($script:inUseProcess){return}
                 $panelText={((CR 'ResultInUseStatus').Text+' | '+(@((CR 'ResultInUseLines').ItemsSource) -join ' | ')+' | '+(CR 'ResultInUseCoverage').Text+' | '+(CR 'ResultInUseNote').Text)}
                 $shot={param($name) (CR 'ResultExamplesExpander').IsExpanded=$false;$window.UpdateLayout();(CR 'ResultInUsePanel').BringIntoView();Save-CleanupShot $name}
                 $resultFile=Join-Path $script:cleanupOutput 'Result.json'
                 $next={param($arguments,[int]$timeout=30) $script:inUseStep++;$script:inUseCheckTestArguments=$arguments;$script:inUseCheckTimeoutSeconds=$timeout;Start-SafeCleanupInUseCheck $resultFile $script:cleanupFolder}
                 $holder={param($name,$id) [pscustomobject]@{AppName=$name;ServiceName='';ProcessId=$id;StartTime=$null;AppType=1}}
-                $canned={param($name,$files,[hashtable]$extra) $c=[ordered]@{SchemaVersion=1;Kind='PerFile';Outcome='Completed';CheckedAt=[datetime]::UtcNow.ToString('o');FileCap=50;TimeBudgetSeconds=5;RecordedFailedFiles=2;RecordedSamples=2;RecordedInUse=@($files).Count;Eligible=@($files).Count;Checked=@($files).Count;NotCheckedCap=0;NotCheckedTime=0;StoppedByTime=$false;NotRevalidated=@();Batches=@();Files=@($files)}
+                $runInUse=[int]$script:cleanupLastView.ExampleCounts['InUse'];$runSamples=@($script:cleanupLastView.Examples|Where-Object Category -ne 'Unreadable').Count;$runFailed=[int64]$script:cleanupLastView.FailedFiles
+                $canned={param($name,$files,[hashtable]$extra) $c=[ordered]@{SchemaVersion=1;Kind='PerFile';Outcome='Completed';CheckedAt=[datetime]::UtcNow.ToString('o');FileCap=50;TimeBudgetSeconds=5;RecordedFailedFiles=$runFailed;RecordedSamples=$runSamples;RecordedInUse=$runInUse;Eligible=$runInUse;Checked=@($files).Count;NotCheckedCap=0;NotCheckedTime=0;StoppedByTime=$false;NotRevalidated=@();Batches=@();Files=@($files)}
                     foreach($k in $extra.Keys){$c[$k]=$extra[$k]};$path=Join-Path $script:cst.Root $name;[IO.File]::WriteAllText($path,(ConvertTo-Json -Depth 6 ([pscustomobject]$c)));return $path}
                 $t=& $panelText
+                # The panel's "Checked X of Y" must agree with the card: Y = the run's recorded in-use examples, X <= Y.
+                $agree={$m=[regex]::Match((CR 'ResultInUseCoverage').Text,'^Checked (\d+) of (\d+) recorded in-use file');$m.Success -and [int]$m.Groups[2].Value -eq $runInUse -and [int]$m.Groups[1].Value -le $runInUse -and ((@((CR 'ResultReasons').ItemsSource) -join ' ') -like "*: $runInUse in use by another app*")}
                 switch($script:inUseStep){
                     0{
                         $v=$script:cleanupInUseView
@@ -212,21 +217,23 @@ $cleanupSelfTestTimer.Add_Tick({
                         Assert-Cleanup ($t -like "*Windows reported that $($v.Attributed[0].Name) is using 1 file checked here*Close $($v.Attributed[0].Name) normally, then choose Review again.*" -and $t -like '*Checked 1 of 1 recorded in-use file at*' -and $t -like '*not proof*') 'The panel names the app, gives one step and labels coverage and evidence.'
                         Assert-Cleanup ((CR 'ResultRemaining').Text -eq '2' -and (CR 'ResultDeletedFiles').Text -eq "$(Format-Count 20050) files" -and ((@((CR 'ResultReasons').ItemsSource) -join ' ') -like '*Recorded examples (2 of 2)*')) 'The existing totals and reasons are unchanged by the app check.'
                         Assert-Cleanup ([IO.File]::Exists($script:lockedFile)) 'The app check did not touch the held file.'
+                        Assert-Cleanup ($runInUse -eq 1 -and $runSamples -eq 2 -and $runFailed -eq 2 -and (& $agree)) "The panel's checked and total counts agree with the card's in-use totals (1 recorded in-use file)." 
                         $script:cst.Notes.Add("In-use check: $t");& $shot 'Cleanup-InUse-Attributed'
                         # Review finding: Today's "view cleanup result" re-shows the same run; its app check must survive.
                         Show-SafeCleanupResults $script:cleanupLastView
                         Assert-Cleanup ((CR 'ResultInUsePanel').Visibility -eq 'Visible' -and (& $panelText) -eq $t -and [object]::ReferenceEquals($script:cleanupInUseView,$v)) 'Re-showing the same run keeps its app check result.'
-                        $f=@([pscustomobject]@{Path='C:\x\a.tmp';Bytes=1;Status='NoneReported';Error=0;Holders=@()},[pscustomobject]@{Path='C:\x\b.tmp';Bytes=1;Status='NoneReported';Error=0;Holders=@()},[pscustomobject]@{Path='C:\x\c.tmp';Bytes=1;Status='Error';Error=5;Holders=@()})
+                        # Unknown: Windows reports no app for this run's one in-use file.
+                        $f=@([pscustomobject]@{Path=$script:lockedFile;Bytes=512;Status='NoneReported';Error=0;Holders=@()})
                         & $next "-TestInUseFixture `"$(& $canned 'inuse-unknown.json' $f @{})`""
                     }
                     1{
-                        Assert-Cleanup ($t -like 'Windows did not identify an app for the files checked.*did not report any app for 2 files*could not identify the app for 1 file (access denied)*') "Unknown owner: said plainly, nothing guessed. Panel: $t"
+                        Assert-Cleanup ($t -like 'Windows did not identify an app for the files checked.*did not report any app for 1 file checked here*Checked 1 of 1 recorded in-use file at*' -and (& $agree)) "Unknown owner: said plainly, nothing guessed, counts agree with the card. Panel: $t"
                         & $shot 'Cleanup-InUse-Unknown'
-                        $f=@(1..50|ForEach-Object{[pscustomobject]@{Path="C:\x\p$_.tmp";Bytes=2048;Status='Attributed';Error=0;Holders=@(& $holder 'Contoso Sync' 4242)}})
-                        & $next "-TestInUseFixture `"$(& $canned 'inuse-partial.json' $f @{Outcome='Partial';RecordedFailedFiles=312;RecordedSamples=312;RecordedInUse=312;Eligible=312;NotCheckedCap=262})`""
+                        # Partial: the time budget ran out before this run's one in-use file was checked.
+                        & $next "-TestInUseFixture `"$(& $canned 'inuse-partial.json' @() @{Outcome='Partial';NotCheckedTime=$runInUse;StoppedByTime=$true})`""
                     }
                     2{
-                        Assert-Cleanup ($t -like '*Contoso Sync is using 50 files checked here*Checked 50 of 312 recorded in-use files at*262 files not checked: the check stops after 50 files.*') "Partial coverage (file cap) is labelled. Panel: $t"
+                        Assert-Cleanup ($t -like 'No file could be checked.*Checked 0 of 1 recorded in-use file at*Check stopped after 5 seconds; 1 file not checked.*' -and (& $agree)) "Partial coverage (time budget) is labelled and agrees with the card. Panel: $t"
                         & $shot 'Cleanup-InUse-Partial'
                         & $next '-TestInUseHoldSeconds 60' 3
                     }

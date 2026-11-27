@@ -168,6 +168,31 @@ $batch=Invoke-RestartManagerQuery @($held1,$held2)
 Assert ((@($batch.Holders|ForEach-Object ProcessId|Sort-Object -Unique) -join ',') -eq ((@($p1.Id,$p2.Id)|Sort-Object) -join ',')) 'C: a two-file batch lists both helpers together (no per-file mapping), which is why the app queries one file per session'
 $v=Get-InUseCheckView -Check (New-Check @() 2 @{Checked=0;Batches=@([pscustomobject]@{Paths=@($held1,$held2);Holders=$batch.Holders})})
 Assert (@($v.Attributed).Count -eq 0 -and ($v.Lines -join ' ') -like '*may be using some of them*') 'C: the real batch result is never turned into per-file counts'
+# Tester finding (PR #39): a file that changes between candidate selection and its own query is checked again just
+# before the query, excluded and never queried. Fixture: race\gone.tmp is deleted, and the folder race\swap is replaced
+# by a junction to an outside folder holding a file of the same name, after selection and before each file's query.
+$race=Join-Path $temp 'race';$swap=Join-Path $race 'swap';[void][IO.Directory]::CreateDirectory($swap)
+$raceGone=Join-Path $race 'gone.tmp';$raceSwap=Join-Path $swap 'held.tmp';$raceOk=Join-Path $race 'ok.tmp'
+foreach($f in $raceGone,$raceSwap,$raceOk){[IO.File]::WriteAllBytes($f,(New-Object byte[] 5))}
+$swapTarget=Join-Path $outside 'swapped';[void][IO.Directory]::CreateDirectory($swapTarget);[IO.File]::WriteAllBytes((Join-Path $swapTarget 'held.tmp'),(New-Object byte[] 9))
+$raceResult=[pscustomobject]@{Locations=@([pscustomobject]@{Path=$temp;Outcome='Partial';FailedFiles=3;FailureSamples=@((& $sample $raceGone),(& $sample $raceSwap),(& $sample $raceOk))})}
+$raceSel=Get-InUseCheckCandidates $raceResult
+Assert (@($raceSel.Candidates).Count -eq 3) 'C/race: all 3 files pass the first check at selection'
+$script:queried=[Collections.Generic.List[string]]::new()
+$mutate={param($Path)
+    if($Path -eq $raceGone){[IO.File]::Delete($raceGone)}
+    if($Path -eq $raceSwap){[IO.Directory]::Move($swap,(Join-Path $race 'swap-moved'));[void](& cmd.exe /c mklink /J "$swap" "$swapTarget");if(-not [IO.Directory]::Exists($swap)){throw 'race junction not created'}}
+}
+$c=Invoke-InUseCheck -Result $raceResult -BeforeRecheck $mutate -Query {param($Path) $script:queried.Add($Path);Invoke-RestartManagerQuery @($Path)}
+Assert (($script:queried -join ',') -eq $raceOk) "C/race: only the unchanged file is queried (queried: $($script:queried -join ', '))"
+$atQuery=@($c.NotRevalidated|Where-Object{$_.PSObject.Properties['AtQuery'] -and $_.AtQuery}|ForEach-Object{"$([IO.Path]::GetFileName($_.Path))=$($_.Reason)"}|Sort-Object) -join ','
+Assert ($atQuery -eq 'gone.tmp=Gone,held.tmp=Link') "C/race: the deleted file is excluded as Gone and the file behind the new junction as Link (got $atQuery)"
+Assert ($c.Checked -eq 1 -and $c.Eligible -eq 3 -and $c.RecordedInUse -eq 3) 'C/race: checked 1 of 3; the two excluded files are not counted as checked'
+$v=Get-InUseCheckView -Check ($c|ConvertTo-Json -Depth 8|ConvertFrom-Json)
+Assert ($v.Coverage -like 'Checked 1 of 3 recorded in-use files*' -and ($v.Lines -join ' ') -like '*1 file not checked: it no longer exists.*' -and ($v.Lines -join ' ') -like '*1 file not checked: a link is in its path, and links are never followed.*') 'C/race: the panel counts both as not checked, with their reasons'
+[IO.Directory]::Delete($swap)  # removes the junction only; the outside file stays
+Assert ([IO.File]::Exists((Join-Path $swapTarget 'held.tmp'))) 'C/race: the file behind the junction is untouched'
+
 # Bounds with real files: file cap and time budget (the query seam only adds delay; it still asks Windows).
 $c=Invoke-InUseCheck -Result $result -FileCap 1
 Assert ($c.Checked -eq 1 -and $c.NotCheckedCap -eq 2 -and $c.Outcome -eq 'Partial') 'C: file cap 1 checks 1 file and labels 2 unchecked'
@@ -206,5 +231,5 @@ Write-Output "$script:checks in-use app check tests passed. Helpers: $($p1.Id), 
 }finally{
     foreach($p in $helpers){try{if(-not $p.HasExited){Stop-Process -Id $p.Id -Force}}catch{}}
     $env:LOCALAPPDATA=$savedLocal;$env:APPDATA=$savedRoaming;[Threading.Thread]::CurrentThread.CurrentCulture=$savedCulture
-    try{$j=Join-Path $root 'Local\Temp\link';if([IO.Directory]::Exists($j)){[IO.Directory]::Delete($j)}}catch{}
+    foreach($j in @((Join-Path $root 'Local\Temp\link'),(Join-Path $root 'Local\Temp\race\swap'))){try{if([IO.Directory]::Exists($j) -and ([IO.File]::GetAttributes($j) -band [IO.FileAttributes]::ReparsePoint)){[IO.Directory]::Delete($j)}}catch{}}
 }

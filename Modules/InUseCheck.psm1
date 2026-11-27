@@ -6,12 +6,15 @@
 # file; the view model only ever words such a result as "may be using some of these files", never as per-file counts.
 # Restart Manager is used for queries only: RmShutdown and RmRestart are never called, and no process is closed,
 # signalled or stopped. Bounded by a file cap and a time budget; whatever was not checked is labelled.
-# Links: every path is re-validated (no link anywhere in it) immediately before its query, but Restart Manager itself
-# opens the path, so a folder swapped for a link in the moment between the two could make Windows report the holders of
-# a file elsewhere. That can only change what the panel says; nothing is deleted, changed or closed.
+# Links: every path is validated twice, when the candidates are chosen and again just before its own query (same
+# checks: approved root, inside it, no link anywhere in the path, still exists). A file that fails the second check is
+# excluded, not queried. Restart Manager itself then opens the path, so a folder swapped for a link in the moment after
+# that second check could make Windows report the holders of a file elsewhere. That can only change what the panel
+# says; nothing is deleted, changed or closed.
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'ProgramMaintenance.psm1')
 Import-Module (Join-Path $PSScriptRoot 'SafeCleanup.psm1')
+Import-Module (Join-Path $PSScriptRoot 'CleanupPolicy.psm1')
 
 if(-not ('CdsaRmQuery' -as [type])){
 Add-Type -TypeDefinition @'
@@ -99,6 +102,17 @@ function ConvertTo-InUseCheckPath([string]$Path){
     return $full
 }
 
+function Get-InUseCheckPathProblem([string]$Full,[string]$Root,[scriptblock]$LinkCheck){
+    # The per-file checks, run when candidates are chosen and again just before each query. '' means the file may be
+    # queried; otherwise Outside, NotApproved, Link or Gone.
+    if(-not $Root -or -not (Test-ApprovedCleanupRoot $Root)){return 'NotApproved'}
+    if(-not (Test-PathInside $Full $Root)){return 'Outside'}
+    if(-not (& $LinkCheck $Full)){return 'Link'}
+    if(-not [IO.File]::Exists($Full)){return 'Gone'}
+    if(-not (Test-NoLinkInChain $Full) -or ([IO.File]::GetAttributes($Full) -band [IO.FileAttributes]::ReparsePoint) -ne 0){return 'Link'}
+    return ''
+}
+
 function Get-InUseCheckCandidates {
     # The files this run recorded as in use, each re-validated before any check: the run's location must still be an
     # approved Safe Cleanup root reached without a link, the file must lie strictly inside it, no element of its path
@@ -120,13 +134,7 @@ function Get-InUseCheckCandidates {
         foreach($sample in $inUse){
             $path=(Split-SafeCleanupSample $sample).Path;$reason=''
             $full=$null;try{$full=ConvertTo-InUseCheckPath $path}catch{$reason='NotLocal'}
-            if(-not $reason -and -not $root){$reason='NotApproved'}
-            if(-not $reason -and -not (Test-PathInside $full $root)){$reason='Outside'}
-            if(-not $reason -and -not (& $LinkCheck $full)){$reason='Link'}
-            if(-not $reason){
-                if(-not [IO.File]::Exists($full)){$reason='Gone'}
-                elseif(-not (Test-NoLinkInChain $full) -or ([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint) -ne 0){$reason='Link'}
-            }
+            if(-not $reason){$reason=Get-InUseCheckPathProblem $full $root $LinkCheck}
             $key=$(if($full){$full.ToLowerInvariant()}else{$path.ToLowerInvariant()})
             if($seen.ContainsKey($key)){continue};$seen[$key]=$true;$recordedInUse++
             if($reason){$skipped.Add([pscustomobject]@{Path=$path;Reason=$reason});continue}
@@ -139,15 +147,21 @@ function Get-InUseCheckCandidates {
 
 function Invoke-InUseCheck {
     # Re-validates the run's in-use files and asks Restart Manager about each one in its own session, up to -FileCap
-    # files and about -TimeBudgetSeconds (checked between files). -Query is a test seam (default: the real query).
+    # files and about -TimeBudgetSeconds (checked between files). Each file is checked again just before its own query;
+    # one that fails is excluded (added to NotRevalidated) and not queried. -Query and -BeforeRecheck are test seams.
     param($Result,[ValidateRange(0,1000)][int]$FileCap=50,[ValidateRange(0,300)][double]$TimeBudgetSeconds=5,
-        [scriptblock]$Query={param($Path) Invoke-RestartManagerQuery @($Path)},[scriptblock]$LinkCheck=$null)
+        [scriptblock]$Query={param($Path) Invoke-RestartManagerQuery @($Path)},[scriptblock]$LinkCheck=$null,[scriptblock]$BeforeRecheck=$null)
+    $linkRule=if($LinkCheck){$LinkCheck}else{{param($p) Test-NoReparseAncestor $p}}
     $watch=[Diagnostics.Stopwatch]::StartNew()
     $selection=if($LinkCheck){Get-InUseCheckCandidates $Result $LinkCheck}else{Get-InUseCheckCandidates $Result}
     $files=[Collections.Generic.List[object]]::new();$notCheckedCap=0;$notCheckedTime=0;$stoppedByTime=$false
+    $excluded=[Collections.Generic.List[object]]::new();foreach($s in @($selection.NotRevalidated)){$excluded.Add($s)}
     foreach($candidate in $selection.Candidates){
         if($files.Count -ge $FileCap){$notCheckedCap++;continue}
         if($stoppedByTime -or $watch.Elapsed.TotalSeconds -ge $TimeBudgetSeconds){$stoppedByTime=$true;$notCheckedTime++;continue}
+        if($BeforeRecheck){& $BeforeRecheck $candidate.Path}
+        $problem=Get-InUseCheckPathProblem $candidate.Path $candidate.Root $linkRule
+        if($problem){$excluded.Add([pscustomobject]@{Path=$candidate.Path;Reason=$problem;AtQuery=$true});continue}
         $rmError=0;$holders=@()
         try{$answer=& $Query $candidate.Path;$rmError=[int]$answer.Error;$holders=@($answer.Holders|Where-Object{$_})}catch{$rmError=-1}
         $status=if($rmError -ne 0){'Error'}elseif($holders.Count){'Attributed'}else{'NoneReported'}
@@ -158,7 +172,7 @@ function Invoke-InUseCheck {
         CheckedAt=[datetime]::UtcNow.ToString('o');ElapsedSeconds=[math]::Round($watch.Elapsed.TotalSeconds,3);FileCap=$FileCap;TimeBudgetSeconds=$TimeBudgetSeconds
         RecordedFailedFiles=$selection.RecordedFailedFiles;RecordedSamples=$selection.RecordedSamples;RecordedInUse=$selection.RecordedInUse
         Eligible=@($selection.Candidates).Count;Checked=$files.Count;NotCheckedCap=$notCheckedCap;NotCheckedTime=$notCheckedTime;StoppedByTime=$stoppedByTime
-        NotRevalidated=@($selection.NotRevalidated);Files=$files.ToArray();Batches=@()}
+        NotRevalidated=$excluded.ToArray();Files=$files.ToArray();Batches=@()}
 }
 
 function Get-InUseCheckView {
