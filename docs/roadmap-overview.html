@@ -180,7 +180,7 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
     <p class="promise">Every release should answer one question faster, more clearly or more safely: <em>what grew, which app likely caused it, and what can I safely do next?</em></p>
     <div class="meta">
       <span class="tag">Stable v1.6.1</span>
-      <span class="tag">Private preview v1.7.0-preview.1</span>
+      <span class="tag">Private preview v1.7.0-preview.2</span>
       <span class="tag">Estimates provisional</span>
     </div>
   </div>
@@ -255,6 +255,18 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
         <li><span class="n" style="background:var(--preview-soft);color:var(--preview)">✓</span><span><b>Likely app</b> label with Open folder<small>An inference from existing location evidence, not proof of ownership.</small></span></li>
       </ul>
     </article>
+    <article class="card" data-s="shipped">
+      <div class="card-top"><div class="ico" style="color:var(--preview)"><svg><use href="#i-route"/></svg></div>
+        <div class="card-title"><span class="status s-preview"><span class="dot s-preview"></span>Private preview · 2026-11-28</span><h3>v1.7.0-preview.2 Scan to action</h3></div></div>
+      <ul class="steps">
+        <li><span class="n" style="background:var(--preview-soft);color:var(--preview)">✓</span><span><b>Top space consumers</b> and <b>Eligible for Safe Cleanup</b> told apart, with the largest folder inside<small>Scan-to-action increment 1 (PR #30).</small></span></li>
+        <li><span class="n" style="background:var(--preview-soft);color:var(--preview)">✓</span><span><b>View app storage</b> from Findings<small>Increment 2 (PR #35). Only when one app matches; nothing is measured until you ask.</small></span></li>
+        <li><span class="n" style="background:var(--preview-soft);color:var(--preview)">✓</span><span>Scan <b>scope, time and coverage</b> on Today<small>Increment 3 (PR #38).</small></span></li>
+        <li><span class="n" style="background:var(--preview-soft);color:var(--preview)">✓</span><span><b>Apps using the files left in place</b> on Safe Cleanup results<small>Increment 4, slice 1 (PR #39, safety review). Read-only and bounded; the app never closes apps.</small></span></li>
+        <li><span class="n" style="background:var(--preview-soft);color:var(--preview)">✓</span><span>Today resets after Safe Cleanup; honest small-change and stale wording on Top growing locations<small>PRs #37, #32, #33.</small></span></li>
+      </ul>
+      <p class="note">Private testing only. v1.6.1 stays the latest stable release.</p>
+    </article>
   </div>
 </section>
 
@@ -262,28 +274,18 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
 <section class="lane" aria-labelledby="l-now">
   <div class="lane-head">
     <span class="when now" id="l-now">Now</span>
-    <p>Scan-to-action goes first, by owner decision (2026-11-23).</p>
+    <p>Package what Scan-to-action has built so far as private preview 2.</p>
   </div>
   <div class="cards">
     <article class="card wide" data-s="current">
       <div class="card-top"><div class="ico"><svg><use href="#i-route"/></svg></div>
-        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Current work · implemented 2026-11-23; on main once this PR is merged; not in any release or preview yet</span><h3>Scan-to-action, increment 2: Findings → App storage</h3></div></div>
+        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Release PR · 2026-11-28</span><h3>1.7.0 private preview 2 (v1.7.0-preview.2)</h3></div></div>
       <dl class="pbv">
-        <dt>Problem</dt><dd>From a large folder in Findings, users had to find the same app again on Installed Programs to see its storage.</dd>
-        <dt>Benefit</dt><dd>One click on View app storage opens Application storage with the app selected, when the saved program inventory ties the folder to exactly one app. Nothing is measured until the user clicks Measure selected app.</dd>
-        <dt>Verify</dt><dd>Fixture tests with hand-written expected results (unique, shared, name-only, lookalike folder names, case and slashes, a junction, no inventory, a changed inventory) and a UI self-test with screenshots that checks no measurement starts on click.</dd>
+        <dt>Problem</dt><dd>Scan-to-action increments 1–3 and increment 4, slice 1, are merged to main but in no build a tester can run.</dd>
+        <dt>Benefit</dt><dd>One private preview ZIP with all of them, for a few trusted testers.</dd>
+        <dt>Verify</dt><dd>The CI checks and the Today, Findings and Safe Cleanup self-tests on the final commit, the package build and its file-list check, and the ZIP's SHA-256 recorded in the release PR.</dd>
       </dl>
-      <p class="note">Read-only: no new deletion path. Opening App storage from Today's Likely app label stays its own later increment.</p>
-    </article>
-    <article class="card wide" data-s="current">
-      <div class="card-top"><div class="ico"><svg><use href="#i-route"/></svg></div>
-        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Merged to main (PR #30) · not in any release or preview yet</span><h3>Scan-to-action, increment 1: tell top consumers and cleanup opportunities apart</h3></div></div>
-      <dl class="pbv">
-        <dt>Problem</dt><dd>After a scan, a broad folder such as C:\Users ranks high but gives little direction, and the two Today lists can read alike.</dd>
-        <dt>Benefit</dt><dd>Two visibly different lists (Top space consumers, Eligible for Safe Cleanup). A broad row shows the largest folder the same scan found inside it, with View finding and Open folder. Every row says whether it is eligible for Safe Cleanup.</dd>
-        <dt>Verify</dt><dd>Fixture tests with hand-written expected results (broad parent, ties, nothing above the threshold, a junction is never suggested, eligibility) and the Today self-test with screenshots.</dd>
-      </dl>
-      <p class="note">Read-only: it uses only what the scan already measured. No new deletion path, no new cleanup roots; Review cleanup is unchanged.</p>
+      <p class="note">Merging, tagging and publishing each need the owner's approval. v1.6.1 stays the latest stable release.</p>
     </article>
     <article class="card wide closed" data-s="closed">
       <div class="card-top"><div class="ico"><svg><use href="#i-people"/></svg></div>
@@ -308,16 +310,16 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
   <div class="cards">
     <article class="card" data-s="planned">
       <div class="card-top"><div class="ico"><svg><use href="#i-route"/></svg></div>
-        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Goes first · increment 2 (Findings → App storage) is current work</span><h3>Scan-to-action journey</h3></div></div>
+        <div class="card-title"><span class="status s-current"><span class="dot s-current"></span>Goes first · increments 1–3 and 4 (slice 1) are in preview 2</span><h3>Scan-to-action journey</h3></div></div>
       <dl class="pbv">
         <dt>Problem</dt><dd>After a scan, it's hard to tell big results from actionable ones, and people lose their place between pages.</dd>
         <dt>Benefit</dt><dd>A shorter path from "what uses space" to "what can I safely do", inside existing reviewed flows.</dd>
       </dl>
       <ol class="steps">
-        <li><span class="n">1</span><span><b>Tell top consumers and cleanup opportunities apart</b><small>Merged to main (PR #30); not in any release or preview yet. Verified with fixture tests and self-test screenshots; the "ask testers" step was waived with the preview feedback.</small></span></li>
-        <li><span class="n">2</span><span><b>Carry the chosen finding or app into the right review</b><small>Findings → App storage implemented 2026-11-23; on main once its PR is merged. Today's Likely app → App storage is its own later increment. Verify: a self-test checks that the item is selected on each destination page. Adds no deletion path.</small></span></li>
-        <li><span class="n">3</span><span><b>Make scope, measurement time and partial coverage clear</b><small>Verify: fixtures with known coverage show complete, partial and old states.</small></span></li>
-        <li><span class="n">4</span><span><b>Explain in-use files and who holds them</b><small>Detailed below. The app names the program; it never closes it.</small></span></li>
+        <li><span class="n">1</span><span><b>Tell top consumers and cleanup opportunities apart</b><small>Merged (PR #30); in private preview 2. The "ask testers" step was waived with the preview feedback.</small></span></li>
+        <li><span class="n">2</span><span><b>Carry the chosen finding or app into the right review</b><small>Findings → App storage merged (PR #35); in private preview 2. Today's Likely app → App storage is its own later increment. Verify: a self-test checks that the item is selected on each destination page. Adds no deletion path.</small></span></li>
+        <li><span class="n">3</span><span><b>Make scope, measurement time and partial coverage clear</b><small>Merged (PR #38); in private preview 2. The summary states the recorded time, scope and coverage; missing details say so.</small></span></li>
+        <li><span class="n">4</span><span><b>Explain in-use files and who holds them</b><small>Slice 1 (results side) merged (PR #39); in private preview 2. The pre-cleanup prompt and the Google Drive log warning are planned. The app names the program; it never closes it.</small></span></li>
       </ol>
     </article>
     <article class="card" data-s="planned">
@@ -334,7 +336,7 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
     </article>
     <article class="card wide" data-s="planned" id="in-use-files">
       <div class="card-top"><div class="ico"><svg><use href="#i-lock"/></svg></div>
-        <div class="card-title"><span class="status s-planned"><span class="dot s-planned"></span>Planned · scan-to-action increment 4</span><h3>Explain in-use files and who holds them</h3></div></div>
+        <div class="card-title"><span class="status s-planned"><span class="dot s-planned"></span>Increment 4 · slice 1 (results) in preview 2; the rest planned</span><h3>Explain in-use files and who holds them</h3></div></div>
       <div class="inuse">
         <div class="inuse-text">
           <dl class="pbv">
@@ -346,9 +348,9 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
             <li><span class="n">a</span><span><b>Check</b>: a read-only Windows lookup of which programs have files open, with a file and time limit<small>If the check is partial, the prompt says so.</small></span></li>
             <li><span class="n">b</span><span><b>Explain</b>: friendly program names, location, count and size, and the right step for each program</span></li>
             <li><span class="n">c</span><span><b>Decide</b>: Check again, clean what's available, or cancel</span></li>
-            <li><span class="n">d</span><span><b>Report</b>: results name the program that held any skipped files</span></li>
+            <li><span class="n">d</span><span><b>Report</b>: results name the program that held any skipped files<small>Built in slice 1 (PR #39), on the Safe Cleanup results card; only the run's recorded examples can be checked. Steps a–c (the prompt before cleaning) are planned.</small></span></li>
           </ol>
-          <p class="note">Also in this increment: Google Drive logs get the runaway-log warning OneDrive logs already get. Safety: the app never closes, kills or restarts another program. Deletion logic is unchanged, and the build PR goes through the safety review. A "close it for me" option is held.</p>
+          <p class="note">Still planned in this increment: Google Drive logs get the runaway-log warning OneDrive logs already get. Safety: the app never closes, kills or restarts another program. Deletion logic is unchanged, and the build PR goes through the safety review. A "close it for me" option is held.</p>
         </div>
         <figure class="dlg" style="margin:0" aria-label="Mockup of the planned in-use files prompt, with example data">
           <div class="dlg-bar"><span>Safe Cleanup</span><span class="mock-label">Mockup · example data</span></div>
@@ -519,7 +521,7 @@ footer{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:
 </section>
 
 <footer>
-  <span>Snapshot of <span class="mono">ROADMAP.md</span>, updated 2026-11-23 (preview feedback waived; Scan-to-action increments 1 and 2).</span>
+  <span>Snapshot of <span class="mono">ROADMAP.md</span>, updated 2026-11-28 (1.7.0 private preview 2: Scan-to-action increments 1–3 and increment 4, slice 1).</span>
   <span><span class="mono">ROADMAP.md</span> is authoritative. If they disagree, <span class="mono">ROADMAP.md</span> wins. Refresh this page when the roadmap's Now / Next / Later overview changes.</span>
 </footer>
 

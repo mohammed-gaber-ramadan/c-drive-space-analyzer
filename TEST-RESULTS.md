@@ -1,5 +1,14 @@
 # Validation - 1.7.0
 
+## 1.7.0 private preview 2 (November 28, 2026)
+
+Windows 11 Pro 26300, Windows PowerShell 5.1. Branch `claude/release-1-7-0-preview2-37ad9a`, cut from `main` at `3c555ea` (PR #39). The version is `1.7.0` with a `Channel` marker of `private preview 2` in `Version.json`; the package is built with `-Label preview2-private` as `C-Drive-Space-Analyzer-v1.7.0-preview2-private.zip`, for the GitHub prerelease `v1.7.0-preview.2`. v1.6.1 remains the latest stable release.
+
+- **What this preview changes compared with `main`:** only the `Channel` value and documentation (release notes, roadmap and its overview, README and the status markers in DAILY-STORAGE). No code or behaviour change. Settings and history formats are untouched, so a 1.6.1 or preview 1 data folder is used as is.
+- **What it contains since preview 1:** Scan-to-action increments 1–3 (PRs #30, #35, #38), increment 4, slice 1 (PR #39, `safety-review`), the Today reset after Safe Cleanup (PR #37) and the Top growing locations fixes (PRs #32, #33). Each was verified in its own PR; the sections below record that evidence.
+- **Checks for this preview:** the parse check, every CI fixture script, Test-ReleaseConsistency, `-CleanupSelfTest`, `-ProgressSelfTest`, the Quick scan benchmark, Test-BuildRelease and the package build, plus `-TodayScanSelfTest`, `-TodayTrendSelfTest`, `-TodayGrowthSelfTest` and `-FindingsAppStorageSelfTest`, each with an isolated `CDSA_DATA_ROOT` or a disposable fixture. They run on the final commit of the release PR, which includes this file, so the commit, results, ZIP SHA-256 and file-list check are recorded in the PR description (a file cannot contain the hash of the commit that includes it).
+- **Not checked:** 150% display scaling, a clean Windows VM, real third-party apps holding files during Safe Cleanup (OneDrive, browsers, sync clients), the packaged app on a real C: with a long real history, and the `-VerifyRecycle`, `-VerifyRemoval` and `Test-QuietSchedule` local-only checks.
+
 ## Scan-to-action increment 4, slice 1: apps using the files Safe Cleanup left in place (implemented 2026-11-27; on `main` once its PR is merged; not in any release or preview yet)
 
 Windows 11 Pro 26300, Windows PowerShell 5.1 (x64). Branch `claude/s2a-inc4-inuse-results-dc9f24` from `main` at `fa8cb15` (PR #38). Code checks first ran on commit `db214ec`; after the tester's findings on PR #39 they ran again on `92545c0` and the test-only fix after it (see the last bullets). Every UI run used an isolated `CDSA_DATA_ROOT`, and every fixture lived in a disposable folder under `%TEMP%`.
