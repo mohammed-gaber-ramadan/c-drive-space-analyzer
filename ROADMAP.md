@@ -18,13 +18,14 @@ The plan for turning C Drive Space Analyzer into a professional public Windows a
 **Shipped baseline.**
 - **Stable: v1.6.1** (2026-11-19). One-click **Scan C: drive** on Today, ranked storage findings, eligible cleanup options, and actions to open a folder, view a finding or review cleanup.
 - **Private preview: `v1.7.0-preview.1`** (2026-11-21). It adds the **C: free-space trend**, **Top growing locations** and **Likely app** labels with **Open folder** on Today. The app label is an inference from existing location evidence, not proof of ownership. The treemap and app-level actions beyond Open folder are still planned.
-- **Merged, unreleased:** Scan-to-action increment 1 (Today results easier to act on, PR #30), increment 2's Findings → App storage step (PR #35) and the Today reset after Safe Cleanup (PR #37, issue #36) are merged to `main`; none is in any release or preview. *(Status 2026-11-24: Scan-to-action increment 3, Today's scan summary block, is implemented in its own PR; on `main` once that PR is merged.)*
+- **Merged, unreleased:** Scan-to-action increment 1 (Today results easier to act on, PR #30), increment 2's Findings → App storage step (PR #35), the Today reset after Safe Cleanup (PR #37, issue #36) and increment 3, Today's scan summary block (PR #38), are merged to `main`; none is in any release or preview. *(Status 2026-11-27: Scan-to-action increment 4, slice 1, naming the apps that use files Safe Cleanup left in place, is implemented in its own PR; on `main` once that PR is merged.)*
 
 The detailed sections below hold each item's customer problem, visible benefit and verification. This list and those sections must agree.
 
 | When | Item | Status | Detail |
 |---|---|---|---|
-| **Now** | Scan-to-action journey, increment 3: Today's scan summary says what the last scan covered, when it ran and what it missed | Current work (2026-11-24): implemented in this PR; on `main` once it is merged; not in any release or preview yet | *Scan-to-action journey*, increment 3 |
+| **Now** | Scan-to-action journey, increment 4, slice 1: the Safe Cleanup results name the apps Windows reports using the files left in place, with one practical step | Current work (2026-11-27): implemented in this PR; on `main` once it is merged; not in any release or preview yet | *Scan-to-action journey*, increment 4 |
+| ~~Now~~ | Scan-to-action journey, increment 3: Today's scan summary says what the last scan covered, when it ran and what it missed | **Merged to `main` (PR #38), unreleased** | *Scan-to-action journey*, increment 3 |
 | ~~Now~~ | Scan-to-action journey, increment 2: Findings → App storage (one click from a selected finding to its app's storage details) | **Merged to `main` (PR #35), unreleased** | *Scan-to-action journey*, increment 2 |
 | ~~Now~~ | Scan-to-action journey, increment 1: tell top space consumers and cleanup opportunities apart | **Merged to `main` (PR #30), unreleased** | *Scan-to-action journey*, increment 1 |
 | ~~Now~~ | Private preview feedback: 2–3 trusted testers, feedback recorded by hand | **Closed — waived by owner decision on 2026-11-23.** No external tester feedback was recorded; we proceed without it | *Private preview feedback* |
@@ -307,7 +308,7 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
 
 ## Scan-to-action journey (next; builds on v1.6.1)
 
-*Status (2026-11-23): this journey goes first among the* Next *items, by owner decision (open decision 6). Increment 1 is merged to `main` (PR #30), unreleased. Increment 2's Findings → App storage step is merged to `main` (PR #35), unreleased. (2026-11-24) Increment 3, the scan summary block, is the current work.*
+*Status (2026-11-23): this journey goes first among the* Next *items, by owner decision (open decision 6). Increment 1 is merged to `main` (PR #30), unreleased. Increment 2's Findings → App storage step is merged to `main` (PR #35), unreleased. Increment 3, the scan summary block, is merged to `main` (PR #38), unreleased. (2026-11-27) Increment 4, slice 1 (the results side of in-use files), is the current work.*
 
 **Customer problem.** After a scan, people still have to work out which results are just big and which they can act on. They also lose their place when they move from a finding to the page that can act on it, and they cannot easily tell what was measured, when, and how completely.
 **Visible benefit.** A shorter, clearer path from "what uses space" to "what can I safely do", inside the existing reviewed flows.
@@ -343,7 +344,7 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
    - *Problem:* users may read a partial or old measurement as complete and current.
    - *Benefit:* every result says what was covered, when it was measured, and what was skipped.
    - *Verify:* screenshots of complete, partial and old-measurement states, using fixtures with known coverage.
-   - *Status (2026-11-24): implemented in its own PR; on `main` once it is merged; not in any release or preview yet.* What is built, for Today's existing summary block above the two result lists (both lists and their actions are unchanged):
+   - *Status (2026-11-27): **merged to `main` (PR #38)**; not in any release or preview yet.* What was built, for Today's existing summary block above the two result lists (both lists and their actions are unchanged):
      - Three lines from the scan's own `Scan-Summary.json` only, never from current settings: a headline ("Scan complete · Some folders couldn't be read"), a scope line ("Scope: Standard C: scan · 3 levels deep · folders shown from 100 MB") and a measured line ("Measured: 24 Nov 2026, 14:32 · 128 folders couldn't be read").
      - The scope names the scan kind: *Standard C: scan*, *Exhaustive C: folder tree*, or *Limited to chosen folders* (the target paths are not recorded, so they are not named). The minimum size is worded as a reporting threshold ("folders shown from"), not a scan limit.
      - The measured time is the recorded completion time, not when the results were loaded. A missing, unreadable or malformed record, or a missing field, says "time unavailable", "coverage unavailable" or "not recorded"; nothing is guessed.
@@ -366,6 +367,10 @@ Also still open: the Safe Cleanup file-symlink scenario has only run on CI (it n
      - A fixture where Google Drive's log folder reaches the threshold raises the runaway-log warning.
      - UI screenshots of three states: no locks, a known owner, an unidentified owner.
      - A packaged-app run with real OneDrive running.
+   - *Status (2026-11-27): slice 1, the results side, is implemented in its own PR; on `main` once it is merged; not in any release or preview yet.* What slice 1 builds, on the Safe Cleanup results card only:
+     - After a run's result is shown, a separate read-only background check (`SafeCleanup-Worker.ps1 -Mode InUseCheck`, `Modules/InUseCheck.psm1`) asks Windows Restart Manager about the files the run recorded as in use. It validates each file when the files are chosen and again just before its own query (inside an approved Safe Cleanup root, no link anywhere in its path, still exists; a file that fails is left out) and checks **one file per Restart Manager session**, so every app named for a file was reported for that file alone. Bounds: 50 files, 5 seconds, and the app stops the check after 30 seconds.
+     - A new "Apps using the files left in place" panel names each app by its friendly name with a count and size of the checked files and one step ("Close <App> normally, then choose Review again."). Windows services and components get "In use by Windows; these usually clear after a restart" and are never to be closed. Unknown owners, errors, partial coverage (file cap, time limit, only the recorded examples) and an unavailable check are said plainly. The existing totals, reasons, actions and Review again are unchanged.
+     - *Not in slice 1:* the pre-cleanup prompt (Check again / Clean what's available now), program-specific steps for sync apps and browsers, the Google Drive log warning, and the packaged-app run with real OneDrive. Only the run's recorded examples (up to 20 per location) can be checked, because the run does not record every in-use path.
    - *Safety:* the app never closes, kills or restarts another program. A "close it for me" option, including Restart Manager shutdown, would be a new capability under the full safety gate and is held. Deletion logic is unchanged: same allow-list, same action-time revalidation, same audit. Because the increment changes the Safe Cleanup flow, its PR carries the `safety-review` label and gets a fresh-context review.
 
 **Exclusions.** New deletion abilities and new cleanup roots. *(2026-11-21: closing other programs is also excluded; see increment 4.)*

@@ -4,6 +4,7 @@
 # between files); the cleanup worker is never force-terminated. Runs whose result was never shown are reported
 # on the next start, and deletion never resumes automatically.
 Import-Module (Join-Path $PSScriptRoot 'Modules\SafeCleanup.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Modules\InUseCheck.psm1')
 $script:cleanupHistory=$script:DataPaths.History
 $script:cleanupProcess=$null;$script:cleanupPhase='';$script:cleanupFolder='';$script:cleanupOutput='';$script:cleanupMode='';$script:cleanupRunId=''
 $script:cleanupStopRequested=$false;$script:cleanupPreview=$null;$script:cleanupRequestedPaths=@()
@@ -21,7 +22,7 @@ $script:cleanupResultsView=[Windows.Markup.XamlReader]::Parse([IO.File]::ReadAll
 function CR([string]$Name){$element=$script:cleanupResultsView.FindName($Name);if(-not $element){throw "Missing cleanup results control: $Name"};return $element}
 (CR 'ResultReviewAgain').Style=$window.FindResource('PrimaryButton')
 foreach($name in 'ResultOpenDetails','ResultDismiss'){(CR $name).Style=$window.FindResource('SecondaryButton')}
-$script:cleanupLastView=$null
+$script:cleanupLastView=$null;$script:cleanupInUseView=$null
 
 function Test-SafeCleanupWorkerActive {return [bool]($script:cleanupProcess -and -not $script:cleanupProcess.HasExited)}
 # True from the moment a review starts until its result is shown, including while the confirmation dialog is
@@ -132,10 +133,84 @@ function Update-SafeCleanupRetryButton([bool]$OperationActive){
     $hasRetry=[bool]($script:cleanupLastView -and @($script:cleanupLastView.RetryPaths).Count)
     (CR 'ResultReviewAgain').IsEnabled=($hasRetry -and -not $OperationActive)
 }
-function Hide-SafeCleanupResults {(CR 'ResultsCard').Visibility='Collapsed';Set-SafeCleanupResultsLayout $false}
+function Hide-SafeCleanupResults {Stop-SafeCleanupInUseCheck;(CR 'ResultsCard').Visibility='Collapsed';Set-SafeCleanupResultsLayout $false}
+
+# Apps using the files left in place (Modules\InUseCheck.psm1): after a run's result is shown, a separate read-only
+# worker asks Windows Restart Manager about each file the run recorded as in use. It is not part of the operation
+# lock and never delays or changes the result above. Stopping it (Stop-Process) is allowed because it is read-only.
+$script:inUseProcess=$null;$script:inUseOutput='';$script:inUseWatch=$null
+$script:inUseCheckTimeoutSeconds=30;$script:inUseFileCap=50;$script:inUseTimeBudgetSeconds=5
+$script:inUseCheckTestArguments=''  # test seam (Tests\Cleanup-UI.SelfTest.ps1 only)
+function Show-SafeCleanupInUseView($InUseView){
+    $panel=CR 'ResultInUsePanel'
+    if(-not $InUseView){$panel.Visibility='Collapsed';return}
+    (CR 'ResultInUseStatus').Text=$InUseView.Status;(CR 'ResultInUseLines').ItemsSource=@($InUseView.Lines)
+    (CR 'ResultInUseCoverage').Text=$InUseView.Coverage;(CR 'ResultInUseCoverage').Visibility=$(if($InUseView.Coverage){'Visible'}else{'Collapsed'})
+    (CR 'ResultInUseNote').Text=$InUseView.Note;(CR 'ResultInUseNote').Visibility=$(if($InUseView.Note){'Visible'}else{'Collapsed'})
+    $script:cleanupInUseView=$InUseView;$panel.Visibility='Visible'
+}
+function Stop-SafeCleanupInUseCheck([string]$Why=''){
+    # Stops a running check (read-only, so Stop-Process is allowed) and replaces "Asking Windows..." with what is known:
+    # the final result if it was written in time, otherwise the partial results saved so far, otherwise a stopped note.
+    $inUseTimer.Stop()
+    $p=$script:inUseProcess;$script:inUseProcess=$null
+    if(-not $p){return}
+    if(-not $p.HasExited){try{Stop-Process -Id $p.Id -Force -ErrorAction Stop}catch{};try{[void]$p.WaitForExit(5000)}catch{}}
+    Complete-SafeCleanupInUseCheck -Stopped -Why $Why
+}
+function Start-SafeCleanupInUseCheck([string]$ResultFile,[string]$Folder){
+    Stop-SafeCleanupInUseCheck
+    try{
+        $script:inUseOutput=Join-Path $Folder ('InUseCheck-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))
+        [void][IO.Directory]::CreateDirectory($script:inUseOutput)
+        $requestPath=Join-Path $script:inUseOutput 'InUseCheck-Request.json'
+        [IO.File]::WriteAllText($requestPath,(ConvertTo-Json -InputObject ([pscustomobject]@{ResultFile=$ResultFile;FileCap=$script:inUseFileCap;TimeBudgetSeconds=$script:inUseTimeBudgetSeconds})),[Text.UTF8Encoding]::new($false))
+        $worker=Join-Path $PSScriptRoot 'SafeCleanup-Worker.ps1'
+        $arguments="-NoProfile -ExecutionPolicy Bypass -File `"$worker`" -Mode InUseCheck -RequestFile `"$requestPath`" -OutputDirectory `"$script:inUseOutput`" -HistoryDirectory `"$script:cleanupHistory`" $script:inUseCheckTestArguments"
+        $script:inUseProcess=Start-Process powershell.exe -ArgumentList $arguments -WindowStyle Hidden -RedirectStandardOutput (Join-Path $script:inUseOutput 'Output.txt') -RedirectStandardError (Join-Path $script:inUseOutput 'Error.txt') -PassThru
+        [void]$script:inUseProcess.Handle
+        $script:inUseWatch=[Diagnostics.Stopwatch]::StartNew()
+        Show-SafeCleanupInUseView (Get-InUseCheckView -Checking)
+        $inUseTimer.Start()
+    }catch{Write-UiError ('In-use app check could not start: '+$_.Exception.ToString());Show-SafeCleanupInUseView (Get-InUseCheckView -Unavailable 'the check could not start')}
+}
+function Complete-SafeCleanupInUseCheck([string]$Unavailable='',[switch]$Stopped,[string]$Why=''){
+    $inUseTimer.Stop();$script:inUseProcess=$null
+    if($Unavailable){Show-SafeCleanupInUseView (Get-InUseCheckView -Unavailable $Unavailable);return}
+    $read={param($name) $p=Join-Path $script:inUseOutput $name;if(-not [IO.File]::Exists($p)){return $null};try{return ([IO.File]::ReadAllText($p)|ConvertFrom-Json)}catch{return $null}}
+    $path=Join-Path $script:inUseOutput 'InUse-Check.json'
+    if([IO.File]::Exists($path)){
+        $check=& $read 'InUse-Check.json'
+        if($check){Show-SafeCleanupInUseView (Get-InUseCheckView -Check $check)}else{Show-SafeCleanupInUseView (Get-InUseCheckView -Unavailable 'its result could not be read')}
+        return
+    }
+    $partial=& $read 'InUse-Check-Partial.json'
+    if($Stopped){
+        if($partial){Show-SafeCleanupInUseView (Get-InUseCheckView -Check $partial -Stopped -StoppedWhy $Why)}
+        elseif($Why){Show-SafeCleanupInUseView (Get-InUseCheckView -Unavailable $Why)}
+        else{Show-SafeCleanupInUseView (Get-InUseCheckView -Stopped)}
+        return
+    }
+    # The worker ended by itself without a final result (a failure or its own deadline).
+    if($partial){Show-SafeCleanupInUseView (Get-InUseCheckView -Check $partial -Stopped -StoppedWhy 'it ended unexpectedly')}
+    else{Show-SafeCleanupInUseView (Get-InUseCheckView -Unavailable 'the check stopped before it finished')}
+}
+$inUseTimer=New-Object Windows.Threading.DispatcherTimer;$inUseTimer.Interval=[TimeSpan]::FromMilliseconds(300)
+$inUseTimer.Add_Tick({
+    try{
+        $p=$script:inUseProcess;if(-not $p){$inUseTimer.Stop();return}
+        if(-not $p.HasExited){
+            if($script:inUseWatch.Elapsed.TotalSeconds -ge $script:inUseCheckTimeoutSeconds){Stop-SafeCleanupInUseCheck "it did not finish within $($script:inUseCheckTimeoutSeconds) seconds"}
+            return
+        }
+        $p.WaitForExit();Complete-SafeCleanupInUseCheck
+    }catch{Write-UiError ($_.Exception.ToString());try{Complete-SafeCleanupInUseCheck 'the check failed'}catch{}}
+})
 
 function Show-SafeCleanupResults($View){
     # Fills the results card. Every value comes from the view model; nothing is re-measured here.
+    # Re-showing the same run (Today's "view cleanup result") keeps its app check, running or finished.
+    if(-not [object]::ReferenceEquals($View,$script:cleanupLastView)){Stop-SafeCleanupInUseCheck;Show-SafeCleanupInUseView $null;$script:cleanupInUseView=$null}
     $script:cleanupLastView=$View
     $tones=@{Good=@('#E8F6EE','#1E7A46','DONE');Warning=@('#FFF6E5','#B26B00','ITEMS REMAIN');Neutral=@('#EEF3F9','#33445C','STOPPED');Bad=@('#FDECEC','#B42318','FAILED')}
     $tone=$tones[$View.Tone];if($View.Kind -eq 'Interrupted'){$tone=@($tone[0],$tone[1],'INTERRUPTED')}
@@ -208,6 +283,8 @@ function Complete-SafeCleanupClean {
         # No message box: the persistent results card on the Safe Cleanup page carries the full result.
         Complete-SafeCleanupUi (Get-SafeCleanupActivityText $view) $state
         Show-SafeCleanupResults $view
+        # Read-only follow-up: which apps hold the files this run recorded as in use. Never delays the result above.
+        if($view.ExampleCounts.Contains('InUse')){Start-SafeCleanupInUseCheck $resultPath $script:cleanupFolder}
         # Recorded as reported only after the result is on screen.
         if($summary){Complete-SafeCleanupRunReport $script:cleanupHistory $summary 'Shown in the app'}
         if(-not $script:cleanupClosing){Show-Page 2 'Safe Cleanup'}
@@ -262,6 +339,8 @@ $cleanupTimer.Add_Tick({
 (C 'CleanSelected').Add_Click({[void]$cleanupGrid.CommitEdit();Start-SafeCleanupReview @($script:safeRows|Where-Object Selected) 'Review selected cleanup'})
 (C 'CleanAll').Add_Click({Start-SafeCleanupReview @($script:safeRows) 'Review all safe cleanup items'})
 
+# The read-only app check ends with the window (it never outlives the app).
+$window.Add_Closed({try{Stop-SafeCleanupInUseCheck}catch{}})
 $window.Add_Closing({param($sender,$e)
     if($e.Cancel){return}
     if(-not(Test-SafeCleanupWorkerActive)){return}

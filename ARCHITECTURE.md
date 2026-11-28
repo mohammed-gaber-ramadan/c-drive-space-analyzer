@@ -7,7 +7,8 @@ Windows PowerShell 5.1 and WPF; no downloaded runtime or third-party packages.
 | Run C Drive Space Analyzer.cmd | One-click STA launcher |
 | C-Drive-Space-Analyzer-UI.ps1 | Existing dashboard, storage worker, results, shared operation lock (`Test-AnyOperationActive`) |
 | SafeCleanup-UI.ps1 | Safe Cleanup flow: preview, confirmation, background clean, cooperative stop, window-close handling, startup report of unreported runs |
-| SafeCleanup-Worker.ps1 | Background Safe Cleanup process (Preview/Clean), status JSON, stop request, parent-process check, run mutex |
+| SafeCleanup-Worker.ps1 | Background Safe Cleanup process (Preview/Clean), status JSON, stop request, parent-process check, run mutex; read-only `InUseCheck` mode (no mutex) that writes `InUse-Check.json` |
+| Modules/InUseCheck.psm1 | Read-only "apps using the files left in place" check for the Safe Cleanup results (Restart Manager query functions only, one file per session, re-validation before every check, file cap and time budget) and its pure view model (`Get-InUseCheckView`) |
 | Modules/SafeCleanup.psm1 | Action-time validation, normalization/de-duplication, handle-based deletion (`CdsaSafeDelete`: opened without following a final link, real location verified inside the root, deleted through the same handle), C# listing and per-file loop (`CdsaCleanupListing`, `CdsaCleanupLoop`) with a stop signal checked before every file (`CdsaStopSignal`), run mutex, correlated audit, interrupted-run summaries |
 | Activity-UI.ps1 | Pinned operation state/progress, elapsed/stale heartbeat, cancellation routing and completion feedback outside scrollable pages |
 | C-Drive-Space-Analyzer.ps1 | Storage analysis, large folders/files, history, HTML/TXT/CSV exports |

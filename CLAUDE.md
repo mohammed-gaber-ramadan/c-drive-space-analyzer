@@ -46,6 +46,7 @@ Read before changing behaviour: `ARCHITECTURE.md`, `SAFETY-MODEL.md`, `CONTRIBUT
 | `Modules/ProgramReview.psm1` | Recommendations, sorting, residue discovery, registry backup/remove/restore |
 | `Modules/StorageCompanion.psm1` | Bounded measurement, Today summary, quiet settings/state, scheduled-task lifecycle |
 | `SafeCleanup-UI.ps1` / `SafeCleanup-Worker.ps1` | Safe Cleanup controller (preview → confirm → background clean, cooperative stop, close/restart handling) and its worker process |
+| `Modules/InUseCheck.psm1` | Safe Cleanup results: which apps Windows Restart Manager reports using the files left in place. Read-only (query functions only, never `RmShutdown`/`RmRestart`), one file per session after re-validation, capped; run by the worker's `-Mode InUseCheck` after the result is shown |
 | `Modules/AppData.psm1` | Per-user data folder and the one settings model: `Get-CdsaPaths` (every History/Reports/Settings path), validation, atomic save, copy-only migration from the app folder |
 | `Settings-UI.ps1` / `Views/Settings.xaml` | Settings page controller (tab 10) |
 | `Modules/ScanInventory.psm1` | Single-pass scan inventory (compiled C# folder lister): every scan finding is derived from one listing per folder. Scan-scoped, read-only, never deletion authority |
@@ -81,6 +82,7 @@ $T="$env:TEMP\cdsa-tests"
 .\Tests\Test-SafeCleanupWorker.ps1 -TestDirectory "$T\scw"   # also launches the app with -CleanupRestartSelfTest
 .\Tests\Test-SafeCleanupFastMode.ps1 -TestDirectory "$T\scf"  # the worker's fast mode (C# loop, stop signal before every file)
 .\Tests\Test-CleanupResultsView.ps1   # Safe Cleanup results card model and failure classification (no files touched)
+.\Tests\Test-InUseCheck.ps1     -TestDirectory "$T\iu"   # apps using files left in place: view model states, re-validation, real Restart Manager with two helper processes (PID match), worker mode
 .\Tests\Test-ScanResultsView.ps1  -TestDirectory "$T\srv"  # Today results model (ranking, overlap, estimate) + junction root not eligible
 .\Tests\Test-FreeSpaceTrend.ps1  -TestDirectory "$T\fst"  # Today free-space trend: disposable history with invalid records, duplicates, gaps; hashes unchanged
 .\Tests\Test-TopGrowers.ps1      -TestDirectory "$T\tg"   # Today top growing locations: disposable Quiet-State.json (growth/shrink/ties/>3 growers, partial, one check, malformed, read limit); hashes unchanged

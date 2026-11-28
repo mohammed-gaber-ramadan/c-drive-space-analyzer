@@ -56,6 +56,16 @@
        </DataGrid.Columns>
       </DataGrid>
      </Expander>
+     <!-- Apps using the files left in place: read-only Windows Restart Manager check, filled in after the result is shown -->
+     <Border Name="ResultInUsePanel" Visibility="Collapsed" Background="#F5F8FC" CornerRadius="10" Padding="14,10" Margin="0,10,0,0" AutomationProperties.Name="Apps using the files left in place">
+      <StackPanel>
+       <TextBlock Text="Apps using the files left in place" FontWeight="SemiBold" Foreground="#12213A"/>
+       <TextBlock Name="ResultInUseStatus" Text="" Foreground="#2B3A50" TextWrapping="Wrap" Margin="0,4,0,0"/>
+       <ItemsControl Name="ResultInUseLines" ItemTemplate="{StaticResource Bullet}" Margin="0,4,0,0"/>
+       <TextBlock Name="ResultInUseCoverage" Text="" Foreground="#627188" TextWrapping="Wrap" Margin="0,6,0,0"/>
+       <TextBlock Name="ResultInUseNote" Text="" Foreground="#7A879A" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+      </StackPanel>
+     </Border>
     </StackPanel>
     <TextBlock Text="What you can do" Style="{StaticResource Section}"/>
     <ItemsControl Name="ResultActions" ItemTemplate="{StaticResource Bullet}"/>

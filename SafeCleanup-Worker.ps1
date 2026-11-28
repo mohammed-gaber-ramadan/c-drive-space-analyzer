@@ -2,12 +2,15 @@
 # Background Safe Cleanup worker. The UI never deletes files itself.
 #   -Mode Preview : read-only measurement of the requested locations (for the confirmation dialog).
 #   -Mode Clean   : validates every location again and cleans it, writing correlated audit records.
+#   -Mode InUseCheck : read-only. Asks Windows Restart Manager which apps are using the files a finished run recorded
+#                    as in use (one file per session, re-validated first, capped), writing InUse-Check.json. It never
+#                    deletes, closes or signals anything, takes no cleanup lock, and may be stopped by the app at any time.
 # Stopping is cooperative: the worker checks for <OutputDirectory>\Stop.request (and whether the app that
 # started it is still running) before every file, and stops at that boundary. It is never force-terminated.
 # Clean mode runs the shared module in fast mode: the C# loop checks a stop signal for the same two conditions
 # before every file, and this script's own check runs between chunks and at the test-hook file counts.
 param(
-    [Parameter(Mandatory)][ValidateSet('Preview','Clean')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('Preview','Clean','InUseCheck')][string]$Mode,
     [Parameter(Mandatory)][string]$RequestFile,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$HistoryDirectory,
@@ -15,7 +18,11 @@ param(
     [long]$ParentStartTicks=0,
     # Test-only hooks (used by fixture tests; never set by the app):
     [int]$TestHoldAfterFiles=-1,   # after N files, wait for a stop request or a missing parent (max 120 s)
-    [int]$TestFailAfterFiles=-1    # after N files, raise an injected failure
+    [int]$TestFailAfterFiles=-1,   # after N files, raise an injected failure
+    [string]$TestInUseFixture='',  # InUseCheck: write this canned InUse-Check.json instead of querying Windows
+    [int]$TestInUseHoldSeconds=0,  # InUseCheck: wait this long first (the app's own time limit is tested with it)
+    [switch]$TestInUseFail,        # InUseCheck: raise an injected failure (no InUse-Check.json is written)
+    [int]$TestInUseHoldAfterFiles=0 # InUseCheck: after N files, wait (up to 60 s) so a test can stop the check mid-way
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -79,6 +86,37 @@ $shouldStop={param($Kind)
         while([datetime]::UtcNow -lt $holdUntil -and -not [IO.File]::Exists($stopPath)){$script:lastParentCheck=[datetime]::MinValue;if(Test-ParentGone){break};Start-Sleep -Milliseconds 100}
     }
     return ([IO.File]::Exists($stopPath) -or (Test-ParentGone))
+}
+
+if($Mode -eq 'InUseCheck'){
+    # Read-only and independent of the cleanup lock: it only reads a finished run's Result.json and queries Windows.
+    try{
+        Import-Module (Join-Path $PSScriptRoot 'Modules\InUseCheck.psm1') -Force
+        # Self-deadline: the process ends after 45 s even if a query hangs or the app that started it is gone.
+        [CdsaCheckDeadline]::ExitAfter(45)
+        Publish-Status @{Phase='InUseCheck';Message='Asking Windows which apps are using the files left in place...'} -Force
+        if($TestInUseHoldSeconds -gt 0){Start-Sleep -Seconds $TestInUseHoldSeconds}
+        if($TestInUseFail){throw 'Injected test failure (TestInUseFail).'}
+        $request=[IO.File]::ReadAllText($RequestFile)|ConvertFrom-Json
+        $outPath=Join-Path $OutputDirectory 'InUse-Check.json'
+        if($TestInUseFixture){$check=[IO.File]::ReadAllText($TestInUseFixture)|ConvertFrom-Json}
+        else{
+            $result=[IO.File]::ReadAllText([string]$request.ResultFile)|ConvertFrom-Json
+            $cap=if($request.PSObject.Properties['FileCap']){[int]$request.FileCap}else{50}
+            $budget=if($request.PSObject.Properties['TimeBudgetSeconds']){[double]$request.TimeBudgetSeconds}else{5}
+            # After every file, the results so far are saved, so a check stopped part-way still shows what it found.
+            $partialPath=Join-Path $OutputDirectory 'InUse-Check-Partial.json';$script:inUseHeld=$false
+            $onProgress={param($snap) Write-JsonAtomic $partialPath $snap
+                if($TestInUseHoldAfterFiles -gt 0 -and -not $script:inUseHeld -and ($snap.Eligible-$snap.NotReached) -ge $TestInUseHoldAfterFiles){$script:inUseHeld=$true;Start-Sleep -Seconds 60}}
+            $check=Invoke-InUseCheck -Result $result -FileCap $cap -TimeBudgetSeconds $budget -OnProgress $onProgress
+        }
+        Write-JsonAtomic $outPath $check
+        Publish-Status @{Phase='Done';Message='App check complete.'} -Force
+        exit 0
+    }catch{
+        try{[IO.File]::WriteAllText((Join-Path $OutputDirectory 'Failure.txt'),($_.Exception.ToString()+[Environment]::NewLine+$_.ScriptStackTrace))}catch{}
+        exit 1
+    }
 }
 
 $mutex=New-Object Threading.Mutex($false,(Get-SafeCleanupMutexName $HistoryDirectory))
