@@ -198,7 +198,9 @@ $c=Invoke-InUseCheck -Result $result -FileCap 1
 Assert ($c.Checked -eq 1 -and $c.NotCheckedCap -eq 2 -and $c.Outcome -eq 'Partial') 'C: file cap 1 checks 1 file and labels 2 unchecked'
 $slow={param($Path) Start-Sleep -Milliseconds 700;Invoke-RestartManagerQuery @($Path)}
 $c=Invoke-InUseCheck -Result $result -TimeBudgetSeconds 1 -Query $slow
-Assert ($c.StoppedByTime -and $c.Checked -eq 2 -and $c.NotCheckedTime -eq 1 -and $c.Outcome -eq 'Partial') "C: a 1 s budget with 0.7 s per file checks 2 files and stops (checked $($c.Checked), not checked $($c.NotCheckedTime))"
+# The budget includes selection and the re-check before each query, so how many files fit depends on machine load (1 or 2 of 3);
+# what must hold is that the check stops early and labels every file it did not reach.
+Assert ($c.StoppedByTime -and $c.Checked -ge 1 -and $c.Checked -le 2 -and ($c.Checked+$c.NotCheckedTime) -eq 3 -and $c.Outcome -eq 'Partial') "C: a 1 s budget with 0.7 s per file stops early and labels the rest (checked $($c.Checked), not checked $($c.NotCheckedTime))"
 
 # ---------------- Part D: the worker's InUseCheck mode ----------------
 $out=Join-Path $root 'Worker';[void][IO.Directory]::CreateDirectory($out)
