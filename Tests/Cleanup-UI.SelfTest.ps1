@@ -245,6 +245,19 @@ $cleanupSelfTestTimer.Add_Tick({
                     4{
                         Assert-Cleanup ($t -like 'App check unavailable: the check stopped before it finished.*' -and (CR 'ResultReviewAgain').IsEnabled) "A failed lookup is shown as unavailable; the page stays usable. Panel: $t"
                         & $shot 'Cleanup-InUse-Failed'
+                        # Owner case 1 (PR #39): a check still asking Windows is stopped when the report is dismissed; reopening
+                        # the same report from Today must show that it was stopped, not "Asking Windows..." for ever.
+                        & $next '-TestInUseHoldSeconds 60' 60
+                        $stoppedWorker=$script:inUseProcess
+                        Assert-Cleanup ((CR 'ResultInUseStatus').Text -like 'Asking Windows which apps*' -and $stoppedWorker -and -not $stoppedWorker.HasExited) 'Case 1: the lookup is running ("Asking Windows...").'
+                        Invoke-CleanupResultButton 'ResultDismiss'
+                        Assert-Cleanup ($null -eq $script:inUseProcess -and $stoppedWorker.WaitForExit(10000)) 'Case 1: dismissing the report stops the read-only lookup.'
+                        (D 'TodayViewCleanupResult').RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
+                        $reopened=& $panelText
+                        Assert-Cleanup ((CR 'ResultsCard').Visibility -eq 'Visible' -and (CR 'ResultInUsePanel').Visibility -eq 'Visible') 'Case 1: the same report reopens from Today with its app panel.'
+                        Assert-Cleanup ($reopened -notlike '*Asking Windows*' -and $reopened -like 'The app check was stopped before it finished; Windows did not report which apps use these files.*') "Case 1: the reopened report says the lookup was stopped, not that it is still asking. Panel: $reopened"
+                        Assert-Cleanup ((CR 'ResultRemaining').Text -eq '2' -and (CR 'ResultReviewAgain').IsEnabled) 'Case 1: totals unchanged and Review again available after reopening.'
+                        & $shot 'Cleanup-InUse-StoppedReopened'
                         # A check still running when the user chooses Review again is stopped (read-only); the normal
                         # review and confirmation follow (phase 11 asserts the confirmation).
                         & $next '-TestInUseHoldSeconds 60' 60

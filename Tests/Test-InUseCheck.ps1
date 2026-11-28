@@ -193,6 +193,21 @@ Assert ($v.Coverage -like 'Checked 1 of 3 recorded in-use files*' -and ($v.Lines
 [IO.Directory]::Delete($swap)  # removes the junction only; the outside file stays
 Assert ([IO.File]::Exists((Join-Path $swapTarget 'held.tmp'))) 'C/race: the file behind the junction is untouched'
 
+# Owner case 2 (PR #39): a file that disappears between its existence check and its later checks (link chain,
+# attributes) counts as not checked (Gone), and the other files continue. The test-only hook deletes vanish-a.tmp right
+# after its existence check, and vanish-b.tmp right after its link-chain check (just before the attribute read).
+$vdir=Join-Path $temp 'vanish';[void][IO.Directory]::CreateDirectory($vdir)
+$va=Join-Path $vdir 'vanish-a.tmp';$vb=Join-Path $vdir 'vanish-b.tmp';$vc=Join-Path $vdir 'stays.tmp'
+foreach($f in $va,$vb,$vc){[IO.File]::WriteAllBytes($f,(New-Object byte[] 4))}
+$vResult=[pscustomobject]@{Locations=@([pscustomobject]@{Path=$temp;Outcome='Partial';FailedFiles=3;FailureSamples=@((& $sample $va),(& $sample $vb),(& $sample $vc))})}
+$vHook={param($Stage,$Path) if(($Stage -eq 'Exists' -and $Path -eq $va) -or ($Stage -eq 'LinkChain' -and $Path -eq $vb)){[IO.File]::Delete($Path)}}
+$script:vQueried=[Collections.Generic.List[string]]::new();$vError=''
+try{$c=Invoke-InUseCheck -Result $vResult -RecheckHook $vHook -Query {param($Path) $script:vQueried.Add($Path);Invoke-RestartManagerQuery @($Path)}}catch{$vError=$_.Exception.Message;$c=$null}
+Assert (-not $vError) "C/vanish: a file disappearing mid-check does not abort the whole check (error: $vError)"
+$vGone=@($c.NotRevalidated|Where-Object{$_.PSObject.Properties['AtQuery'] -and $_.AtQuery}|ForEach-Object{"$([IO.Path]::GetFileName($_.Path))=$($_.Reason)"}|Sort-Object) -join ','
+Assert ($vGone -eq 'vanish-a.tmp=Gone,vanish-b.tmp=Gone') "C/vanish: both vanished files count as not checked, Gone (got $vGone)"
+Assert (($script:vQueried -join ',') -eq $vc -and $c.Checked -eq 1 -and $c.RecordedInUse -eq 3) 'C/vanish: the remaining file is still checked (1 of 3)'
+
 # Bounds with real files: file cap and time budget (the query seam only adds delay; it still asks Windows).
 $c=Invoke-InUseCheck -Result $result -FileCap 1
 Assert ($c.Checked -eq 1 -and $c.NotCheckedCap -eq 2 -and $c.Outcome -eq 'Partial') 'C: file cap 1 checks 1 file and labels 2 unchecked'

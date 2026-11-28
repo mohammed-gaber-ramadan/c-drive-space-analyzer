@@ -102,14 +102,17 @@ function ConvertTo-InUseCheckPath([string]$Path){
     return $full
 }
 
-function Get-InUseCheckPathProblem([string]$Full,[string]$Root,[scriptblock]$LinkCheck){
+function Get-InUseCheckPathProblem([string]$Full,[string]$Root,[scriptblock]$LinkCheck,[scriptblock]$TestHook=$null){
     # The per-file checks, run when candidates are chosen and again just before each query. '' means the file may be
     # queried; otherwise Outside, NotApproved, Link or Gone.
     if(-not $Root -or -not (Test-ApprovedCleanupRoot $Root)){return 'NotApproved'}
     if(-not (Test-PathInside $Full $Root)){return 'Outside'}
     if(-not (& $LinkCheck $Full)){return 'Link'}
     if(-not [IO.File]::Exists($Full)){return 'Gone'}
-    if(-not (Test-NoLinkInChain $Full) -or ([IO.File]::GetAttributes($Full) -band [IO.FileAttributes]::ReparsePoint) -ne 0){return 'Link'}
+    if($TestHook){& $TestHook 'Exists' $Full}
+    if(-not (Test-NoLinkInChain $Full)){return 'Link'}
+    if($TestHook){& $TestHook 'LinkChain' $Full}
+    if(([IO.File]::GetAttributes($Full) -band [IO.FileAttributes]::ReparsePoint) -ne 0){return 'Link'}
     return ''
 }
 
@@ -150,7 +153,7 @@ function Invoke-InUseCheck {
     # files and about -TimeBudgetSeconds (checked between files). Each file is checked again just before its own query;
     # one that fails is excluded (added to NotRevalidated) and not queried. -Query and -BeforeRecheck are test seams.
     param($Result,[ValidateRange(0,1000)][int]$FileCap=50,[ValidateRange(0,300)][double]$TimeBudgetSeconds=5,
-        [scriptblock]$Query={param($Path) Invoke-RestartManagerQuery @($Path)},[scriptblock]$LinkCheck=$null,[scriptblock]$BeforeRecheck=$null)
+        [scriptblock]$Query={param($Path) Invoke-RestartManagerQuery @($Path)},[scriptblock]$LinkCheck=$null,[scriptblock]$BeforeRecheck=$null,[scriptblock]$RecheckHook=$null)
     $linkRule=if($LinkCheck){$LinkCheck}else{{param($p) Test-NoReparseAncestor $p}}
     $watch=[Diagnostics.Stopwatch]::StartNew()
     $selection=if($LinkCheck){Get-InUseCheckCandidates $Result $LinkCheck}else{Get-InUseCheckCandidates $Result}
@@ -160,7 +163,7 @@ function Invoke-InUseCheck {
         if($files.Count -ge $FileCap){$notCheckedCap++;continue}
         if($stoppedByTime -or $watch.Elapsed.TotalSeconds -ge $TimeBudgetSeconds){$stoppedByTime=$true;$notCheckedTime++;continue}
         if($BeforeRecheck){& $BeforeRecheck $candidate.Path}
-        $problem=Get-InUseCheckPathProblem $candidate.Path $candidate.Root $linkRule
+        $problem=Get-InUseCheckPathProblem $candidate.Path $candidate.Root $linkRule $RecheckHook
         if($problem){$excluded.Add([pscustomobject]@{Path=$candidate.Path;Reason=$problem;AtQuery=$true});continue}
         $rmError=0;$holders=@()
         try{$answer=& $Query $candidate.Path;$rmError=[int]$answer.Error;$holders=@($answer.Holders|Where-Object{$_})}catch{$rmError=-1}
