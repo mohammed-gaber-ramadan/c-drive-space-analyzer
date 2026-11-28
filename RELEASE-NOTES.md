@@ -1,5 +1,37 @@
 # C Drive Space Analyzer 1.7.0
 
+## 1.7.0 private preview 2: Scan to action
+
+Package: `C-Drive-Space-Analyzer-v1.7.0-preview2-private.zip`, for the GitHub prerelease `v1.7.0-preview.2`. This is a **private preview** of 1.7 for testers, not the final 1.7.0 release; **v1.6.1 remains the latest stable release**. It contains everything in private preview 1 plus the changes below, and was checked on one machine (see Known limits). The app says "private preview 2" in its window title and on the About page. The final 1.7.0 will use the same version number without that marker.
+
+### What's new since private preview 1
+- **Clearer Today results.** The two lists after **Scan C: drive** are now visibly different: **Top space consumers** (where the space is; large does not mean safe to delete) and **Eligible for Safe Cleanup** (what the Safe Cleanup policy recognizes). A broad row such as `C:\Users` shows the largest folder the same scan found inside it, with **View finding** and **Open folder**, and every row says how it relates to Safe Cleanup. Nothing new is measured.
+- **Findings → App storage.** On Findings, **View app storage** opens Application storage with the app already selected, when the newest saved program inventory ties the selected folder to exactly one app (the same rules as Today's *Likely app*). Otherwise the button stays disabled and says why. Nothing is measured until you click **Measure selected app**.
+- **Scan scope and coverage on Today.** Above the two lists, three lines say what the last scan covered, when it finished and what it could not read, taken only from that scan's own record. Missing details say "unavailable" or "not recorded" instead of guessing. Results kept from an earlier scan are labelled as such.
+- **Today resets after Safe Cleanup.** After a Safe Cleanup run, Today hides the results measured before the cleanup and shows the cleanup outcome with a link to its report. A new scan starts only when you click **Scan C: drive**.
+- **Top growing locations are more honest.** Increases under 0.5 MB are listed neutrally as small changes in exact bytes and are not counted as growth. When the newer watched-folder check is a day or more old, the card says how old it is. **Open folder** stays unavailable for a folder that no longer exists or is a link, also after another operation finishes.
+- **Which apps use the files Safe Cleanup left in place.** After a cleanup result is shown, the results card can name the apps Windows Restart Manager reports using the files the run recorded as in use, with one step ("Close <App> normally, then choose Review again."). Files used by Windows say they usually clear after a restart. The check is read-only and bounded (up to 50 of the recorded files, a few seconds), re-checks each file before asking, and says plainly when coverage is partial or the check is unavailable. **The app never closes, stops or restarts another program**, and the cleanup totals, Review again and every deletion safety check are unchanged.
+
+Nothing here adds a way to delete anything. The Safe Cleanup allow-list, action-time revalidation, audit, recycling, registry and uninstall paths are unchanged.
+
+### Later, not in this preview
+- A prompt **before** cleaning that names apps holding files (Check again / Clean what's available now), program-specific steps for sync apps and browsers, and a runaway-log warning for Google Drive logs are planned for a later increment.
+- The **treemap**, opening App storage from Today's *Likely app* label, and app-level next actions beyond Open folder are not built yet.
+
+### Trying it
+1. Close any running copy. Extract the ZIP to a new folder and run `Run C Drive Space Analyzer.cmd`.
+2. On Today, click **Scan C: drive** and look at the two lists and the summary lines above them. Select a large folder on Findings and try **View app storage** (it needs **Refresh programs and leftovers** once).
+3. To see the in-use explanation, run Safe Cleanup on a location while an app that writes there is open.
+4. Please report anything that looks wrong or overclaims.
+
+### Upgrading from 1.6.1 or private preview 1
+Your data folder (`%LOCALAPPDATA%\CDriveSpaceAnalyzer`) is used as is: no migration, and settings and history stay valid. If you extract into a **new** folder, first click **Disable monitoring** on Quiet monitoring in the old copy, then turn it on again in the new one.
+
+### Known limits
+- Only the in-use files the cleanup run recorded as examples (up to 20 per location) can be checked, so the app list may not cover every file left in place. Real third-party apps (OneDrive, browsers, sync clients) and Windows services holding files were not part of the automated checks.
+- Today's scan results are kept for the current session only.
+- Checked at 100% display scaling only, on one Windows 11 machine with fixtures. Not yet checked at 150%, on a clean Windows VM or against a long real-world history.
+
 ## 1.7.0 private preview 1: See what changed
 
 Package: `C-Drive-Space-Analyzer-v1.7.0-preview1-private.zip`. This is a **private preview** of 1.7 for testers, not the final 1.7.0 release. It contains the three Today increments below and was checked on one machine (see Known limits). The app says "private preview 1" in its window title and on the About page. The final 1.7.0 will use the same version number without that marker.
