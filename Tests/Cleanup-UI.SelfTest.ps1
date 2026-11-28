@@ -198,7 +198,8 @@ $cleanupSelfTestTimer.Add_Tick({
                 # through the same worker and view (unknown, partial), then a timeout and a failed lookup. The canned results
                 # describe THIS run (its recorded in-use file, sample and failure counts), so the panel always agrees with the
                 # card above it (tester finding on PR #39); wider cases such as "50 of 312" are covered by Test-InUseCheck.
-                if($script:inUseProcess){return}
+                # Step 6 acts while its check is still running, once the worker has saved its partial results (step 4 starts two lookups, so the step after it is 6).
+                if($script:inUseProcess -and -not ($script:inUseStep -eq 6 -and [IO.File]::Exists((Join-Path $script:inUseOutput 'InUse-Check-Partial.json')))){return}
                 $panelText={((CR 'ResultInUseStatus').Text+' | '+(@((CR 'ResultInUseLines').ItemsSource) -join ' | ')+' | '+(CR 'ResultInUseCoverage').Text+' | '+(CR 'ResultInUseNote').Text)}
                 $shot={param($name) (CR 'ResultExamplesExpander').IsExpanded=$false;$window.UpdateLayout();(CR 'ResultInUsePanel').BringIntoView();Save-CleanupShot $name}
                 $resultFile=Join-Path $script:cleanupOutput 'Result.json'
@@ -258,6 +259,19 @@ $cleanupSelfTestTimer.Add_Tick({
                         Assert-Cleanup ($reopened -notlike '*Asking Windows*' -and $reopened -like 'The app check was stopped before it finished; Windows did not report which apps use these files.*') "Case 1: the reopened report says the lookup was stopped, not that it is still asking. Panel: $reopened"
                         Assert-Cleanup ((CR 'ResultRemaining').Text -eq '2' -and (CR 'ResultReviewAgain').IsEnabled) 'Case 1: totals unchanged and Review again available after reopening.'
                         & $shot 'Cleanup-InUse-StoppedReopened'
+                        # Next: a check stopped after its first file keeps what it found (step 6).
+                        & $next '-TestInUseHoldAfterFiles 1' 60
+                    }
+                    6{
+                        $partialWorker=$script:inUseProcess
+                        Assert-Cleanup ($partialWorker -and -not $partialWorker.HasExited -and (CR 'ResultInUseStatus').Text -like 'Asking Windows which apps*') 'Case 1: a second lookup is running and has saved its first result.'
+                        Invoke-CleanupResultButton 'ResultDismiss'
+                        Assert-Cleanup ($null -eq $script:inUseProcess -and $partialWorker.WaitForExit(10000)) 'Case 1: dismissing stops the second lookup.'
+                        (D 'TodayViewCleanupResult').RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
+                        $reopened=& $panelText
+                        Assert-Cleanup ($reopened -notlike '*Asking Windows*' -and $reopened -like "Windows identified 1 app*Windows reported that * is using 1 file checked here*Checked 1 of 1 recorded in-use file at*The app check was stopped before it finished; these results cover only the files it had already checked.*" -and (& $agree)) "Case 1: results found before the stop are kept, with honest coverage. Panel: $reopened"
+                        Assert-Cleanup ((@($script:cleanupInUseView.Attributed)[0].ProcessIds -join ',') -eq "$PID") 'Case 1: the kept result still names the process holding the file (PID match).'
+                        & $shot 'Cleanup-InUse-StoppedPartial'
                         # A check still running when the user chooses Review again is stopped (read-only); the normal
                         # review and confirmation follow (phase 11 asserts the confirmation).
                         & $next '-TestInUseHoldSeconds 60' 60

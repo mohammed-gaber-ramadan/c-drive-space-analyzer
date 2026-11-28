@@ -149,10 +149,14 @@ function Show-SafeCleanupInUseView($InUseView){
     (CR 'ResultInUseNote').Text=$InUseView.Note;(CR 'ResultInUseNote').Visibility=$(if($InUseView.Note){'Visible'}else{'Collapsed'})
     $script:cleanupInUseView=$InUseView;$panel.Visibility='Visible'
 }
-function Stop-SafeCleanupInUseCheck {
+function Stop-SafeCleanupInUseCheck([string]$Why=''){
+    # Stops a running check (read-only, so Stop-Process is allowed) and replaces "Asking Windows..." with what is known:
+    # the final result if it was written in time, otherwise the partial results saved so far, otherwise a stopped note.
     $inUseTimer.Stop()
     $p=$script:inUseProcess;$script:inUseProcess=$null
-    if($p -and -not $p.HasExited){try{Stop-Process -Id $p.Id -Force -ErrorAction Stop}catch{}}
+    if(-not $p){return}
+    if(-not $p.HasExited){try{Stop-Process -Id $p.Id -Force -ErrorAction Stop}catch{};try{[void]$p.WaitForExit(5000)}catch{}}
+    Complete-SafeCleanupInUseCheck -Stopped -Why $Why
 }
 function Start-SafeCleanupInUseCheck([string]$ResultFile,[string]$Folder){
     Stop-SafeCleanupInUseCheck
@@ -170,20 +174,33 @@ function Start-SafeCleanupInUseCheck([string]$ResultFile,[string]$Folder){
         $inUseTimer.Start()
     }catch{Write-UiError ('In-use app check could not start: '+$_.Exception.ToString());Show-SafeCleanupInUseView (Get-InUseCheckView -Unavailable 'the check could not start')}
 }
-function Complete-SafeCleanupInUseCheck([string]$Unavailable=''){
+function Complete-SafeCleanupInUseCheck([string]$Unavailable='',[switch]$Stopped,[string]$Why=''){
     $inUseTimer.Stop();$script:inUseProcess=$null
     if($Unavailable){Show-SafeCleanupInUseView (Get-InUseCheckView -Unavailable $Unavailable);return}
-    $path=Join-Path $script:inUseOutput 'InUse-Check.json';$check=$null
-    if(-not [IO.File]::Exists($path)){Show-SafeCleanupInUseView (Get-InUseCheckView -Unavailable 'the check stopped before it finished');return}
-    try{$check=[IO.File]::ReadAllText($path)|ConvertFrom-Json}catch{Show-SafeCleanupInUseView (Get-InUseCheckView -Unavailable 'its result could not be read');return}
-    Show-SafeCleanupInUseView (Get-InUseCheckView -Check $check)
+    $read={param($name) $p=Join-Path $script:inUseOutput $name;if(-not [IO.File]::Exists($p)){return $null};try{return ([IO.File]::ReadAllText($p)|ConvertFrom-Json)}catch{return $null}}
+    $path=Join-Path $script:inUseOutput 'InUse-Check.json'
+    if([IO.File]::Exists($path)){
+        $check=& $read 'InUse-Check.json'
+        if($check){Show-SafeCleanupInUseView (Get-InUseCheckView -Check $check)}else{Show-SafeCleanupInUseView (Get-InUseCheckView -Unavailable 'its result could not be read')}
+        return
+    }
+    $partial=& $read 'InUse-Check-Partial.json'
+    if($Stopped){
+        if($partial){Show-SafeCleanupInUseView (Get-InUseCheckView -Check $partial -Stopped -StoppedWhy $Why)}
+        elseif($Why){Show-SafeCleanupInUseView (Get-InUseCheckView -Unavailable $Why)}
+        else{Show-SafeCleanupInUseView (Get-InUseCheckView -Stopped)}
+        return
+    }
+    # The worker ended by itself without a final result (a failure or its own deadline).
+    if($partial){Show-SafeCleanupInUseView (Get-InUseCheckView -Check $partial -Stopped -StoppedWhy 'it ended unexpectedly')}
+    else{Show-SafeCleanupInUseView (Get-InUseCheckView -Unavailable 'the check stopped before it finished')}
 }
 $inUseTimer=New-Object Windows.Threading.DispatcherTimer;$inUseTimer.Interval=[TimeSpan]::FromMilliseconds(300)
 $inUseTimer.Add_Tick({
     try{
         $p=$script:inUseProcess;if(-not $p){$inUseTimer.Stop();return}
         if(-not $p.HasExited){
-            if($script:inUseWatch.Elapsed.TotalSeconds -ge $script:inUseCheckTimeoutSeconds){Stop-SafeCleanupInUseCheck;Complete-SafeCleanupInUseCheck "it did not finish within $($script:inUseCheckTimeoutSeconds) seconds"}
+            if($script:inUseWatch.Elapsed.TotalSeconds -ge $script:inUseCheckTimeoutSeconds){Stop-SafeCleanupInUseCheck "it did not finish within $($script:inUseCheckTimeoutSeconds) seconds"}
             return
         }
         $p.WaitForExit();Complete-SafeCleanupInUseCheck

@@ -21,7 +21,8 @@ param(
     [int]$TestFailAfterFiles=-1,   # after N files, raise an injected failure
     [string]$TestInUseFixture='',  # InUseCheck: write this canned InUse-Check.json instead of querying Windows
     [int]$TestInUseHoldSeconds=0,  # InUseCheck: wait this long first (the app's own time limit is tested with it)
-    [switch]$TestInUseFail         # InUseCheck: raise an injected failure (no InUse-Check.json is written)
+    [switch]$TestInUseFail,        # InUseCheck: raise an injected failure (no InUse-Check.json is written)
+    [int]$TestInUseHoldAfterFiles=0 # InUseCheck: after N files, wait (up to 60 s) so a test can stop the check mid-way
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -103,7 +104,11 @@ if($Mode -eq 'InUseCheck'){
             $result=[IO.File]::ReadAllText([string]$request.ResultFile)|ConvertFrom-Json
             $cap=if($request.PSObject.Properties['FileCap']){[int]$request.FileCap}else{50}
             $budget=if($request.PSObject.Properties['TimeBudgetSeconds']){[double]$request.TimeBudgetSeconds}else{5}
-            $check=Invoke-InUseCheck -Result $result -FileCap $cap -TimeBudgetSeconds $budget
+            # After every file, the results so far are saved, so a check stopped part-way still shows what it found.
+            $partialPath=Join-Path $OutputDirectory 'InUse-Check-Partial.json';$script:inUseHeld=$false
+            $onProgress={param($snap) Write-JsonAtomic $partialPath $snap
+                if($TestInUseHoldAfterFiles -gt 0 -and -not $script:inUseHeld -and ($snap.Eligible-$snap.NotReached) -ge $TestInUseHoldAfterFiles){$script:inUseHeld=$true;Start-Sleep -Seconds 60}}
+            $check=Invoke-InUseCheck -Result $result -FileCap $cap -TimeBudgetSeconds $budget -OnProgress $onProgress
         }
         Write-JsonAtomic $outPath $check
         Publish-Status @{Phase='Done';Message='App check complete.'} -Force

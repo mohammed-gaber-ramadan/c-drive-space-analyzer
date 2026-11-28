@@ -85,6 +85,7 @@ $script:NotRevalidatedText=@{
     Outside='it is outside the cleaned location'
     Link='a link is in its path, and links are never followed'
     Gone='it no longer exists'
+    Unreadable='its details could not be read'
 }
 
 function Invoke-RestartManagerQuery([string[]]$Paths){
@@ -109,10 +110,15 @@ function Get-InUseCheckPathProblem([string]$Full,[string]$Root,[scriptblock]$Lin
     if(-not (Test-PathInside $Full $Root)){return 'Outside'}
     if(-not (& $LinkCheck $Full)){return 'Link'}
     if(-not [IO.File]::Exists($Full)){return 'Gone'}
-    if($TestHook){& $TestHook 'Exists' $Full}
-    if(-not (Test-NoLinkInChain $Full)){return 'Link'}
-    if($TestHook){& $TestHook 'LinkChain' $Full}
-    if(([IO.File]::GetAttributes($Full) -band [IO.FileAttributes]::ReparsePoint) -ne 0){return 'Link'}
+    # The file can disappear at any moment after the existence check (its own app removes it). Anything that fails
+    # because it is gone counts as Gone; any other failure to read it is Unreadable. Either way it is not queried and
+    # the other files continue. -TestHook (tests only) runs between the checks to make that moment deterministic.
+    try{
+        if($TestHook){& $TestHook 'Exists' $Full}
+        if(-not (Test-NoLinkInChain $Full)){if(-not [IO.File]::Exists($Full)){return 'Gone'};return 'Link'}
+        if($TestHook){& $TestHook 'LinkChain' $Full}
+        if(([IO.File]::GetAttributes($Full) -band [IO.FileAttributes]::ReparsePoint) -ne 0){return 'Link'}
+    }catch{if(-not [IO.File]::Exists($Full)){return 'Gone'};return 'Unreadable'}
     return ''
 }
 
@@ -137,7 +143,7 @@ function Get-InUseCheckCandidates {
         foreach($sample in $inUse){
             $path=(Split-SafeCleanupSample $sample).Path;$reason=''
             $full=$null;try{$full=ConvertTo-InUseCheckPath $path}catch{$reason='NotLocal'}
-            if(-not $reason){$reason=Get-InUseCheckPathProblem $full $root $LinkCheck}
+            if(-not $reason){try{$reason=Get-InUseCheckPathProblem $full $root $LinkCheck}catch{$reason='Unreadable'}}
             $key=$(if($full){$full.ToLowerInvariant()}else{$path.ToLowerInvariant()})
             if($seen.ContainsKey($key)){continue};$seen[$key]=$true;$recordedInUse++
             if($reason){$skipped.Add([pscustomobject]@{Path=$path;Reason=$reason});continue}
@@ -151,50 +157,64 @@ function Get-InUseCheckCandidates {
 function Invoke-InUseCheck {
     # Re-validates the run's in-use files and asks Restart Manager about each one in its own session, up to -FileCap
     # files and about -TimeBudgetSeconds (checked between files). Each file is checked again just before its own query;
-    # one that fails is excluded (added to NotRevalidated) and not queried. -Query and -BeforeRecheck are test seams.
+    # one that fails is excluded (added to NotRevalidated) and not queried. -Query, -BeforeRecheck and -RecheckHook are
+    # test seams. -OnProgress receives a snapshot (Complete=$false, NotReached=files not yet reached) after every file,
+    # so the worker can save partial results that survive a stop.
     param($Result,[ValidateRange(0,1000)][int]$FileCap=50,[ValidateRange(0,300)][double]$TimeBudgetSeconds=5,
-        [scriptblock]$Query={param($Path) Invoke-RestartManagerQuery @($Path)},[scriptblock]$LinkCheck=$null,[scriptblock]$BeforeRecheck=$null,[scriptblock]$RecheckHook=$null)
+        [scriptblock]$Query={param($Path) Invoke-RestartManagerQuery @($Path)},[scriptblock]$LinkCheck=$null,[scriptblock]$BeforeRecheck=$null,[scriptblock]$RecheckHook=$null,[scriptblock]$OnProgress=$null)
     $linkRule=if($LinkCheck){$LinkCheck}else{{param($p) Test-NoReparseAncestor $p}}
     $watch=[Diagnostics.Stopwatch]::StartNew()
     $selection=if($LinkCheck){Get-InUseCheckCandidates $Result $LinkCheck}else{Get-InUseCheckCandidates $Result}
     $files=[Collections.Generic.List[object]]::new();$notCheckedCap=0;$notCheckedTime=0;$stoppedByTime=$false
     $excluded=[Collections.Generic.List[object]]::new();foreach($s in @($selection.NotRevalidated)){$excluded.Add($s)}
+    $eligible=@($selection.Candidates).Count;$processed=0
+    $build={param([bool]$Complete,[int]$NotReached)
+        $partial=($notCheckedCap -gt 0 -or $stoppedByTime)
+        [pscustomobject]@{SchemaVersion=$script:InUseCheckSchema;Kind='PerFile';Outcome=$(if($selection.RecordedInUse -eq 0){'NoCandidates'}elseif($partial -or -not $Complete){'Partial'}else{'Completed'})
+            Complete=$Complete;NotReached=$NotReached
+            CheckedAt=[datetime]::UtcNow.ToString('o');ElapsedSeconds=[math]::Round($watch.Elapsed.TotalSeconds,3);FileCap=$FileCap;TimeBudgetSeconds=$TimeBudgetSeconds
+            RecordedFailedFiles=$selection.RecordedFailedFiles;RecordedSamples=$selection.RecordedSamples;RecordedInUse=$selection.RecordedInUse
+            Eligible=$eligible;Checked=$files.Count;NotCheckedCap=$notCheckedCap;NotCheckedTime=$notCheckedTime;StoppedByTime=$stoppedByTime
+            NotRevalidated=$excluded.ToArray();Files=$files.ToArray();Batches=@()}
+    }
     foreach($candidate in $selection.Candidates){
+        $processed++
         if($files.Count -ge $FileCap){$notCheckedCap++;continue}
         if($stoppedByTime -or $watch.Elapsed.TotalSeconds -ge $TimeBudgetSeconds){$stoppedByTime=$true;$notCheckedTime++;continue}
         if($BeforeRecheck){& $BeforeRecheck $candidate.Path}
-        $problem=Get-InUseCheckPathProblem $candidate.Path $candidate.Root $linkRule $RecheckHook
-        if($problem){$excluded.Add([pscustomobject]@{Path=$candidate.Path;Reason=$problem;AtQuery=$true});continue}
+        $problem='';try{$problem=Get-InUseCheckPathProblem $candidate.Path $candidate.Root $linkRule $RecheckHook}catch{$problem='Unreadable'}
+        if($problem){$excluded.Add([pscustomobject]@{Path=$candidate.Path;Reason=$problem;AtQuery=$true});if($OnProgress){& $OnProgress (& $build $false ($eligible-$processed))};continue}
         $rmError=0;$holders=@()
         try{$answer=& $Query $candidate.Path;$rmError=[int]$answer.Error;$holders=@($answer.Holders|Where-Object{$_})}catch{$rmError=-1}
         $status=if($rmError -ne 0){'Error'}elseif($holders.Count){'Attributed'}else{'NoneReported'}
         $files.Add([pscustomobject]@{Path=$candidate.Path;Bytes=$candidate.Bytes;Status=$status;Error=$rmError;Holders=$holders})
+        if($OnProgress){& $OnProgress (& $build $false ($eligible-$processed))}
     }
-    $partial=($notCheckedCap -gt 0 -or $stoppedByTime)
-    return [pscustomobject]@{SchemaVersion=$script:InUseCheckSchema;Kind='PerFile';Outcome=$(if($selection.RecordedInUse -eq 0){'NoCandidates'}elseif($partial){'Partial'}else{'Completed'})
-        CheckedAt=[datetime]::UtcNow.ToString('o');ElapsedSeconds=[math]::Round($watch.Elapsed.TotalSeconds,3);FileCap=$FileCap;TimeBudgetSeconds=$TimeBudgetSeconds
-        RecordedFailedFiles=$selection.RecordedFailedFiles;RecordedSamples=$selection.RecordedSamples;RecordedInUse=$selection.RecordedInUse
-        Eligible=@($selection.Candidates).Count;Checked=$files.Count;NotCheckedCap=$notCheckedCap;NotCheckedTime=$notCheckedTime;StoppedByTime=$stoppedByTime
-        NotRevalidated=$excluded.ToArray();Files=$files.ToArray();Batches=@()}
+    return (& $build $true 0)
 }
 
 function Get-InUseCheckView {
     # Pure presentation (no I/O) of an InUse-Check.json, or of the checking / unavailable states. Counts and sizes per
     # app come only from per-file results (each file had its own Restart Manager session). A batch result (several
     # files in one session, in Batches) is only ever worded as "may be using some of these files", without counts.
-    param($Check=$null,[switch]$Checking,[string]$Unavailable='')
+    # -Stopped: the app stopped the check before it finished (the report was dismissed, another run was shown, or it
+    # timed out with -StoppedWhy). With a partial snapshot, what was already checked is shown with honest coverage.
+    param($Check=$null,[switch]$Checking,[string]$Unavailable='',[switch]$Stopped,[string]$StoppedWhy='')
     $prop={param($o,$n) if($null -ne $o -and $o.PSObject.Properties[$n]){$o.$n}else{$null}}
     $n0={param($v) ('{0:N0}' -f [int64]$v)}
     $files={param($v,$noun='file') if([int64]$v -eq 1){"1 $noun"}else{"$(& $n0 $v) ${noun}s"}}
     $view=[pscustomobject]@{State='';Status='';Lines=@();Coverage='';Note='';Attributed=@()}
     $evidence='This is what Windows Restart Manager reported at the time of the check, not proof: apps open and release files all the time. The app never closes, signals or stops other programs.'
     if($Checking){$view.State='Checking';$view.Status='Asking Windows which apps are using the files left in place... The results above are complete; this only adds detail.';return $view}
+    if($Stopped -and $null -eq $Check -and -not $Unavailable){$view.State='Stopped';$view.Status="The app check was stopped before it finished$(if($StoppedWhy){" ($StoppedWhy)"}); Windows did not report which apps use these files. The totals above are unchanged; you can still choose Review again.";return $view}
     $schema=& $prop $Check 'SchemaVersion'
     if($Unavailable -or $null -eq $Check -or $null -eq $schema -or [int]$schema -gt $script:InUseCheckSchema){
         $why=if($Unavailable){$Unavailable}elseif($null -ne $schema -and [int]$schema -gt $script:InUseCheckSchema){'the check was written by a newer version of the app'}else{'the check did not produce a result'}
         $view.State='Unavailable';$view.Status="App check unavailable: $why. The totals above are unchanged; you can still choose Review again.";return $view
     }
     $view.State='Done'
+    $incomplete=($Stopped -or ($null -ne (& $prop $Check 'Complete') -and -not [bool](& $prop $Check 'Complete')))
+    if($incomplete){$view.State='Stopped'}
     $when='';$parsed=[datetime]::MinValue;if([datetime]::TryParse([string](& $prop $Check 'CheckedAt'),[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind,[ref]$parsed)){$when=$parsed.ToLocalTime().ToString('HH:mm')}
     $recorded=[int64](& $prop $Check 'RecordedInUse');$checked=[int64](& $prop $Check 'Checked')
     if($recorded -eq 0){$view.Status='No file in this run was recorded as in use by another app, so there was nothing to check.';return $view}
@@ -250,7 +270,7 @@ function Get-InUseCheckView {
         $detail=switch($code){5{'access denied'}-1{'the check failed'}default{"Windows error $code"}}
         $lines.Add("Windows could not identify the app for $(& $files $k) ($detail). The app does not guess.")
     }
-    foreach($reason in 'Gone','Link','Outside','NotApproved','NotLocal'){
+    foreach($reason in 'Gone','Link','Outside','NotApproved','NotLocal','Unreadable'){
         $k=@(@(& $prop $Check 'NotRevalidated')|Where-Object{$_ -and [string](& $prop $_ 'Reason') -eq $reason}).Count
         if($k -gt 0){$lines.Add("$(& $files $k) not checked: $($script:NotRevalidatedText[$reason]).")}
     }
@@ -262,6 +282,7 @@ function Get-InUseCheckView {
     $cap=[int64](& $prop $Check 'NotCheckedCap');$timeLeft=[int64](& $prop $Check 'NotCheckedTime')
     if($cap -gt 0){$cov.Add("$(& $files $cap) not checked: the check stops after $(& $n0 (& $prop $Check 'FileCap')) files.")}
     if([bool](& $prop $Check 'StoppedByTime')){$cov.Add("Check stopped after $([double](& $prop $Check 'TimeBudgetSeconds')) seconds; $(& $files $timeLeft) not checked.")}
+    if($incomplete){$left=[int64](& $prop $Check 'NotReached');$cov.Add("The app check was stopped before it finished$(if($StoppedWhy){" ($StoppedWhy)"}); $(if($left -gt 0){"$(& $files $left) not checked."}else{'these results cover only the files it had already checked.'})")}
     $samples=[int64](& $prop $Check 'RecordedSamples');$failed=[int64](& $prop $Check 'RecordedFailedFiles')
     if($failed -gt $samples){$cov.Add("Only the recorded examples were checked (up to 20 are kept per location); the other $(& $n0 ($failed-$samples)) files left in place were not checked.")}
     $view.Coverage=$cov -join ' '

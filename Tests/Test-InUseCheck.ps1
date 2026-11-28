@@ -101,6 +101,14 @@ Assert ((Get-InUseCheckView -Check (New-Check @() 0 @{Outcome='NoCandidates'})).
 $v=Get-InUseCheckView -Check (New-Check @() 3 @{Checked=0;NotRevalidated=@([pscustomobject]@{Path='a';Reason='Gone'},[pscustomobject]@{Path='b';Reason='Link'},[pscustomobject]@{Path='c';Reason='Outside'})})
 $all=$v.Lines -join ' | '
 Assert ($all -like '*1 file not checked: it no longer exists.*' -and $all -like '*1 file not checked: a link is in its path, and links are never followed.*' -and $all -like '*1 file not checked: it is outside the cleaned location.*' -and $v.Status -eq 'No file could be checked.') 'A11: files that failed re-validation are listed as not checked'
+# A14 owner case 1: a stopped check never reads as still running; partial results keep honest coverage.
+$v=Get-InUseCheckView -Stopped
+Assert ($v.State -eq 'Stopped' -and $v.Status -eq 'The app check was stopped before it finished; Windows did not report which apps use these files. The totals above are unchanged; you can still choose Review again.') 'A14: stopped with nothing checked'
+$v=Get-InUseCheckView -Check (New-Check @(New-File 'C:\T\s1' 1KB 'Attributed' @($sync)) 3 @{Complete=$false;NotReached=2;Eligible=3}) -Stopped
+Assert ($v.State -eq 'Stopped' -and $v.Lines[0] -like 'Windows reported that Contoso Sync is using 1 file checked here*' -and $v.Coverage -eq "Checked 1 of 3 recorded in-use files at $hhmm. The app check was stopped before it finished; 2 files not checked.") "A14: partial results are kept with honest coverage (got '$($v.Coverage)')"
+$v=Get-InUseCheckView -Check (New-Check @(New-File 'C:\T\s1' 1KB 'NoneReported') 1 @{Complete=$false;NotReached=0}) -Stopped -StoppedWhy 'it did not finish within 30 seconds'
+Assert ($v.Coverage -like '*The app check was stopped before it finished (it did not finish within 30 seconds); these results cover only the files it had already checked.') 'A14: everything checked before the stop is said honestly, with the reason'
+Assert ((Get-InUseCheckView -Check (New-Check @() 1 @{Complete=$false;NotReached=1;Checked=0})).State -eq 'Stopped') 'A14: a snapshot marked incomplete is shown as stopped even without the switch'
 foreach($s in @($v.Status,$v.Note,$all)){Assert ($s -notmatch '(?i)\b(kill|force|terminate|end task)\b') 'A: no wording suggests killing or forcing anything'}
 
 # ---------------- Part B/C: real files, re-validation and real Restart Manager ----------------
@@ -240,6 +248,22 @@ Assert ($w.Exit -ne 0 -and -not [IO.File]::Exists((Join-Path $w.Out 'InUse-Check
 $fixture=Join-Path $root 'canned.json';[IO.File]::WriteAllText($fixture,((New-Check @() 2 @{Checked=0})|ConvertTo-Json -Depth 6))
 $w=& $run 'W3' "-TestInUseFixture `"$fixture`""
 Assert ($w.Exit -eq 0 -and ([IO.File]::ReadAllText((Join-Path $w.Out 'InUse-Check.json'))|ConvertFrom-Json).RecordedInUse -eq 2) 'D: test seam writes the canned result (used by the UI self-test)'
+# Owner case 1: a check stopped part-way keeps what it already found. The worker holds after its first file; the test
+# stops its own worker and reads the partial results it saved.
+$o=Join-Path $root 'W5';[void][IO.Directory]::CreateDirectory($o)
+$wp=Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$worker`" -Mode InUseCheck -RequestFile `"$request`" -OutputDirectory `"$o`" -HistoryDirectory `"$hist`" -TestInUseHoldAfterFiles 1" -WindowStyle Hidden -PassThru
+[void]$wp.Handle;$helpers.Add($wp)
+$partialFile=Join-Path $o 'InUse-Check-Partial.json';$wait=[Diagnostics.Stopwatch]::StartNew()
+while(-not [IO.File]::Exists($partialFile) -and $wait.Elapsed.TotalSeconds -lt 30 -and -not $wp.HasExited){Start-Sleep -Milliseconds 100}
+Assert ([IO.File]::Exists($partialFile) -and -not $wp.HasExited) 'D/stop: the worker saved partial results and is still running'
+Stop-Process -Id $wp.Id -Force;[void]$wp.WaitForExit(10000)
+$pc=[IO.File]::ReadAllText($partialFile)|ConvertFrom-Json
+Assert (-not [IO.File]::Exists((Join-Path $o 'InUse-Check.json')) -and $pc.Complete -eq $false -and $pc.Checked -eq 1 -and $pc.NotReached -eq 2 -and $pc.Eligible -eq 3) "D/stop: the partial result covers 1 of 3 eligible files (checked $($pc.Checked), not reached $($pc.NotReached))"
+$first=@($pc.Files)[0]
+Assert ($first.Path -eq $held1 -and (& $pids $first) -eq "$($p1.Id)") 'D/stop: the file checked before the stop keeps its attribution (helper 1)'
+$v=Get-InUseCheckView -Check $pc -Stopped
+Assert ($v.State -eq 'Stopped' -and $v.Coverage -like 'Checked 1 of 6 recorded in-use files at*The app check was stopped before it finished; 2 files not checked.' -and $v.Lines[0] -like "Windows reported that $name is using 1 file checked here*") "D/stop: the stopped view shows what was found, with honest coverage (got '$($v.Coverage)')"
+
 # The check takes no cleanup lock: it runs while a Safe Cleanup run holds the mutex.
 $mutex=New-Object Threading.Mutex($false,(Get-SafeCleanupMutexName $hist));[void]$mutex.WaitOne(0)
 try{$w=& $run 'W4';Assert ($w.Exit -eq 0 -and [IO.File]::Exists((Join-Path $w.Out 'InUse-Check.json'))) 'D: the read-only check does not wait for or take the cleanup lock'}finally{$mutex.ReleaseMutex();$mutex.Dispose()}
