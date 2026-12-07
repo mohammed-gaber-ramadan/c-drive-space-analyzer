@@ -166,7 +166,7 @@ The owner is the only human developer. Claude implements and the owner decides. 
   - an explicit owner approval line before merge, and again before release
   If our tests plus owner review can't responsibly validate a capability, propose **holding** it (inspection-only) or targeted external review.
 - **Never** use a second account to simulate a reviewer. GitHub doesn't let authors approve their own PRs; the PR acceptance comment plus an annotated release tag is the record.
-- **GitHub Free, private repo:** branch protection and required checks are unavailable (verified 2026-11-15). So: no direct pushes to `main`, and merge only with CI green.
+- **GitHub Free, public repo** (public as of 2026-12-07): branch protection and required checks are now available but not yet confirmed as set up. The recommended `main` rules are in `ROADMAP.md` (*Enforcement on `main`*); only the owner changes repository settings. Until the owner confirms them: no direct pushes to `main`, and merge only with CI green. Issues, PRs, CI logs and history are public, so redact personal data everywhere on GitHub.
 - **Ask the owner** about anything affecting safety, cost, scope or publishing. Decide routine implementation details yourself and explain them briefly.
 - **Commits, pushes, PRs, merges, repo-setting changes, dependency installs and publishing** each need the owner's request for that action.
 
