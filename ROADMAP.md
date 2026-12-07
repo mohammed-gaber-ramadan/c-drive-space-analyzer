@@ -11,7 +11,7 @@ The plan for turning C Drive Space Analyzer into a professional public Windows a
 
 ## Now / Next / Later (owner direction, 2026-11-21)
 
-*Visual summary: [`docs/roadmap-overview.html`](docs/roadmap-overview.html), a snapshot updated 2026-11-28 (1.7.0 private preview 2: Scan-to-action increments 1–3 and increment 4, slice 1); download it and open it in a browser, because GitHub shows HTML as source in a private repo. This document is authoritative.*
+*Visual summary: [`docs/roadmap-overview.html`](docs/roadmap-overview.html), a snapshot updated 2026-11-28 (1.7.0 private preview 2: Scan-to-action increments 1–3 and increment 4, slice 1); download it and open it in a browser, because GitHub shows HTML files as source. This document is authoritative.*
 
 **Status words used in this roadmap.** *Stable release:* tagged and published as a normal GitHub release. *Private preview:* a tagged GitHub prerelease for a few trusted testers only, not a stable release. *Merged, unreleased:* on `main` but in no release or preview. *Planned:* not built yet.
 
@@ -57,12 +57,11 @@ Verified facts, checked directly:
 - **1.6.0 is released** (2026-11-17): annotated tag `v1.6.0` on `72e3289`, GitHub release with `C-Drive-Space-Analyzer-v1.6.0.zip` (SHA-256 `418E9AFFE7816A5DB4CA6C04A91855AE640919DC0CC9AF87E041A772BA0F28DA`), approved by the owner. It contains every 1.6 increment (1.6.1–1.6.6, PRs #3–#6, #9–#11), the release-build fix (PR #13), the release candidate (PR #14, owner-tested as rc1 and rc2) and the final release notes (PR #15), each merged with owner acceptance; post-merge CI passed. Issues #8 and #12 ship in it.
 - CI runs on `windows-latest`: parse check, the fixture test scripts, release consistency, the progress, cleanup and settings UI self-tests, both benchmarks (small runs), the build-from-worktree test and the package build.
 - GitHub:
-  - The repository is **private**, owned by the personal account `mohammed-gaber-ramadan` on **GitHub Free**.
-  - The plan page lists protected branches, required status checks and required reviewers as *not included*.
-  - The rulesets API answers "Upgrade to GitHub Pro or make this repository public".
-  - `main` has no protection rules today.
-  - The CLI account `m-gaber-devvalley` has write access, not admin. The owner account has admin.
-- On private repositories, Actions usage comes out of a monthly included allowance. Windows runners cost more per minute than Linux. Standard runners are free on public repositories. (Source: GitHub Actions billing docs.)
+  - The repository is **public**, owned by the personal account `mohammed-gaber-ramadan` on **GitHub Free** (GitHub API `private: false`, checked 2026-12-07). Anyone can read the code, issues, pull requests, Actions logs and the git history, including earlier commits.
+  - Public repositories on GitHub Free can use branch protection rules and rulesets, including required status checks. They were unavailable while the repository was private (verified 2026-11-15).
+  - `main` has no rulesets today (rulesets API, 2026-12-07). Classic branch protection can only be read with admin access, so the owner confirms it in *Settings → Branches*. See *Enforcement on `main`* below for the recommended settings.
+  - The CLI account `m-gaber-devvalley` has write access, not admin. The owner account has admin, so only the owner can change these settings.
+- Standard GitHub-hosted runners, including `windows-latest`, are free on public repositories, so CI no longer uses the private-repository monthly allowance. (Source: GitHub Actions billing docs.)
 - Signing (Source: Microsoft's "Code signing options" page, updated 2026-11-10):
   - **Microsoft Store (MSIX):** the Store re-signs the package for free.
   - **Azure Artifact Signing:** about $9.99/month. It is available to *individuals in the USA and Canada only*.
@@ -127,15 +126,24 @@ GitHub doesn't let you approve your own PR, and a second account you control wou
   - registry removal in an MSIX build
   - auto-update integrity
 
-### Enforcement on GitHub Free (fallback)
+### Enforcement on `main`
 
-Branch protection and required checks are not available on this private repo. The practical fallback is discipline plus visibility:
+Now that the repository is public, GitHub Free can enforce the rules we used to follow by discipline alone. **Recommended (owner to set up; Claude does not change repository settings):** a branch ruleset (or classic branch protection rule) on `main` with:
+- **Require a pull request before merging**, with **0 required approvals**. GitHub does not let an author approve their own PR, and a second account would be a fake reviewer (see *Solo maintainer review and approval*). The dated *Owner acceptance* comment stays the approval record.
+- **Require status checks to pass**, with the CI job **`regression`** (workflow *Windows verification*) as the required check, and **require branches to be up to date before merging**, so the check ran against the code that will land.
+- **Block force pushes** and **restrict deletions** of `main`.
+- **No bypass**: leave the bypass list empty (ruleset) or turn on *Do not allow bypassing the above settings* (classic rule), so the rules also apply to the owner account.
+- Optional: *Require linear history*, which matches the squash merges we already use.
+
+Pick the check from the list GitHub offers after a CI run, and confirm on the next PR that the merge button stays disabled until `regression` passes. If a rule blocks urgent work, the owner can edit it in *Settings → Rules*, which leaves an audit trail.
+
+**Until the owner confirms this is set up, the fallback still applies**, and it stays good practice afterwards:
 - Never push directly to `main`; always merge through a PR.
 - Merge only when the PR shows CI green, and never with failing or pending checks.
 - Use the PR template (`.github/PULL_REQUEST_TEMPLATE.md`) with the summary, evidence and acceptance sections, so nothing is forgotten.
 - Keep the local *pre-merge check* in `CLAUDE.md` (parse, tests, build).
 
-To get enforcement later, either make the repository public, which also makes standard Actions runners free, or upgrade the owner account to GitHub Pro. Both are owner decisions, listed below.
+**Because the repository is public:** issues, PRs, CI logs and commit history are visible to anyone. Keep redacting user names, profile paths and other personal data as the bug lifecycle requires, and never commit runtime data, reports or registry backups. Pull requests from forks run CI with a read-only token (`permissions: contents: read` in the workflow); keep it that way.
 
 ### Bug tracking (GitHub Issues)
 
@@ -150,7 +158,7 @@ To get enforcement later, either make the repository public, which also makes st
 Claude **asks you** about anything that affects safety, cost, scope or publishing:
 - new deletion abilities
 - paid services
-- making the repo public
+- changing repository visibility or settings
 - distribution channels
 - what data leaves the PC
 
@@ -578,10 +586,7 @@ What other tools ship, briefly, and how it shapes this roadmap. These summaries 
 
 ## Open decisions for the owner
 
-1. **Repository visibility and enforcement.**
-   - Stay private on Free with the disciplined fallback.
-   - Or make the repo public: free enforcement and Actions, but the code becomes public.
-   - Or pay for GitHub Pro.
+1. **Repository visibility and enforcement.** *(Visibility resolved: the repository is public, observed 2026-12-07. Still open: the owner sets up the `main` rules recommended in* Enforcement on `main` *and confirms them here.)*
 2. **Distribution channel(s) and signing route.** Decide after the packaging investigation and checking eligibility for your country: Store MSIX, Artifact Signing (USA/Canada individuals), or an OV certificate.
 3. **Which account opens PRs.** The CLI account `m-gaber-devvalley` has write access only. Either use it for PRs and the owner account for settings, or sign the CLI in as the owner. *It must not be used to simulate a second reviewer.*
 4. **Beta tester group:** who and how many, and how feedback is collected. *(2026-11-21: decided for the private preview only: 2–3 trusted testers, feedback recorded by hand. The public-beta group is still open.)*
