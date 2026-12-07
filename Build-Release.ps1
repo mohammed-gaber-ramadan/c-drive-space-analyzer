@@ -10,7 +10,7 @@ $runtimeFiles=@(
     'ProgramMaintenance-UI.ps1','Maintenance-Worker.ps1','Companion-UI.ps1','Companion-Worker.ps1','Quiet-Monitor.ps1',
     'SafeCleanup-UI.ps1','SafeCleanup-Worker.ps1','Settings-UI.ps1','TodayScan-UI.ps1',
     'Version.json','Sample-Report.html',
-    'README.md','RELEASE-NOTES.md','ARCHITECTURE.md','SAFETY-MODEL.md','DAILY-STORAGE.md','CLEANUP-HANDLERS.md',
+    'LICENSE','README.md','RELEASE-NOTES.md','ARCHITECTURE.md','SAFETY-MODEL.md','DAILY-STORAGE.md','CLEANUP-HANDLERS.md',
     'UNINSTALL-AND-LEFTOVERS.md','TEST-RESULTS.md','CONTRIBUTING.md'
 )
 $runtimeFolders=@('Modules','Views')

@@ -91,3 +91,7 @@ To target only selected folders:
 ## Development and verification
 
 Source requires Windows PowerShell 5.1 and built-in WPF; no additional runtime or package installation. See [ARCHITECTURE.md](ARCHITECTURE.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SAFETY-MODEL.md](SAFETY-MODEL.md), and [TEST-RESULTS.md](TEST-RESULTS.md). Git excludes all runtime Reports, History, local inventories, registry backups and test outputs. The repository does not contain the user's scan data. A Windows GitHub Actions workflow runs parser, policy and worker checks on pushes and pull requests.
+
+## License
+
+C Drive Space Analyzer is licensed under the [MIT License](LICENSE).
