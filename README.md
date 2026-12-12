@@ -1,5 +1,9 @@
 # C Drive Space Analyzer
 
+[![Download the latest Windows app](https://img.shields.io/badge/Download-Windows%20ZIP-0969DA?style=for-the-badge)](https://github.com/mohammed-gaber-ramadan/c-drive-space-analyzer/releases/latest)
+
+On the release page, choose the `C-Drive-Space-Analyzer` ZIP under **Assets**.
+
 A Windows 11 storage dashboard that investigates what is using space on `C:`. Version 1.7.0 (currently a private preview, see [RELEASE-NOTES.md](RELEASE-NOTES.md); v1.6.1 is the latest stable release) adds a free-space trend, the top growing watched locations and a labelled "Likely app" to Today. Private preview 2 also makes the Today scan results easier to act on, adds **View app storage** on Findings, states each scan's scope, time and coverage, and explains which apps use files Safe Cleanup left in place (read-only; the app never closes them). Release 1.6.1 added **Scan C: drive** on Today: one click scans `C:` read-only and shows what uses the most space and the safe cleanup options, each with a next step (open the folder, view the finding or review the cleanup). Release 1.6.0 made full scans and Safe Cleanup much faster, runs cleanup in the background with live progress and a safe Stop, adds a Settings page, and keeps your data in `%LOCALAPPDATA%\CDriveSpaceAnalyzer` so upgrading no longer replaces it. See [RELEASE-NOTES.md](RELEASE-NOTES.md) for upgrade and recovery steps. Existing storage scans, history, reports, program removal, leftovers review, Today and quiet monitoring remain available.
 
 ## Run it
